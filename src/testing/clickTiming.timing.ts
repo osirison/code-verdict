@@ -87,6 +87,11 @@ vi.mock('../ui/inDiffEditor', () => ({
 const results: RowResult[] = [];
 const cpuResults: Array<{ what: string; size: string; bytes: number; medianMs: number; maxMs: number }> = [];
 
+/** The Settings screen's cache dependency; no timed click clears the cache, so reaching it is a bug in a row. */
+const noObjectCache = (): never => {
+  throw new Error('the click timing suite never clears the cache');
+};
+
 /** The wiring `extension.ts` gives each panel, over this world. */
 function wire(world: World) {
   const sidebarHost = createFakeSidebarView();
@@ -279,7 +284,7 @@ for (const profile of PROFILES) {
       const world = await buildWorld(profile);
       const app = wire(world);
       await drive(app.openDashboard());
-      await drive(SettingsPanel.show({ podStore: world.podStore, secrets: world.secrets }));
+      await drive(SettingsPanel.show({ podStore: world.podStore, secrets: world.secrets, objectCache: noObjectCache }));
       await settle(200);
       results.push(await measure('cmd:codeVerdict.openDashboard (warm, from settings)', profile, () => app.openDashboard(), { surfaces: ['panel'] }));
     });
@@ -400,7 +405,7 @@ for (const profile of PROFILES) {
 
     it('settings:open, settings:setQuietMode', async () => {
       const world = await buildWorld(profile);
-      const deps = { podStore: world.podStore, secrets: world.secrets };
+      const deps = { podStore: world.podStore, secrets: world.secrets, objectCache: noObjectCache };
       results.push(await measure('cmd:codeVerdict.editCriteria (open settings)', profile, () => SettingsPanel.show(deps), { surfaces: ['panel'] }));
       await settle(200);
       results.push(await measure('settings:setQuietMode (change a setting)', profile, () => clickMessage({ type: 'setQuietMode', value: true }), { surfaces: ['panel'] }));
