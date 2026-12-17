@@ -5,13 +5,17 @@ import type { AppStore } from '../app/appStore';
 import type { PodStore } from '../app/pods';
 import { repoIdsOf } from '../app/podQuery';
 import type { DashboardMessage } from './dashboardHtml';
-import { renderDashboardBody, renderDashboardHtml, renderDashboardLoadingHtml, renderFallbackHtml, renderLoadFailure } from './dashboardHtml';
+import { renderDashboardBody, renderDashboardErrorHtml, renderDashboardHtml, renderDashboardLoadingHtml, renderFallbackHtml, renderLoadFailure } from './dashboardHtml';
 import type { DashboardDeps } from './dashboardState';
 import { toViewState } from './dashboardState';
 import { AppSurface, type AppRoute } from './appSurface';
 import { tryGetProvider } from '../platform/registry';
 import { NEUTRAL_VOCABULARY } from '../platform/provider';
-import { repoCountOf } from './vocab';
+import { repoCountOf, stageText } from './vocab';
+
+/** The stage a refresh that found nothing new shows before it is done, and for how long. */
+const UP_TO_DATE_TEXT = 'Up to date';
+const UP_TO_DATE_MS = 700;
 
 export class DashboardPanel {
   private static current: DashboardPanel | undefined;
@@ -34,6 +38,8 @@ export class DashboardPanel {
 
   private disposed = false;
   private refreshSeq = 0;
+  /** How many times the store has told this screen that data changed (a refresh that adds none found nothing new). */
+  private landed = 0;
   /** First refresh on this instance paints the loading skeleton (#39); see refresh(). */
   private painted = false;
   /** The store subscription below — dropped with the route, or a dead
@@ -52,7 +58,9 @@ export class DashboardPanel {
     // entry and issues nothing. Guarded by pod id so a late revalidation for
     // a pod no longer active cannot repaint over the active pod's screen.
     this.storeWatch = appStore.subscribe((data) => {
-      if (!this.disposed && data.pod.id === this.podStore.activePod?.id) void this.refresh();
+      if (this.disposed) return;
+      this.landed += 1;
+      if (data.pod.id === this.podStore.activePod?.id) void this.refresh();
     });
     route.onLeave(() => {
       this.disposed = true;
@@ -64,21 +72,19 @@ export class DashboardPanel {
     // stored (possibly stale) html. `painted` is already true, so this
     // re-fetches and repaints in full rather than reshowing the skeleton.
     route.onReload(() => void this.refresh());
-    route.onMessage((rawMessage) => {
+    // Handlers return their work (C68): the dispatcher tells the page the click
+    // is done only once the screen shows the result or its own error state.
+    route.onMessage(async (rawMessage) => {
       const message = rawMessage as DashboardMessage;
       switch (message.type) {
         case 'refresh':
-          void this.refreshNow();
+          await this.refreshNow();
           break;
         case 'switchPod':
           void vscode.commands.executeCommand(COMMANDS.switchPod);
           break;
         case 'selectPod':
-          void (async () => {
-            await this.podStore.setActive(message.podId);
-            this.deps.onPodChanged?.();
-            await this.refresh();
-          })();
+          await this.selectPod(message.podId);
           break;
         case 'addRepos':
           void vscode.commands.executeCommand(COMMANDS.addProject);
@@ -111,11 +117,48 @@ export class DashboardPanel {
    */
   async refreshNow(): Promise<void> {
     const pod = this.podStore.activePod;
-    if (pod) await this.appStore.forceRefresh(pod).catch(() => undefined);
+    if (!pod) {
+      await this.refresh();
+      return;
+    }
+    const landedBefore = this.landed;
+    // A failure is not swallowed: it rejects, the dispatcher answers the
+    // click `ok: false` with the reason, and the stage line shows it with Retry.
+    await this.appStore.forceRefresh(pod);
     await this.refresh();
+    // The store tells subscribers only when data changed, so no landing means
+    // the fetch found nothing new. Say so for a moment: no extra platform call.
+    if (this.landed === landedBefore && !this.disposed) {
+      this.route.stage(UP_TO_DATE_TEXT);
+      await new Promise((resolve) => setTimeout(resolve, this.deps.upToDateMs ?? UP_TO_DATE_MS));
+    }
   }
 
-  async refresh(): Promise<void> {
+  /** Pod menu pick: the old pod's rows go, a placeholder names the wait, a failure is shown here. */
+  private async selectPod(podId: string): Promise<void> {
+    try {
+      await this.podStore.setActive(podId);
+      this.deps.onPodChanged?.();
+    } catch (e) {
+      this.showLoadFailure(e);
+      return;
+    }
+    await this.refresh({ placeholder: true });
+  }
+
+  private showLoadFailure(e: unknown): void {
+    const pod = this.podStore.activePod;
+    if (!pod) return;
+    const vocabulary = tryGetProvider(pod.providerId)?.vocabulary ?? NEUTRAL_VOCABULARY;
+    this.route.setHtml(renderDashboardErrorHtml(
+      pod.name,
+      repoCountOf(vocabulary, repoIdsOf(pod).length),
+      renderLoadFailure(e, vocabulary),
+      crypto.randomBytes(16).toString('hex'),
+    ));
+  }
+
+  async refresh(options: { placeholder?: boolean } = {}): Promise<void> {
     // Guard both races: writes after disposal throw, and a slow older fetch
     // must never repaint over a newer one (e.g. after a pod switch).
     const seq = ++this.refreshSeq;
@@ -143,12 +186,15 @@ export class DashboardPanel {
     // means exactly "arrived here by navigation" — the ⟳ refresh button
     // never re-triggers this skeleton. Skipped when the store holds data:
     // held data must paint immediately, not behind a loading state.
-    if (!this.painted && !read.data) {
+    // A pod switch (C68) also shows it: the old pod's rows must not stay up
+    // while the new pod's data is fetched.
+    if ((!this.painted || options.placeholder) && !read.data) {
       const vocabulary = tryGetProvider(pod.providerId)?.vocabulary ?? NEUTRAL_VOCABULARY;
       this.route.setHtml(renderDashboardLoadingHtml(
         pod.name,
         repoCountOf(vocabulary, repoIdsOf(pod).length),
         crypto.randomBytes(16).toString('hex'),
+        stageText('loadingChangeRequests', vocabulary),
       ));
     }
     this.painted = true;
@@ -187,9 +233,8 @@ export class DashboardPanel {
     } catch (e) {
       if (!canRender()) return;
       // The failure is told in the provider's own nouns, the same way the
-      // loading skeleton above resolves them.
-      const vocabulary = tryGetProvider(pod.providerId)?.vocabulary ?? NEUTRAL_VOCABULARY;
-      this.route.setHtml(renderFallbackHtml(renderLoadFailure(e, vocabulary)));
+      // loading skeleton above resolves them, with a Retry (C68).
+      this.showLoadFailure(e);
     }
   }
 }

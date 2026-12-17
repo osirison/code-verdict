@@ -164,7 +164,6 @@ afterEach(() => {
   handlers.dispose?.();
   handlers.message = undefined;
   clearProviders();
-  vi.resetModules();
 });
 
 describe('dashboard refresh', () => {
