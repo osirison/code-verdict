@@ -651,7 +651,9 @@ scoped one, so existing pods are not silently signed out.
   runs on vitest fake timers, so a 45 second review takes milliseconds and the figures are exact for
   the simulated delays. Default delays are printed above the table: 300 ms per platform call (a
   second profile at 1000 ms) and a model that takes 3000 ms to first output and 2000 ms per later
-  turn. Columns: *first visible* is the click to the first full render or patch on the screen;
+  turn. Columns: *first visible* is the click to the first full render or patch that changes what the page shows (a repaint of
+  exactly what is already there, nonce aside, is counted under *identical repaints* instead,
+  because it is not a response);
   *done* is the click to the end of the work; *calls* are platform calls; *waves* are round trips on
   the critical path (a call that starts with none in flight), so `waves x platform ms` is the floor
   on *done* for platform-bound clicks; *max parallel* is the most calls in flight at once; *full
@@ -660,7 +662,10 @@ scoped one, so existing pods are not silently signed out.
   add an `it` to the loop in `clickTiming.timing.ts` that opens the screen with `drive()` (a promise
   that waits on fake timers) and then calls `measure('<screen>:<message type>', profile, click)`.
   A later change that adds a pressed state or a placeholder can assert that *first visible* is below
-  the platform delay for its row. Not covered: real webview load and layout, real model latency,
+  the platform delay for its row. Not covered: feedback the page draws itself at the click (the
+  harness never runs page scripts; today only the dashboard's refresh button does, marking itself
+  busy before it posts, so that row's *first visible* overstates what the reviewer waits for; a
+  search of the `*Html.ts` scripts found no other pressed state), real webview load and layout, real model latency,
   `vscode.lm` model discovery, settings.json writes, and anything behind a QuickPick or input box
   (`switchPod`, `runReview`), which need a person.
 - **Adversarial and limits** (the review harness): tests feed forged tool names, fabricated source

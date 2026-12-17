@@ -4,7 +4,7 @@
  * "Click timing" for how to read the table.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { draftKeyFor } from '../app/retainedReview';
+import { changesetDraftKeyFor, draftKeyFor } from '../app/retainedReview';
 import type { PodData } from '../app/podQuery';
 import type { Pod } from '../domain/types';
 import { clearProviders } from '../platform/registry';
@@ -213,7 +213,10 @@ for (const profile of PROFILES) {
       const app = wire(world);
       await drive(app.openDashboard());
       await settle();
-      const result = await measure('dashboard:refresh', profile, () => clickMessage({ type: 'refresh' }), { surfaces: ['panel'] });
+      const result = await measure('dashboard:refresh', profile, () => clickMessage({ type: 'refresh' }), {
+        surfaces: ['panel'],
+        notes: ['page script marks the button busy at the click; not run here'],
+      });
       results.push(result);
       expect(result.doneMs).toBeDefined();
     });
@@ -353,9 +356,12 @@ for (const profile of PROFILES) {
       );
       await settle(200);
       results.push(await measure('posted:toggleThread (open a thread)', profile, () => clickMessage({ type: 'toggleThread', threadId: threadIds[1] }), { surfaces: ['panel'] }));
-      results.push(
-        await measure('posted:reply (send a reply)', profile, () => clickMessage({ type: 'reply', threadId: threadIds[1], text: 'Done, thanks.' }), { surfaces: ['panel'] }),
-      );
+      const reply = await measure('posted:reply (send a reply)', profile, () => clickMessage({ type: 'reply', threadId: threadIds[1], text: 'Done, thanks.' }), {
+        surfaces: ['panel'],
+      });
+      results.push(reply);
+      // A failed send would look fast: the page must have been told it went through.
+      expect(reply.timeline.some((line) => line.includes('verdict:replySettled ok=true'))).toBe(true);
     });
 
     it('dashboard:openChangeset, changeset:reviewTogether, changesetReview:run', async () => {
@@ -387,6 +393,9 @@ for (const profile of PROFILES) {
       });
       run.notes.unshift(`model turns ${world.model.turns()}`, `${world.changesetRefs.length} members`);
       results.push(run);
+      expect(run.doneMs).toBeDefined();
+      // A failed run would look fast: a changeset review must have been retained.
+      expect(world.workspaceState.get(changesetDraftKeyFor(world.changesetId))).toBeDefined();
     });
 
     it('settings:open, settings:setQuietMode', async () => {

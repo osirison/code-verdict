@@ -58,6 +58,8 @@ export interface UiEvent {
   /** Message type, or the region ids for a patch. */
   detail: string;
   bytes: number;
+  /** False when the page already showed exactly this (same document, or same content in every region). */
+  changed: boolean;
 }
 
 export interface FetchEvent {
@@ -95,15 +97,27 @@ function bytesOf(value: unknown): number {
  * `verdictReady`, which is what arms patching. Without that echo every click would look like a full
  * render and the table would measure this harness, not the product.
  */
+/** A render's nonce is fresh every time, so whole documents are never byte-identical until it is removed. */
+function withoutNonce(html: string): string {
+  return html.replace(/nonce-[^'"\s;]+/g, 'nonce-X').replace(/nonce="[^"]*"/g, 'nonce="X"');
+}
+
 function createFakeWebview(surface: Surface, handlers: WebviewHandlers) {
   let html = '';
+  // What the page currently shows, so a repaint of what is already there is not mistaken for a response.
+  let shownDocument: string | undefined;
+  const shownRegions = new Map<string, string>();
   return {
     get html(): string {
       return html;
     },
     set html(value: string) {
       html = value;
-      log.events.push({ t: Date.now(), surface, kind: 'html', detail: 'document', bytes: value.length });
+      const normalised = withoutNonce(value);
+      const changed = normalised !== shownDocument;
+      shownDocument = normalised;
+      shownRegions.clear(); // a new document: nothing is known about its regions
+      log.events.push({ t: Date.now(), surface, kind: 'html', detail: 'document', bytes: value.length, changed });
       // The loaded page arms itself and says so; one timer tick later, as a real load would.
       setTimeout(() => handlers.message?.({ type: 'verdictReady' }), 0);
     },
@@ -113,15 +127,33 @@ function createFakeWebview(surface: Surface, handlers: WebviewHandlers) {
     postMessage: (message: unknown): Promise<boolean> => {
       const m = message as { type?: string; routeKey?: string; regions?: Record<string, unknown> };
       if (m.type === 'verdict:regions') {
+        const isNav = m.routeKey !== undefined;
+        // A route swap replaces the page's content: what it held for other regions is gone.
+        if (isNav) shownRegions.clear();
+        let changed = false;
+        for (const [id, content] of Object.entries(m.regions ?? {})) {
+          const next = withoutNonce(String(content));
+          if (shownRegions.get(id) !== next) changed = true;
+          shownRegions.set(id, next);
+        }
         log.events.push({
           t: Date.now(),
           surface,
-          kind: m.routeKey !== undefined ? 'nav' : 'regions',
+          kind: isNav ? 'nav' : 'regions',
           detail: Object.keys(m.regions ?? {}).join(','),
           bytes: bytesOf(m.regions),
+          changed,
         });
       } else {
-        log.events.push({ t: Date.now(), surface, kind: 'other', detail: String(m.type), bytes: bytesOf(message) });
+        const ok = (message as { ok?: unknown }).ok;
+        log.events.push({
+          t: Date.now(),
+          surface,
+          kind: 'other',
+          detail: `${String(m.type)}${ok === undefined ? '' : ` ok=${String(ok)}`}`,
+          bytes: bytesOf(message),
+          changed: true,
+        });
       }
       return Promise.resolve(true);
     },
@@ -676,6 +708,8 @@ export interface RowResult {
   htmlRenders: number;
   patches: number;
   navPatches: number;
+  /** Repaints, among the three counts above, of content the page already showed. */
+  identical: number;
   /** Every visible change after the click: `<ms> <kind> <region ids>`, for rows that need the sequence. */
   timeline: string[];
   notes: string[];
@@ -742,7 +776,8 @@ export async function measure(
   await vi.advanceTimersByTimeAsync(stepMs);
 
   const events = log.events.slice(eventsFrom).filter((e) => !options.surfaces || options.surfaces.includes(e.surface));
-  const first = events[0];
+  // The first thing the reviewer could see differ: a repaint of what is already shown is not a response.
+  const first = events.find((e) => e.changed);
   const fetches = log.fetches.slice(fetchesFrom);
 
   // Critical-path round trips and peak concurrency from the call intervals.
@@ -777,7 +812,8 @@ export async function measure(
     htmlRenders: events.filter((e) => e.kind === 'html').length,
     patches: events.filter((e) => e.kind === 'regions').length,
     navPatches: events.filter((e) => e.kind === 'nav').length,
-    timeline: events.map((e) => `${e.t - t0} ms ${e.surface}:${e.kind} ${e.detail} (${e.bytes} B)`),
+    identical: events.filter((e) => !e.changed).length,
+    timeline: events.map((e) => `${e.t - t0} ms ${e.surface}:${e.kind} ${e.detail} (${e.bytes} B)${e.changed ? '' : ' IDENTICAL to what was shown'}`),
     notes,
   };
 }
@@ -803,12 +839,12 @@ function ms(value: number | undefined): string {
 }
 
 export function renderTable(results: readonly RowResult[]): string {
-  const head = ['row', 'profile', 'first visible (ms)', 'first change', 'done (ms)', 'calls', 'waves', 'max parallel', 'full renders', 'patches', 'nav patches', 'notes'];
+  const head = ['row', 'profile', 'first visible (ms)', 'first change', 'done (ms)', 'calls', 'waves', 'max parallel', 'full renders', 'patches', 'nav patches', 'identical repaints', 'notes'];
   const lines = [
     `| ${head.join(' | ')} |`,
     `| ${head.map(() => '---').join(' | ')} |`,
     ...results.map((r) =>
-      `| ${[r.row, r.profile, ms(r.firstVisibleMs), r.firstKind ?? 'none', ms(r.doneMs), r.calls, r.waves, r.maxParallel, r.htmlRenders, r.patches, r.navPatches, r.notes.join('; ')].join(' | ')} |`,
+      `| ${[r.row, r.profile, ms(r.firstVisibleMs), r.firstKind ?? 'none', ms(r.doneMs), r.calls, r.waves, r.maxParallel, r.htmlRenders, r.patches, r.navPatches, r.identical, r.notes.join('; ')].join(' | ')} |`,
     ),
   ];
   return lines.join('\n');
