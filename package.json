@@ -560,6 +560,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src emulator",
     "test": "vitest run",
+    "timing": "vitest run --config vitest.timing.config.ts",
     "probe": "npm run build && node scripts/activation-probe.cjs",
     "emulator": "esbuild emulator/main.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/emulator.cjs --log-level=warning && node dist/emulator.cjs"
   },

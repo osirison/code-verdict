@@ -2,7 +2,7 @@
  * GitLab emulator HTTP server — for debugging the extension against a live,
  * mutable instance.
  *
- *   npm run emulator -- [--port 8971] [--seed 1] [--scenario happy]
+ *   npm run emulator -- [--port 8971] [--seed 1] [--scenario happy] [--latency 0]
  *
  * Connect the extension with instance URL http://127.0.0.1:<port> and token
  * `glpat-emulator` (or `glpat-expired` / `glpat-readonly` for the auth
@@ -23,13 +23,20 @@ function arg(name: string, fallback: string): string {
 const port = Number(arg('port', '8971'));
 const seed = Number(arg('seed', '1'));
 const scenario = arg('scenario', 'happy') as ScenarioName;
+// Simulated network delay added to every response, in milliseconds (0 = none).
+const latencyMs = Number(arg('latency', '0'));
 
 if (!SCENARIOS.includes(scenario)) {
   console.error(`Unknown scenario "${scenario}". Known: ${SCENARIOS.join(', ')}`);
   process.exit(1);
 }
 
-console.log(`GitLab emulator starting (seed ${seed}, scenario ${scenario})…`);
+if (!Number.isFinite(latencyMs) || latencyMs < 0) {
+  console.error(`Invalid --latency "${arg('latency', '')}". Give a non-negative number of milliseconds.`);
+  process.exit(1);
+}
+
+console.log(`GitLab emulator starting (seed ${seed}, scenario ${scenario}, latency ${latencyMs} ms)…`);
 
 const emulator = new GitLabEmulator({
   seed,
@@ -66,8 +73,13 @@ const server = http.createServer((req, res) => {
       return;
     }
     console.log(`${req.method} ${req.url} -> ${result.status}`);
-    res.writeHead(result.status, result.headers);
-    res.end(JSON.stringify(result.body));
+    const respond = (): void => {
+      res.writeHead(result.status, result.headers);
+      res.end(JSON.stringify(result.body));
+    };
+    // No timer at all at the default 0, so the unchanged path stays unchanged.
+    if (latencyMs > 0) setTimeout(respond, latencyMs);
+    else respond();
   });
 });
 
