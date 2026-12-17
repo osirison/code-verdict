@@ -141,6 +141,8 @@ export interface DashboardDeps {
   changesetOptions?: () => ChangesetDetectionOptions;
   /** Notify sibling views after the dashboard changes the active pod. */
   onPodChanged?: () => void;
+  /** How long "Up to date" stays up after a refresh that found nothing new (C68); default 700 ms. */
+  upToDateMs?: number;
   /**
    * Drop retained reviews for change requests that have closed. Hung off this
    * refresh because it is the one that already knows which are still open, for
