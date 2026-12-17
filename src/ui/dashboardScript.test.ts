@@ -17,6 +17,7 @@
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { describe, expect, it } from 'vitest';
 import { GITLAB_VOCABULARY } from '../testing/specFixtures';
+import { stripClickId } from '../testing/stripClickId';
 import type { DashboardViewState } from './dashboardHtml';
 import { renderDashboardHtml } from './dashboardHtml';
 import { renderShellDocument } from './appShell';
@@ -64,7 +65,7 @@ function loadPage(html: string = renderDashboardHtml(state, 'testnonce')): {
     virtualConsole,
     beforeParse(window) {
       (window as unknown as { acquireVsCodeApi: () => unknown }).acquireVsCodeApi = () => ({
-        postMessage: (message: unknown) => posted.push(message),
+        postMessage: (message: unknown) => posted.push(stripClickId(message)),
       });
       window.scrollTo = ((x: number, y: number) => {
         scroll.x = Math.min(x, scroll.max);

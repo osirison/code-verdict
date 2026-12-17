@@ -56,21 +56,54 @@ export async function findReferenceFile(name: string): Promise<FileAttachmentTar
   return matches.length === 1 ? attachmentFileTarget(matches[0] as vscode.Uri) : undefined;
 }
 
+interface SymbolPickItem extends vscode.QuickPickItem {
+  symbol: vscode.SymbolInformation;
+}
+
+/**
+ * The symbol picker opens as soon as the query is typed, busy, and fills in when
+ * the workspace search lands (C68): the search can take seconds on a large
+ * workspace and used to leave the click with no answer at all. A failed search
+ * closes the picker and reaches the caller; closing the picker early drops the
+ * search's result.
+ */
+async function pickSymbolFromSearch(query: string): Promise<SymbolPickItem | undefined> {
+  const quickPick = vscode.window.createQuickPick<SymbolPickItem>();
+  quickPick.placeholder = 'Search symbols';
+  quickPick.busy = true;
+  try {
+    return await new Promise<SymbolPickItem | undefined>((resolve, reject) => {
+      quickPick.onDidAccept(() => resolve(quickPick.selectedItems[0]));
+      quickPick.onDidHide(() => resolve(undefined));
+      quickPick.show();
+      void Promise.resolve(vscode.commands.executeCommand<vscode.SymbolInformation[]>(
+        'vscode.executeWorkspaceSymbolProvider',
+        query,
+      )).then(
+        (found) => {
+          quickPick.items = (found ?? []).slice(0, 100).map((symbol) => ({
+            label: symbol.name,
+            description: attachmentFileTarget(symbol.location.uri).workspacePath,
+            symbol,
+          }));
+          quickPick.busy = false;
+        },
+        (error: unknown) => {
+          quickPick.busy = false;
+          reject(error);
+        },
+      );
+    });
+  } finally {
+    quickPick.busy = false;
+    quickPick.dispose();
+  }
+}
+
 async function pickSymbol(): Promise<Attachment | undefined> {
   const query = await vscode.window.showInputBox({ placeHolder: 'Search symbols' });
   if (!query?.trim()) return undefined;
-  const symbols = await vscode.commands.executeCommand<vscode.SymbolInformation[]>(
-    'vscode.executeWorkspaceSymbolProvider',
-    query.trim(),
-  ) ?? [];
-  const picked = await vscode.window.showQuickPick(
-    symbols.slice(0, 100).map((symbol) => ({
-      label: symbol.name,
-      description: attachmentFileTarget(symbol.location.uri).workspacePath,
-      symbol,
-    })),
-    { placeHolder: 'Search symbols' },
-  );
+  const picked = await pickSymbolFromSearch(query.trim());
   if (!picked) return undefined;
   const target: SymbolAttachmentTarget = {
     ...attachmentFileTarget(picked.symbol.location.uri),

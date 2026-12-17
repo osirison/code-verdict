@@ -8,6 +8,7 @@ import * as crypto from 'node:crypto';
 import * as vscode from 'vscode';
 import { COMMANDS } from '../commands';
 import { toScmError } from '../platform/errors';
+import { stageText } from './vocab';
 import { connectionForPod } from '../app/connections';
 import type { AgentDescriptor, ModelDescriptor } from '../app/agents';
 import { BUILTIN_AGENT_DESCRIPTOR, DEMO_AGENT_DESCRIPTOR } from '../app/agents';
@@ -104,6 +105,7 @@ import { changesetTrailer } from './changesetOptions';
 import { readAutoAdvance } from './reviewPanelOptions';
 import { escapeHtml } from './theme';
 import { renderMarkdown } from './markdown';
+import { openPage, PageNotOpenedError } from './openPage';
 import { InDiffEditor, locateInWorkspace } from './inDiffEditor';
 import type { SidebarActiveReview, SidebarPendingReview } from './sidebarHtml';
 import { findingFollowUpPrompt, followUpQuestion, type AskPreset } from './findingFollowUp';
@@ -349,7 +351,7 @@ export class ReviewFlowPanel {
     // memory, so a plain re-render (falling back to setHtml since readiness
     // was just reset) is enough — no need to reload() from the network.
     route.onReload(() => this.render());
-    route.onMessage((message) => void this.onMessage(message as FlowMessage));
+    route.onMessage((message) => this.onMessage(message as FlowMessage));
     this.contextUsageWatch = vscode.workspace.onDidChangeConfiguration((event) => {
       if (!event.affectsConfiguration('codeVerdict.contextUsage.enabled')) return;
       this.contextUsageEnabled = readContextUsageEnabled();
@@ -925,6 +927,7 @@ export class ReviewFlowPanel {
       // empty id there selects an arbitrary model rather than failing, because
       // `selectChatModels({vendor: undefined, family: undefined})` matches
       // everything.
+      this.route.stage(stageText('checkingModel'));
       let stillThere: ModelDescriptor[];
       try {
         stillThere = await discoverModels();
@@ -1120,6 +1123,8 @@ export class ReviewFlowPanel {
     try {
       await this.handleMessage(m);
     } catch (e) {
+      // Not a failure of the screen: the stage line says it (see PageNotOpenedError).
+      if (e instanceof PageNotOpenedError) throw e;
       const error = toScmError(e);
       // A refused verdict is an explanation, not a failure: the platform will
       // never accept it, and there is nothing for the user to retry.
@@ -1245,7 +1250,8 @@ export class ReviewFlowPanel {
           (instructions) => this.resolveInstructionReferences(instructions, targetIsCurrent),
         );
         if (!targetIsCurrent()) return;
-        void this.run();
+        // Awaited, so the click's done (C68) waits for the Running screen.
+        await this.run();
         return;
       }
       case 'resumeFromCheckpoint': {
@@ -1277,7 +1283,7 @@ export class ReviewFlowPanel {
           (instructions) => this.resolveInstructionReferences(instructions, targetIsCurrent),
         );
         if (!targetIsCurrent()) return;
-        void this.run(true);
+        await this.run(true);
         return;
       }
       case 'cancel':
@@ -1304,7 +1310,7 @@ export class ReviewFlowPanel {
         this.deps.runs.resume(this.runKey());
         return;
       case 'retryRun':
-        void this.run();
+        await this.run();
         return;
       case 'retryLoad':
         // The load-failure screen's only way out (#39). load() resets every
@@ -1466,7 +1472,7 @@ export class ReviewFlowPanel {
         break;
       }
       case 'rerun':
-        void this.run();
+        await this.run();
         return;
       case 'generateSummary':
         if (!this.review || !allDecided(this.review)) return;
@@ -1491,7 +1497,8 @@ export class ReviewFlowPanel {
         break;
       case 'submit':
       case 'retrySubmit':
-        void this.submit();
+        // Resolves when the Submitting screen shows; the posting carries on.
+        await this.submitShown();
         return;
       case 'copyMarkdown':
         await vscode.env.clipboard.writeText(composeSummaryBody(
@@ -1536,7 +1543,7 @@ export class ReviewFlowPanel {
         return;
       case 'openMr':
         // Reachable from the loading page, where cr is not fetched yet.
-        if (this.cr) void vscode.env.openExternal(vscode.Uri.parse(this.cr.webUrl));
+        if (this.cr) await openPage(this.cr.webUrl);
         return;
       case 'trackReplies':
         void vscode.commands.executeCommand('codeVerdict.internal.postedReviews', {
@@ -1673,6 +1680,43 @@ export class ReviewFlowPanel {
   /** How many comments have actually posted, across every attempt. */
   private postedCount = 0;
 
+  private submitShownHook?: () => void;
+
+  private markSubmitShown(): void {
+    const hook = this.submitShownHook;
+    this.submitShownHook = undefined;
+    hook?.();
+  }
+
+  /**
+   * What the click's handler awaits (C68): resolves when the Submitting screen
+   * shows — or when `submit()` ends early (its guards, a failed flush) —
+   * while the posting itself carries on, with its own progress, error handling
+   * and the `submitting` guard (#42) untouched. A failure after the screen
+   * showed reaches the reviewer the way `onMessage` reports one.
+   */
+  private async submitShown(): Promise<void> {
+    // A submit is already running (a second click during the draft flush, or
+    // after the screen showed): `submit()` would refuse it anyway, and taking
+    // the hook here would leave the first click's done waiting for the whole
+    // posting, because the Submitting screen would announce itself to this one.
+    if (this.submitting) return;
+    let shown!: () => void;
+    const reached = new Promise<void>((resolve) => { shown = resolve; });
+    this.submitShownHook = shown;
+    let reachedYet = false;
+    void reached.then(() => { reachedYet = true; });
+    const posting = this.submit();
+    posting.catch((e: unknown) => {
+      if (reachedYet) void vscode.window.showErrorMessage(`Verdict: ${toScmError(e).message}`);
+    });
+    try {
+      await Promise.race([reached, posting]);
+    } finally {
+      this.submitShownHook = undefined;
+    }
+  }
+
   private async submit(): Promise<void> {
     if (!this.review || !this.diff) return;
     // Palette-invoked submits must obey the same gate as the button: a
@@ -1693,6 +1737,7 @@ export class ReviewFlowPanel {
     await this.draftWriter.flush();
     this.screen = 'submitting';
     this.render();
+    this.markSubmitShown();
     const pod = this.pod();
     const provider = getProvider(pod.providerId);
     const { drafts, withheld } = composition;
@@ -1855,7 +1900,8 @@ export class ReviewFlowPanel {
   dispatchCommand(command: string, arg?: unknown): boolean {
     const message = flowCommandMessage(command, arg, this.selectedId);
     if (!message) return false;
-    void this.onMessage(message);
+    // Answered like a click the page made (C68): the stage line shows what it is doing and done ends it.
+    void this.route.command(message);
     return true;
   }
 

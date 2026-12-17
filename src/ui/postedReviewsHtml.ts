@@ -81,6 +81,10 @@ export interface PostedViewState {
    */
   loading?: boolean;
   pendingRows?: PostedPendingRow[];
+  /** threadId → why its last action failed (C68), shown on the thread itself, not only in a pop-up. */
+  threadErrors?: Record<string, string>;
+  /** The load failed: the list area shows this with a Retry instead of a bare page (C68). */
+  loadError?: string;
 }
 
 export type PostedMessage =
@@ -173,10 +177,12 @@ header .on-you { font-size: 11.5px; color: var(--sev-minor); }
 .skel-meta { width: 150px; height: 10px; margin-top: 4px; }
 .skel-badge { width: 90px; height: 18px; }
 .skel-count { width: 60px; height: 14px; }
+.thread-error, .load-error { color: var(--sev-blocker); font-size: 12px; padding: 8px 0; }
+.load-error { padding: 16px 20px; }
 ${MARKDOWN_CSS}
 `;
 
-function threadRow(t: PostedThreadView, expanded: boolean, opinion: string | undefined, now: number, vocabulary: Vocabulary, draft: string): string {
+function threadRow(t: PostedThreadView, expanded: boolean, opinion: string | undefined, now: number, vocabulary: Vocabulary, draft: string, error?: string): string {
   const chip = STATUS_CHIP[t.status];
   const open = t.status !== 'resolved' && t.status !== 'conceded';
   return `<div class="th-row" data-thread="${e(t.threadId)}">
@@ -203,19 +209,20 @@ function threadRow(t: PostedThreadView, expanded: boolean, opinion: string | und
         .join('')}
       ${t.status === 'stale' ? `<div class="stale-note">⚠ Line moved in new commits — ${e(vocabulary.platformName)} dropped the anchor.</div>` : ''}
       ${opinion ? `<div class="entry entry-agent"><div class="entry-label">agent · second opinion</div>${e(opinion)}</div>` : ''}
+      ${error ? `<div class="thread-error" role="alert">${e(error)}</div>` : ''}
       ${
         open
           ? `<div class="th-actions">
-        <button class="btn btn-agent" data-opinion="${e(t.threadId)}">Ask the agent</button>
-        <button class="btn btn-ok" data-resolve="${e(t.threadId)}">Resolve thread</button>
-        <button class="btn" data-concede="${e(t.threadId)}">Concede — they're right</button>
+        <button class="btn btn-agent" data-opinion="${e(t.threadId)}" data-busy-key="opinion:${e(t.threadId)}">Ask the agent</button>
+        <button class="btn btn-ok" data-resolve="${e(t.threadId)}" data-busy-key="resolve:${e(t.threadId)}">Resolve thread</button>
+        <button class="btn" data-concede="${e(t.threadId)}" data-busy-key="concede:${e(t.threadId)}">Concede — they're right</button>
         <div class="reply-row">
           <input class="input" id="reply-input" data-reply="${e(t.threadId)}" value="${e(draft)}" placeholder="Reply…">
-          <button class="btn" data-reply-send="${e(t.threadId)}">Send</button>
+          <button class="btn" data-reply-send="${e(t.threadId)}" data-busy-key="reply:${e(t.threadId)}">Send</button>
           <span class="kbd">↩</span>
         </div>
       </div>`
-          : `<div class="closed-note">✓ ${e(t.closedBy ?? 'closed')}<button class="btn" data-reopen="${e(t.threadId)}">Re-open thread</button></div>`
+          : `<div class="closed-note">✓ ${e(t.closedBy ?? 'closed')}<button class="btn" data-reopen="${e(t.threadId)}" data-busy-key="reopen:${e(t.threadId)}">Re-open thread</button></div>`
       }
     </div>`
         : ''
@@ -239,6 +246,16 @@ function headTools(state: PostedViewState): string {
  * a refresh must not leave a stale "N on you" count next to fresh rows.
  */
 function postedRowsRegion(state: PostedViewState): string {
+  if (state.loadError !== undefined) {
+    return `<header>
+      <h1>Reviews you contributed to · ${e(state.podName)}</h1>
+      <div class="head-right"><button class="tool" id="pr-back-dash">Dashboard</button></div>
+    </header>
+    <div class="load-error" role="alert">
+      <div>Could not load posted reviews: ${e(state.loadError)}</div>
+      <button class="btn" id="pr-retry" type="button">Retry</button>
+    </div>`;
+  }
   if (state.loading) {
     // Every pending row renders, archived or not, and the header carries no
     // filter: `pendingRows` come from local history *before* the fetch that
@@ -338,6 +355,7 @@ function postedDetailRegion(state: PostedViewState): string {
           state.now,
           state.vocabulary,
           state.replyDrafts[replyDraftKey(selected.view.repoId, selected.view.crNumber, t.threadId)] ?? '',
+          state.threadErrors?.[t.threadId],
         ))
         .join('')}
     </div>`;
@@ -363,6 +381,7 @@ const SCRIPT = `
   // delegated listeners on one id means two messages per click, and both
   // panels understand 'refresh'/'rerun', so the action would run twice.
   document.addEventListener('click', (ev) => { if (ev.target.closest('#pr-refresh')) post({ type: 'refresh' }); });
+  document.addEventListener('click', (ev) => { if (ev.target.closest('#pr-retry')) post({ type: 'refresh' }); });
   document.addEventListener('click', (ev) => { if (ev.target.closest('#pr-back-dash')) post({ type: 'backToDashboard' }); });
   document.addEventListener('click', (ev) => { if (ev.target.closest('#pr-rerun')) post({ type: 'rerun' }); });
   // An attribute, not an id like #refresh: the header tool and the

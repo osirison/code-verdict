@@ -52,9 +52,11 @@ export type ChangesetMessage =
   | { type: 'openFinding'; changesetId: string; itemId: string }
   | { type: 'reviewTogether'; changesetId: string }
   | { type: 'removeChangeset'; changesetId: string }
-  | { type: 'back' };
+  | { type: 'back' }
+  | { type: 'retry' };
 
 const CSS = `
+.load-error { display: flex; flex-direction: column; gap: 12px; color: var(--sev-blocker); font-size: 12.5px; }
 .wrap { max-width: 900px; padding: 26px 30px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
 .title-row { display: flex; align-items: center; gap: 10px; }
 .glyph { color: var(--agent); font-size: 21px; }
@@ -194,6 +196,7 @@ document.addEventListener('click', (ev) => {
   if (ev.target.closest('#remove-changeset')) post({ type: 'removeChangeset', changesetId: changesetId() });
 });
 on('cs-back', 'back');
+on('cs-retry', 'retry');
 `;
 
 /**
@@ -256,6 +259,24 @@ export function renderChangesetHtml(state: ChangesetViewState, nonce: string): s
  * full page: this is the only document a cold open ever runs the script
  * from, and the later data patch only ever patches into it.
  */
+/**
+ * The load failed (C68): the header, the reason, and a Retry that loads again.
+ * Replaces a pop-up plus a jump to the dashboard, which took the screen away
+ * from the person who had just asked for it. Same `cs-body` container and
+ * script as the loading document, so a later data patch replaces it.
+ */
+export function renderChangesetErrorHtml(
+  podName: string,
+  changesetLabel: string,
+  changesetId: string,
+  message: string,
+  nonce: string,
+): string {
+  const bodyInner = `<header><div class="title-row"><span class="glyph">⧉</span><h1>${e(changesetLabel)}</h1></div><div class="subline">${e(podName)}</div></header><section class="load-error" role="alert"><div>Could not load this changeset: ${e(message)}</div><div><button class="btn" id="cs-retry" type="button">Retry</button> <button class="btn" id="cs-back">Back to dashboard</button></div></section>`;
+  const body = shell(changesetId, bodyInner);
+  return renderPage({ title: `Verdict: Changeset · ${changesetLabel}`, nonce, css: CSS, body, script: SCRIPT, breadcrumb: { current: changesetLabel }, routeClass: CHANGESET_ROUTE.className });
+}
+
 export function renderChangesetLoadingHtml(
   podName: string,
   changesetLabel: string,

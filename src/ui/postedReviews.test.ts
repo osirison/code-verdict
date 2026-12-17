@@ -310,8 +310,8 @@ describe('posted-review thread actions patch instead of refetching (task 7.4)', 
     handlers.message?.({ type: 'reply', threadId: 'thread-1', text: 'Still not convinced.' });
     await flush();
 
-    // No patch, only the note that the send is over (so the page can allow a retry).
-    expect(panel.webview.postMessage.mock.calls.map((c) => (c[0] as { type: string }).type)).toEqual(['verdict:replySettled']);
+    // Only the thread's own error patch (C68), then the note that the send is over (so the page can allow a retry).
+    expect(panel.webview.postMessage.mock.calls.map((c) => (c[0] as { type: string }).type)).toEqual(['verdict:replySettled', 'verdict:regions']);
     expect(panel.webview.postMessage).toHaveBeenCalledWith({
       type: 'verdict:replySettled', threadId: 'thread-1', text: 'Still not convinced.', ok: false, remainder: '',
     });

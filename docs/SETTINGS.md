@@ -1,7 +1,7 @@
 # Code Verdict settings reference
 
 Every setting the extension contributes, what it actually does, and when you would change it. All
-47 live under `codeVerdict.*` in VS Code settings.
+48 live under `codeVerdict.*` in VS Code settings.
 
 Sizing a review is covered separately in [REVIEW-BUDGETS.md](REVIEW-BUDGETS.md) — this page keeps
 the budget entries to one line each and links there.
@@ -58,6 +58,7 @@ Pick the numbers before you start: [REVIEW-BUDGETS.md](REVIEW-BUDGETS.md).
 | settings | takes effect |
 | --- | --- |
 | `notifications.*`, `trace.api`, `trace.rawPayloads`, `agentLocations`, `showDemoAgent`, `contextUsage.enabled`, `autoAdvance`, `agentVoice`, `changesets.*` | immediately — no reload, no new run |
+| `trace.timing` | immediately — the next click is logged to the "Verdict: Timing" output channel |
 | all `harness.*`, all `agentRun.*`, `profile`, `repositories` | on the next review you start; a review already running keeps the limits it started with |
 | all `context.*` (the six budget and include settings) | the next time you **open** a review screen — an already-open screen keeps the values it read when it opened |
 | `instanceUrl` | only when you create a new pod |
@@ -297,7 +298,7 @@ Add the repository's key, written `<host>/<repository path>`, and what you want 
 ### The two lists below are generated
 
 <!-- settings-table:buckets:begin -->
-47 settings, each in exactly one group.
+48 settings, each in exactly one group.
 
 **Profiled (7)**
 
@@ -314,7 +315,7 @@ Add the repository's key, written `<host>/<repository path>`, and what you want 
 - `codeVerdict.profile`
 - `codeVerdict.repositories`
 
-**Not profiled (38)**
+**Not profiled (39)**
 
 - `codeVerdict.instanceUrl`
 - `codeVerdict.agentLocations`
@@ -353,6 +354,7 @@ Add the repository's key, written `<host>/<repository path>`, and what you want 
 - `codeVerdict.changesets.trailer`
 - `codeVerdict.changesets.branchDetection`
 - `codeVerdict.trace.api`
+- `codeVerdict.trace.timing`
 - `codeVerdict.trace.rawPayloads`
 <!-- settings-table:buckets:end -->
 
@@ -764,6 +766,7 @@ It asks first, in a dialog, and clears only when you press "Clear cache" there.
 | `autoAdvance` | `src/ui/reviewPanelOptions.ts`, used by both `src/ui/reviewFlow.ts` and `src/ui/changesetReview.ts` |
 | `trace.api` | `src/extension.ts` |
 | `trace.rawPayloads` | `src/app/lmAgent.ts` |
+| `trace.timing` | `src/extension.ts`, `src/ui/clickTiming.ts` (lines written from `src/ui/appSurface.ts`) |
 | the seven removed keys | no reader, ever; swept out of `settings.json` by `src/ui/settingsMigration.ts`, called from `src/extension.ts` at activation |
 
 Every setting above resolves an unusable value to its own declared default. Each is validated by

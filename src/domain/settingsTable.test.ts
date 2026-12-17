@@ -41,10 +41,10 @@ describe('docs/SETTINGS.md generated tables', () => {
     }
   });
 
-  it('puts all 47 settings in exactly one bucket: 7 profiled, 2 profile settings, 38 not profiled', () => {
+  it('puts all 48 settings in exactly one bucket: 7 profiled, 2 profile settings, 39 not profiled', () => {
     const text = readFileSync(docs, 'utf8');
     expect(text).toMatch(/Profiled \(7\)/);
     expect(text).toMatch(/Profile settings \(2\)/);
-    expect(text).toMatch(/Not profiled \(38\)/);
+    expect(text).toMatch(/Not profiled \(39\)/);
   });
 });

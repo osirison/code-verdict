@@ -528,6 +528,83 @@ state is per route: the page keeps a bounded, route-keyed snapshot (saved when a
 leaves a route, reapplied on return), so one screen's scroll and open sections never land on
 another's.
 
+## Every click answers: the click feedback protocol
+
+A click on the main panel must show that it was pressed, say what it waits for, and always end.
+Three pieces cooperate, and none of them knows what a click opens.
+
+- **The table** (`CLICK_ACTIONS`, `src/ui/clickFeedback.ts`), one entry per `<screen>:<message type>`
+  (the screen is the route id up to the first colon). `kind` says what the page does with the
+  control (`none`, `local`, `work`, `navigate`, `external`), `stage` is the first stage line,
+  `retryable` offers Retry on a failure. It is serialized into the shell's script, so page and host
+  agree by construction. Typed text (draft saves, debounced commits) must be `none`. A row that is
+  redrawn needs an id or a `data-busy-key`, or it loses its busy mark. A new message type needs an
+  entry: `src/ui/clickActionCoverage.test.ts` reads each screen's page script and fails when one is
+  missing.
+- **Stage and done.** The page stamps `clickId` on a message posted during a click, keydown or
+  change, and marks the control busy before it posts. `AppSurface.dispatch` answers with
+  `verdict:stage` (the table's first stage, words from `stageText` in `src/ui/vocab.ts`), then
+  `verdict:done` with `ok` (and a plain-words `error`) once every handler has settled. A handler
+  that `void`s its work is answered at once, so handlers return or await the real work, and
+  `AppRoute.stage` posts later stages. A handler that catches its own error and shows it in place
+  answers `ok: true`; one that throws is shown on the stage line, with Retry when the table says so.
+  A message without a `clickId` is never answered.
+- **Placeholders and errors in place.** A screen paints a placeholder that names what it waits for
+  before its first wait, and a load error is the screen's own error panel with Retry, never the
+  bare fallback page or a pop-up that leaves the screen.
+- **The timing log.** With `codeVerdict.trace.timing` on, the page sends its own durations (click
+  to first response, click to done) as `verdict:clickTiming`, and the host times its own stages;
+  both go to the "Verdict: Timing" output channel (`src/ui/clickTiming.ts`). The two clocks are
+  never mixed, because under remote editing they run on different machines.
+
+### The sidebar answers its own clicks
+
+The sidebar is a separate `WebviewView`, so the shared click script and the stage line are not in
+its page; it has a smaller script of its own (`src/ui/sidebarHtml.ts`) and one host class
+(`src/ui/sidebar.ts`).
+
+- **Pressed mark, held on the host.** Every control that posts a message carries a
+  `data-busy-key`. The page marks the clicked control (`aria-busy`, `is-busy`, `aria-disabled`) in
+  the same frame, ignores a second click on it, and posts the key as `busyKey`. The host keeps the
+  busy keys in a set until the click's handler settles. It could not live only in the page: every
+  pod-data landing assigns `webview.html` again, which wipes the page. So the host renders the keys
+  into every document (`data-busy` on `.side`), tells an armed page when a click ends
+  (`verdict:busy` with the keys still busy), and the page re-applies its marks after every region
+  patch (`window.verdictClickPatched`). A page that has not armed yet gets a whole document
+  instead of a message.
+- **Progress bar on the view.** Refresh, the pod switch and Open issue also run under
+  `withProgress({ location: { viewId: 'codeVerdict.sidebar' } })`, the thin bar VS Code draws on
+  the view. The other clicks are quick and show only the pressed mark.
+- **The notice line** (`#sidebar-notice`, a polite live region and a patchable region): the stage
+  while refresh works ("Checking for updates…"), "Up to date" for a moment when nothing changed, and
+  a failure in plain words. The message handler has a catch around it, so a failure lands there
+  and the control is never left busy. A failure stays until the next click.
+- **Refresh adds no platform call.** It reads the shared store, as before. If the held data is
+  the same after the repaint, it says "Up to date" (`stageText('upToDate')`).
+- **Pod switch placeholder.** When the store holds nothing for the pod, `render()` paints the pod
+  header with the lists replaced by "Loading <change requests>…" (noun from the `Vocabulary`)
+  before it waits for the fetch.
+- **Open issue** goes through `openPage` and stays pressed until `openExternal` answers; `false`
+  shows "Could not open the page" in the notice line.
+
+### Clicks outside the panel
+
+A palette command, key chord or status-bar segment has no page of its own to mark, so VS Code's
+progress display answers (`src/ui/outsideFeedback.ts`), and a click that lands on an open screen
+reaches that screen through the same dispatcher:
+
+| Click | Display |
+|---|---|
+| Add project; sign-in setup and the debug pod | notification progress. Add project is cancellable ("Looking up…"; cancelling means the answer is not acted on, the request in flight is not aborted). Sign-in is not cancellable. |
+| Palette Refresh | window progress ("Checking for updates…"); reports "Up to date" for a moment when no new data landed. It makes no platform call of its own. |
+| New changeset | the picker opens at once and is handed the pod data as a promise, so VS Code shows its own busy bar while it loads. |
+| Symbol search in Add context | a quick pick with `busy = true` while the search runs. |
+| Palette, key and status-bar commands on an open screen | the host makes a click id with the `h:` prefix (`AppRoute.command`), so the screen shows the stage line and ends it with done like a click in the page. |
+| Links that open a web page (Open MR, Open issue) | pressed until `openExternal` answers (`openPage`); `false` becomes "Could not open the page". |
+
+Refresh, in the sidebar and the palette, does not fetch fresh data on purpose: that adds platform
+calls and needs the owner's decision. The dashboard's own refresh button does fetch.
+
 ## The status bar shows only what is Verdict's
 
 Spec §14 is drawn from a prototype that mocks the whole VS Code window, so its `⎇ branch` and
@@ -636,6 +713,42 @@ scoped one, so existing pods are not silently signed out.
   own `window.scrollTo` double in `beforeParse` and redefines `scrollX`/`scrollY` over it
   (`dashboardScript.test.ts`), asserting on what was set and read back — never on layout, which
   jsdom does not do. Issue #43 tracks generalising this into a harness.
+- **Click timing** (`npm run timing`, not part of `npm test`): how long after a click the reviewer
+  sees any response, and how long until the work is done, with a simulated slow platform and a slow
+  model. `src/testing/clickTiming.timing.ts` drives the real panels (`AppSurface`, the dashboard,
+  review, posted-reviews, changeset, settings and tuning screens, the sidebar, `AppStore`,
+  `ReviewRunManager` and the review harness) over the real GitLab provider, which talks to the
+  emulator through `emulatorFetch(emulator, { latencyMs })`. The pieces in `src/testing/clickTiming.ts`:
+  a fake webview that timestamps every `webview.html` assignment (a full render) and every
+  `postMessage` (`verdict:regions` with a `routeKey` is a navigation patch, without one an in-place
+  patch) and echoes `verdictReady` after each assignment as the real page does; `delayedModelTurn`,
+  a scripted reviewer standing in for the model (no model call of any kind) that waits before its
+  first output and before every later turn; and an investigation source that reads the emulator's
+  diff with no delay, because production reads it from a local clone, not the platform. Everything
+  runs on vitest fake timers, so a 45 second review takes milliseconds and the figures are exact for
+  the simulated delays. Default delays are printed above the table: 300 ms per platform call (a
+  second profile at 1000 ms) and a model that takes 3000 ms to first output and 2000 ms per later
+  turn. Columns: *first visible* is the click to the first full render or patch that changes what the page shows (a repaint of
+  exactly what is already there, nonce aside, is counted under *identical repaints* instead,
+  because it is not a response);
+  *first feedback* is the click to the first `verdict:stage` or `verdict:done` the extension posts to
+  the page (C68; the harness stamps a click id on every click, as the page script would), target 0 ms;
+  it is when the page is handed its first words, not when they paint, because no page script runs here;
+  *done* is the click to the end of the work; *calls* are platform calls; *waves* are round trips on
+  the critical path (a call that starts with none in flight), so `waves x platform ms` is the floor
+  on *done* for platform-bound clicks; *max parallel* is the most calls in flight at once; *full
+  renders*, *patches* and *nav patches* are whole-document assignments, in-place region patches and
+  route swaps. A second table times the local rendering functions on the real clock. To add a click:
+  add an `it` to the loop in `clickTiming.timing.ts` that opens the screen with `drive()` (a promise
+  that waits on fake timers) and then calls `measure('<screen>:<message type>', profile, click)`.
+  A later change that adds a pressed state or a placeholder can assert that *first visible* is below
+  the platform delay for its row. Not covered: feedback the page draws itself at the click (the
+  harness never runs page scripts; since C68 the shared click script in `theme.ts` marks every
+  control that posts a click busy before it posts, and the dashboard's refresh button keeps its own
+  spinner, so *first visible* overstates what the reviewer waits for; the page side is proven in
+  `clickFeedbackScript.test.ts`), real webview load and layout, real model latency,
+  `vscode.lm` model discovery, settings.json writes, and anything behind a QuickPick or input box
+  (`switchPod`, `runReview`), which need a person.
 - **Adversarial and limits** (the review harness): tests feed forged tool names, fabricated source
   ids, changed digests, another head's evidence, and oversized/unavailable provider content into a
   real attempt, and assert it cannot forge host instructions, complete without inspecting a file, or

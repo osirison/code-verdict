@@ -11,6 +11,7 @@
  * metadata use JetBrains Mono like the POC, falling back to the user's
  * editor font when it is not installed (no font is bundled).
  */
+import { clickFlagsJson } from './clickFeedback';
 
 export const VERDICT_TOKENS_CSS = `
 :root {
@@ -163,6 +164,20 @@ a { color: var(--link); text-decoration: none; }
  * zero (issue #45).
  */
 .skel { display: inline-block; background: var(--bg3); border: 1px solid var(--line2); border-radius: 4px; color: transparent; animation: skel-pulse 1.4s ease-in-out infinite; }
+
+/* Click feedback (C68). One pressed style for every control, one busy style, and
+   the stage line. Class-based only: a style attribute is dropped by the CSP. */
+button:active, a:active, [role=button]:active { filter: brightness(.9); }
+.is-busy { cursor: progress; opacity: .75; }
+.app-stage { position: sticky; top: 0; z-index: 60; display: flex; align-items: center; gap: 10px; height: 0; overflow: hidden; padding: 0 18px; background: var(--bg2); color: var(--fg2); font-size: 11.5px; }
+.app-stage.is-active { height: auto; min-height: 28px; border-bottom: 1px solid var(--line); }
+.app-stage-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; overflow: hidden; }
+.app-stage.is-active .app-stage-bar::after { content: ''; display: block; width: 30%; height: 100%; background: var(--sev-minor); animation: stage-slide 1.2s ease-in-out infinite; }
+.app-stage.is-error .app-stage-bar::after { animation: none; width: 100%; background: var(--sev-blocker); }
+.app-stage-text { flex: 1; }
+.app-stage-btn { border: 1px solid var(--line2); background: none; color: var(--link); border-radius: 4px; padding: 2px 8px; font: 500 11px/1.4 var(--font-ui); cursor: pointer; }
+@keyframes stage-slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) { .app-stage.is-active .app-stage-bar::after { animation: none; width: 100%; opacity: .6; } }
 
 .mono { font-family: var(--font-mono); }
 .dim { color: var(--fg-dim); }
@@ -586,6 +601,7 @@ export const REGIONS_SCRIPT = `
       const el = document.getElementById(id);
       if (el) el.innerHTML = data.regions[id];
     }
+    if (window.verdictClickPatched) window.verdictClickPatched(entering);
     if (entering) {
       currentRoute = data.routeKey;
       document.getElementById('app-route')?.setAttribute('data-route-key', data.routeKey);
@@ -695,6 +711,147 @@ export function extractRouteRegions(html: string): RouteRegions | undefined {
  * the shell outlives the route that first painted it: a breadcrumb patched
  * in later must already be wired.
  */
+/**
+ * The shared click-feedback script (C68), installed first in every full page's
+ * bootstrap, right after `acquireVsCodeApi()`. It REPLACES `window.verdictVscode`
+ * with a wrapper (the real API object is frozen, so assigning over its
+ * `postMessage` would silently do nothing) and so reaches every screen script,
+ * which all take `vscode` from `window.verdictVscode`.
+ *
+ * Wire protocol: a message posted during a click, key or change event gets a
+ * `clickId` (unique per page); messages posted by timers, debounces or the
+ * ready handshake get none. The host answers `verdict:stage {clickId, stage}`
+ * and `verdict:done {clickId, ok, error?}`; the page then reports
+ * `verdict:clickTiming {action, firstFeedbackMs, doneMs}` (durations from this
+ * page's own clock, never a timestamp).
+ *
+ * The per-action flags come from `clickFeedback.ts` at render time, as
+ * `<screen>:<type>` -> kind letter (n none, l local, w work, v navigate,
+ * x external) plus `r` when retryable. No regexes and no backslashes in here:
+ * the template literal eats a backslash. Comments live in this block, not in
+ * the string, because the shell document's size is budgeted.
+ */
+const CLICK_SCRIPT = `;(() => {
+const FLAGS = ${clickFlagsJson()};
+const raw = window.verdictVscode;
+const SKIP = { verdictReady: 1, 'verdict:clickTiming': 1 };
+const CONTROL = 'button, a, [role=button], [data-busy-key]';
+const pending = new Map();
+const salt = Math.random().toString(36).slice(2, 8);
+let seq = 0, act = null, err = null, tick = 0;
+const now = () => window.performance.now();
+const $ = (id) => document.getElementById(id);
+const ctl = (t) => (t && t.closest ? t.closest(CONTROL) : null);
+const keyOf = (el) => (!el ? '' : el.id ? 'i:' + el.id : el.getAttribute('data-busy-key') ? 'k:' + el.getAttribute('data-busy-key') : '');
+const find = (c) => {
+  if (c.key && c.key[0] === 'i') return $(c.key.slice(2));
+  if (c.key) for (const el of document.querySelectorAll('[data-busy-key]')) if ('k:' + el.getAttribute('data-busy-key') === c.key) return el;
+  return null;
+};
+const mark = (el, on, hard) => {
+  if (!el) return;
+  if (on) {
+    el.setAttribute('aria-busy', 'true'); el.classList.add('is-busy');
+    if (hard) el.setAttribute('aria-disabled', 'true');
+  } else {
+    el.removeAttribute('aria-busy'); el.classList.remove('is-busy');
+    if (hard) el.removeAttribute('aria-disabled');
+  }
+};
+const apply = () => { for (const c of pending.values()) { const el = find(c) || (c.el && c.el.isConnected ? c.el : null); if (el) { c.el = el; mark(el, true, c.hard); } } };
+const unmark = (c) => { mark(find(c), false, c.hard); mark(c.el, false, c.hard); };
+const screen = () => { const r = $('app-route'); const k = r && r.dataset.routeKey; return k ? k.split(':')[0] : ''; };
+const render = () => {
+  window.clearTimeout(tick);
+  const box = $('app-stage'), text = $('app-stage-text'), retry = $('app-stage-retry'), dismiss = $('app-stage-dismiss');
+  if (!box || !text) return;
+  let c = null;
+  for (const o of pending.values()) if (o.on) c = o;
+  if (!c && !err) { box.classList.remove('is-active', 'is-error'); text.textContent = ''; retry.hidden = true; dismiss.hidden = true; return; }
+  box.classList.add('is-active');
+  box.classList.toggle('is-error', !!err);
+  retry.hidden = !(err && err.retry);
+  dismiss.hidden = !err;
+  if (err) { text.textContent = err.text; return; }
+  const t = now(), secs = Math.floor((t - c.t0) / 1000);
+  const name = c.stage.endsWith('…') ? c.stage.slice(0, -1) : c.stage;
+  text.textContent = t - c.last >= 15000 ? 'Still waiting on ' + name + ' (' + secs + ' s)' : secs >= 2 ? c.stage + ' (' + secs + ' s)' : c.stage;
+  tick = window.setTimeout(render, 1000 - ((t - c.t0) % 1000));
+};
+const drop = (c, report) => {
+  window.clearTimeout(c.timer);
+  pending.delete(c.id);
+  unmark(c);
+  if (report && !c.host) raw.postMessage({ type: 'verdict:clickTiming', action: c.action, firstFeedbackMs: Math.round(c.first < 0 ? now() - c.t0 : c.first), doneMs: Math.round(now() - c.t0) });
+};
+const begin = (message, action, flag, el) => {
+  err = null;
+  if (flag[0] === 'v') for (const o of Array.from(pending.values())) if (o.nav) drop(o, false);
+  const c = { id: salt + '-' + (++seq), action, msg: Object.assign({}, message), retry: flag.length > 1, nav: flag[0] === 'v', hard: flag[0] !== 'l', el, key: keyOf(el), t0: now(), first: -1, last: now(), stage: 'Working…', on: false, timer: 0 };
+  pending.set(c.id, c);
+  mark(el, true, c.hard);
+  c.timer = window.setTimeout(() => { c.on = true; render(); }, 100);
+  return c.id;
+};
+const send = (message) => {
+  const type = message && typeof message.type === 'string' ? message.type : '';
+  if (!act || !type || SKIP[type]) return raw.postMessage(message);
+  const action = type === 'appBack' ? 'app:appBack' : screen() + ':' + type;
+  const flag = FLAGS[action] || 'l';
+  if (flag[0] === 'n') return raw.postMessage(message);
+  const el = act.el && !act.el.closest('#app-stage') ? act.el : null;
+  const id = begin(message, action, flag, el);
+  return raw.postMessage(Object.assign({}, message, { clickId: id }));
+};
+window.verdictVscode = { postMessage: send, getState: () => raw.getState(), setState: (s) => raw.setState(s) };
+window.verdictClickPatched = (entering) => {
+  if (entering) for (const c of Array.from(pending.values())) if (!find(c) && !(c.el && c.el.isConnected)) drop(c, true);
+  apply();
+  render();
+};
+const arm = (ev) => {
+  const el = ctl(ev.target);
+  if (ev.type === 'click' && el && el.classList.contains('is-busy') && el.getAttribute('aria-busy') === 'true') { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
+  const mine = { el: ev.type !== 'keydown' || ev.key === 'Enter' || ev.key === ' ' ? el : null };
+  act = mine;
+  window.setTimeout(() => { if (act === mine) act = null; }, 0);
+};
+const disarm = () => { act = null; };
+for (const type of ['click', 'keydown', 'change']) { window.addEventListener(type, arm, true); window.addEventListener(type, disarm); }
+window.addEventListener('message', (ev) => {
+  const d = ev.data;
+  let c = d && typeof d.clickId === 'string' ? pending.get(d.clickId) : null;
+  if (!c && d && d.type === 'verdict:stage' && typeof d.clickId === 'string' && d.clickId.startsWith('h:')) {
+    c = { id: d.clickId, action: 'host', msg: {}, retry: false, nav: false, hard: false, el: null, key: '', t0: now(), first: -1, last: now(), stage: 'Working…', on: false, timer: 0, host: true };
+    pending.set(c.id, c);
+    c.timer = window.setTimeout(() => { c.on = true; render(); }, 100);
+  }
+  if (!c) return;
+  if (d.type === 'verdict:stage') {
+    if (c.first < 0) c.first = now() - c.t0;
+    c.stage = String(d.stage); c.last = now();
+    render();
+  } else if (d.type === 'verdict:done') {
+    if (c.first < 0) c.first = now() - c.t0;
+    if (d.ok === false) err = { text: String(d.error || 'Something went wrong.'), msg: c.msg, retry: c.retry };
+    drop(c, true);
+    render();
+  }
+});
+document.addEventListener('click', (ev) => {
+  const t = ev.target;
+  if (t.closest && t.closest('#app-stage-dismiss')) { err = null; render(); }
+  else if (t.closest && t.closest('#app-stage-retry') && err) { const m = err.msg; err = null; render(); send(m); }
+});
+})();`;
+
+/**
+ * The stage line (C68): outside `#app-route` and `#app-breadcrumb`, so no
+ * navigation patch replaces it. Always in the DOM so a polite live region
+ * announces its text changes; `CLICK_SCRIPT` toggles `is-active`.
+ */
+const STAGE_HTML = '<div id="app-stage" class="app-stage" role="status" aria-live="polite"><span class="app-stage-bar" aria-hidden="true"></span><span id="app-stage-text" class="app-stage-text"></span><button id="app-stage-retry" class="app-stage-btn" type="button" hidden>Retry</button><button id="app-stage-dismiss" class="app-stage-btn" type="button" hidden>Dismiss</button></div>';
+
 const APP_BACK_SCRIPT = `document.addEventListener('click',(ev)=>{if(ev.target.closest('#app-back'))window.verdictVscode.postMessage({type:'appBack'});});`;
 
 /**
@@ -773,7 +930,7 @@ export function renderPage(opts: {
   const routeKeyAttr = opts.routeKey ? ` data-route-key="${escapeHtml(opts.routeKey)}"` : '';
   const body = opts.embedded
     ? opts.body
-    : `<main class="verdict-app"><div id="app-breadcrumb">${CRUMB_START}${crumbContent}${CRUMB_END}</div><div class="app-content" id="app-route"${routeKeyAttr}>${ROUTE_START}${routeContent}${ROUTE_END}</div></main>${renderKeysOverlay(opts.isMac ?? process.platform === 'darwin')}`;
+    : `<main class="verdict-app">${STAGE_HTML}<div id="app-breadcrumb">${CRUMB_START}${crumbContent}${CRUMB_END}</div><div class="app-content" id="app-route"${routeKeyAttr}>${ROUTE_START}${routeContent}${ROUTE_END}</div></main>${renderKeysOverlay(opts.isMac ?? process.platform === 'darwin')}`;
   const keysScript = opts.embedded ? '' : KEYS_SCRIPT;
   const regionsScript = opts.embedded ? (opts.regions ? REGIONS_SCRIPT : '') : REGIONS_SCRIPT;
   const backScript = opts.embedded ? '' : APP_BACK_SCRIPT;
@@ -787,7 +944,7 @@ export function renderPage(opts: {
   // full assignment the screen degrades to rebuilding itself on every change
   // with nothing anywhere reporting why.
   const bootstrap = opts.script || opts.breadcrumb || opts.regions || !opts.embedded
-    ? `window.verdictVscode=acquireVsCodeApi();${backScript}${opts.script ?? ''}${keysScript}${regionsScript}`
+    ? `window.verdictVscode=acquireVsCodeApi();${opts.embedded ? '' : CLICK_SCRIPT}${backScript}${opts.script ?? ''}${keysScript}${regionsScript}`
     : `${keysScript}${regionsScript}`;
   const script = bootstrap ? `<script nonce="${opts.nonce}">${bootstrap}</script>` : '';
   const css = opts.routeClass ? scopeRouteCss(opts.routeClass, opts.css) : opts.css;

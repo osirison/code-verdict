@@ -9,7 +9,7 @@
  * against a fake connection that counts calls — the sibling harness to
  * `appStoreWiring.test.ts`, which drives `ChangesetPanel` the same way.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BUILTIN_AGENT_DESCRIPTOR } from '../app/agents';
 import { changesetDraftKeyFor, changesetPartialDraftKeyFor, retainedFromRun, runKeyForChangeset, type ChangesetDraft } from '../app/retainedReview';
 import { deriveRunControls, type ReviewRunManager, type RunControls, type RunRecord } from '../app/reviewRunManager';
@@ -24,13 +24,16 @@ const world = vi.hoisted(() => ({
   crs: [] as ChangeRequest[],
   submissions: [] as Array<{ ref: ChangeRequestRef; submission: ReviewSubmission }>,
   agentSourcesChanged: undefined as (() => void) | undefined,
+  /** C68: set to make every connection attempt fail, and to hold the platform's submit reply. */
+  connectionError: undefined as Error | undefined,
+  submitGate: undefined as Promise<void> | undefined,
 }));
 
 /** The one `AppSurface` panel, with every full `webview.html` assignment logged. */
 const panel = vi.hoisted(() => {
   const state = {
     htmlLog: [] as string[],
-    messageHandler: undefined as ((message: unknown) => void) | undefined,
+    messageHandler: undefined as ((message: unknown) => unknown) | undefined,
   };
   return {
     state,
@@ -45,7 +48,7 @@ const panel = vi.hoisted(() => {
         state.htmlLog.push(value);
       },
       postMessage: vi.fn(),
-      onDidReceiveMessage: (handler: (message: unknown) => void) => {
+      onDidReceiveMessage: (handler: (message: unknown) => unknown) => {
         state.messageHandler = handler;
         return { dispose: (): void => undefined };
       },
@@ -75,7 +78,7 @@ vi.mock('vscode', () => ({
 
 vi.mock('../app/connections', () => ({
   connectionForPod: () =>
-    Promise.resolve({
+    world.connectionError ? Promise.reject(world.connectionError) : Promise.resolve({
       listOpenChangeRequests: async () => {
         world.calls.changeRequests += 1;
         return [...world.crs];
@@ -94,6 +97,7 @@ vi.mock('../app/connections', () => ({
       },
       submitReview: async (ref: ChangeRequestRef, submission: ReviewSubmission) => {
         world.submissions.push({ ref, submission });
+        await world.submitGate;
         return {
           comments: submission.comments.map((comment) => ({ key: comment.key, ok: true, threadId: `thread-${comment.key}` })),
           summaryPosted: true,
@@ -271,7 +275,11 @@ function controllableRuns() {
   };
 }
 
-async function openPanel(seed: ChangesetDraft = retainedChangesetRecord(), runs: ReviewRunManager = fakeRuns()) {
+async function openPanel(
+  seed: ChangesetDraft = retainedChangesetRecord(),
+  runs: ReviewRunManager = fakeRuns(),
+  openDashboard: () => void = () => undefined,
+) {
   const activePod = pod();
   const podStore = { activePod, list: () => [activePod], upsert: vi.fn(() => Promise.resolve()) } as unknown as PodStore;
   const { AppStore } = await import('../app/appStore.js');
@@ -297,12 +305,12 @@ async function openPanel(seed: ChangesetDraft = retainedChangesetRecord(), runs:
       globalState,
       runs,
       openSingle: () => undefined,
-      openDashboard: () => undefined,
+      openDashboard,
     },
     CHANGESET_ID,
   );
   await flush();
-  return { workspaceState, podStore: podStore as unknown as { activePod: Pod | undefined } };
+  return { workspaceState, podStore: podStore as unknown as { activePod: Pod | undefined; upsert: ReturnType<typeof vi.fn> } };
 }
 
 function lastPosted(): { type: string; regions: Record<string, string> } {
@@ -325,6 +333,8 @@ beforeEach(async () => {
   panel.state.messageHandler = undefined;
   panel.webview.postMessage.mockClear();
   world.agentSourcesChanged = undefined;
+  world.connectionError = undefined;
+  world.submitGate = undefined;
 });
 
 /**
@@ -589,7 +599,11 @@ describe('triage-only messages are refused off the triage screen (this.review ou
     await flush();
 
     expect(dispatched).toBe(true);
-    expect(panel.webview.postMessage).not.toHaveBeenCalled();
+    // Nothing is patched into the page. The command is still answered like a
+    // click (C68), so its stage and done go out; they carry no screen content.
+    const posted = panel.webview.postMessage.mock.calls.map((call) => (call[0] as { type: string }).type);
+    expect(posted.filter((type) => type === 'verdict:regions')).toEqual([]);
+    expect(posted).toEqual(['verdict:stage', 'verdict:done']);
     expect(panel.state.htmlLog.length).toBe(htmlLogBefore);
 
     // A harmless, unguarded message forces a fresh render off live state: if
@@ -810,5 +824,203 @@ describe('changeset-panel-no-live-controls / changeset-missing-live-counts-line:
     // Only the one accepted candidate counts — the unresolved one does not.
     expect(panel.webview.html).toContain('1 finding so far');
     expect(panel.webview.html).toContain('5 model turns used');
+  });
+});
+
+// ---- C68 — every click answers at once, and a load error shows in place ----------
+
+describe('click feedback on the changeset review (C68)', () => {
+  /** What the page would be told, in order, with the document at the moment of each done. */
+  function record(): { events: string[]; htmlAtDone: string[] } {
+    const events: string[] = [];
+    const htmlAtDone: string[] = [];
+    panel.webview.postMessage.mockImplementation((m: Record<string, unknown>) => {
+      if (m.type === 'verdict:stage') events.push(`stage:${String(m.stage)}`);
+      if (m.type === 'verdict:done') {
+        events.push(m.ok === true ? 'done' : 'done:failed');
+        htmlAtDone.push(panel.webview.html);
+      }
+      return Promise.resolve(true);
+    });
+    return { events, htmlAtDone };
+  }
+
+  const send = (message: Record<string, unknown>): Promise<void> =>
+    panel.state.messageHandler?.(message) as Promise<void>;
+
+  afterEach(() => {
+    panel.webview.postMessage.mockReset();
+  });
+
+  /** A changeset run that the manager accepts: the panel then shows its Running screen. */
+  function runsThatStart() {
+    const runs = controllableRuns();
+    runs.trigger.mockReturnValue({ key: runKeyForChangeset(CHANGESET_ID), status: 'queued', lifecycle: 'queued' });
+    return runs;
+  }
+
+  it.each(['run', 'rerun', 'retryRun', 'reanchor'])(
+    '%s: the stage is posted before the held reply lands, and done only once the Running screen shows',
+    async (type) => {
+      const runs = runsThatStart();
+      const opened = await openPanel(undefined as unknown as ChangesetDraft, runs as unknown as ReviewRunManager);
+      const log = record();
+      let releaseUpsert!: () => void;
+      opened.podStore.upsert.mockImplementationOnce(() => new Promise<void>((resolve) => { releaseUpsert = resolve; }));
+
+      const dispatched = send({ type, clickId: 'c1' });
+      await vi.waitFor(() => expect(releaseUpsert).toBeTypeOf('function'));
+      expect(log.events).toEqual(['stage:Preparing the review…']);
+      releaseUpsert();
+      await dispatched;
+      expect(log.events).toEqual(['stage:Preparing the review…', 'done']);
+      expect(log.htmlAtDone[0]).toContain('data-flow-screen="running"');
+    },
+  );
+
+  /** Both members' findings accepted and the summary screen showing, with the platform's reply held. */
+  async function onSummary() {
+    await openPanel();
+    send({ type: 'verdict', itemId: 'i1', verdict: 'accepted', applyFix: false });
+    await flush();
+    send({ type: 'verdict', itemId: 'i2', verdict: 'accepted', applyFix: false });
+    await flush();
+    send({ type: 'generateSummary' });
+    await flush();
+    expect(panel.webview.html).toContain('data-flow-screen="summary"');
+  }
+
+  it.each(['submit', 'retrySubmit'])(
+    '%s: the stage comes first, and — with no Submitting screen to switch to — done comes when the posting ends',
+    async (type) => {
+      await onSummary();
+      const log = record();
+      let releasePost!: () => void;
+      world.submitGate = new Promise<void>((resolve) => { releasePost = resolve; });
+
+      const dispatched = send({ type, clickId: 'c2' });
+      await vi.waitFor(() => expect(world.submissions.length).toBeGreaterThan(0));
+      expect(log.events).toEqual(['stage:Saving your decisions…']);
+      releasePost();
+      await dispatched;
+      expect(log.events).toEqual(['stage:Saving your decisions…', 'done']);
+    },
+  );
+
+  it('a palette command on the open changeset review (Run review) shows the stage line like a click: host-made id, stage first, done when the Running screen shows', async () => {
+    const runs = runsThatStart();
+    const opened = await openPanel(undefined as unknown as ChangesetDraft, runs as unknown as ReviewRunManager);
+    const log = record();
+    const stages: Array<Record<string, unknown>> = [];
+    const inner = panel.webview.postMessage.getMockImplementation()!;
+    panel.webview.postMessage.mockImplementation((m: Record<string, unknown>) => {
+      if (m.type === 'verdict:stage') stages.push(m);
+      return inner(m);
+    });
+    let releaseUpsert!: () => void;
+    opened.podStore.upsert.mockImplementationOnce(() => new Promise<void>((resolve) => { releaseUpsert = resolve; }));
+    const { ChangesetReviewPanel } = await import('./changesetReview.js');
+
+    expect(ChangesetReviewPanel.handleCommand('codeVerdict.runReview')).toBe(true);
+    await vi.waitFor(() => expect(releaseUpsert).toBeTypeOf('function'));
+    expect(log.events).toEqual(['stage:Preparing the review…']);
+    expect(stages.every((m) => String(m.clickId).startsWith('h:'))).toBe(true);
+
+    releaseUpsert();
+    await vi.waitFor(() => expect(log.events.at(-1)).toBe('done'));
+    expect(log.htmlAtDone[0]).toContain('data-flow-screen="running"');
+  });
+
+  it('openMr: done waits for openExternal, and a page that could not open is said so on the stage line', async () => {
+    await openPanel();
+    const { env } = await import('vscode');
+    let settle!: (opened: boolean) => void;
+    vi.mocked(env.openExternal).mockImplementationOnce(() => new Promise<boolean>((resolve) => { settle = resolve; }));
+    const sent: Array<Record<string, unknown>> = [];
+    panel.webview.postMessage.mockImplementation((m: Record<string, unknown>) => {
+      if (m.type === 'verdict:done') sent.push(m);
+      return Promise.resolve(true);
+    });
+
+    const dispatched = send({ type: 'openMr', clickId: 'c20' });
+    await vi.waitFor(() => expect(settle).toBeTypeOf('function'));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(sent).toEqual([]);
+
+    settle(false);
+    await dispatched;
+    expect(sent).toEqual([{ type: 'verdict:done', clickId: 'c20', ok: false, error: 'Could not open the page' }]);
+  });
+
+  it('openMr that opens is done with ok', async () => {
+    await openPanel();
+    const { env } = await import('vscode');
+    vi.mocked(env.openExternal).mockImplementationOnce(() => Promise.resolve(true));
+    const sent: Array<Record<string, unknown>> = [];
+    panel.webview.postMessage.mockImplementation((m: Record<string, unknown>) => {
+      if (m.type === 'verdict:done') sent.push(m);
+      return Promise.resolve(true);
+    });
+
+    await send({ type: 'openMr', clickId: 'c21' });
+    expect(sent).toEqual([{ type: 'verdict:done', clickId: 'c21', ok: true }]);
+  });
+
+  it('a load error shows in place with the error panel and Retry: no pop-up, no jump to the dashboard', async () => {
+    world.connectionError = new Error('The platform could not be reached');
+    const openDashboard = vi.fn();
+    await openPanel(undefined as unknown as ChangesetDraft, fakeRuns(), openDashboard);
+
+    const vscode = await import('vscode');
+    expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
+    expect(openDashboard).not.toHaveBeenCalled();
+    expect(panel.webview.html).toContain('The platform could not be reached');
+    expect(panel.webview.html).toContain('id="retry-load"');
+    expect(panel.webview.html).toContain('Could not load this review');
+  });
+
+  it('Retry after a load error loads again, and its click is answered once the screen has loaded', async () => {
+    world.connectionError = new Error('The platform could not be reached');
+    await openPanel(undefined as unknown as ChangesetDraft);
+    expect(panel.webview.html).toContain('id="retry-load"');
+    const log = record();
+
+    world.connectionError = undefined;
+    await send({ type: 'retryLoad', clickId: 'c3' });
+    expect(log.events).toEqual(['stage:Loading the diff…', 'done']);
+    expect(panel.webview.html).not.toContain('id="retry-load"');
+    // The retained review the draft holds is what it opens on.
+    expect(panel.webview.html).toContain('data-flow-screen="triage"');
+  });
+
+  it('a handler that fails is caught: the pop-up shows, the screen repaints, and the click is still answered', async () => {
+    const opened = await openPanel(undefined as unknown as ChangesetDraft);
+    const log = record();
+    opened.podStore.upsert.mockImplementationOnce(() => Promise.reject(new Error('could not save')));
+
+    await send({ type: 'run', clickId: 'c4' });
+
+    const vscode = await import('vscode');
+    expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(expect.stringContaining('could not save'));
+    expect(log.events).toEqual(['stage:Preparing the review…', 'done']);
+  });
+
+  it('the palette path cannot leave a rejection nobody catches', async () => {
+    const opened = await openPanel(retainedChangesetRecord());
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown): void => { rejections.push(reason); };
+    process.on('unhandledRejection', onRejection);
+    try {
+      opened.podStore.upsert.mockImplementationOnce(() => Promise.reject(new Error('could not save')));
+      const { ChangesetReviewPanel } = await import('./changesetReview.js');
+      // `lowerBar` saves the pod before it repaints; the palette dispatches with `void`.
+      panel.state.messageHandler?.({ type: 'lowerBar' });
+      expect(ChangesetReviewPanel.isCommandTargetActive()).toBe(true);
+      await flush();
+      await flush();
+    } finally {
+      process.off('unhandledRejection', onRejection);
+    }
+    expect(rejections).toEqual([]);
   });
 });

@@ -10,7 +10,7 @@ import { deleteTokenIfUnused } from './app/storage';
 import { repoIdsOf } from './app/podQuery';
 import type { Pod, PodSource } from './domain/types';
 import { getProvider, listRealProviders } from './platform/registry';
-import { repoCountOf } from './ui/vocab';
+import { repoCountOf, stageText, UP_TO_DATE_MS } from './ui/vocab';
 import { ReviewHistory } from './app/reviewHistory';
 import { ReviewRunStore } from './app/reviewRuns';
 import { ReviewRunManager } from './app/reviewRunManager';
@@ -41,6 +41,7 @@ import { createReviewHarnessFactory, type HarnessRuntimeDeps } from './app/harne
 import { getDebugAuthBypass } from './debugAuth';
 import { setSessionProvider } from './app/connections';
 import { setApiTraceSink } from './app/apiTrace';
+import { setClickTimingSink } from './ui/clickTiming';
 import { getSignInOptions, needsSignInChoice, type SignInOption } from './signInFlow';
 import { createDemoInvestigationSource, registerBuiltInProviders, SAMPLE_DATA_PROVIDER_ID } from './registry';
 import { DashboardPanel } from './ui/dashboard';
@@ -59,6 +60,8 @@ import { TuningPanel } from './ui/tuning';
 import { AppSurface } from './ui/appSurface';
 import { changesetDetectionOptions } from './ui/changesetOptions';
 import { routeToActiveReviewCommand } from './ui/flowCommands';
+import { lookUp, withNotification, withWindowProgress } from './ui/outsideFeedback';
+import { pickChangesetMembers } from './ui/changesetPicker';
 import { readPollIntervalSeconds, VerdictNotifier } from './ui/notifier';
 import { removeDeadSettings } from './ui/settingsMigration';
 import { resolveAttemptSettings } from './ui/harnessPolicyOptions';
@@ -303,6 +306,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     // The sink is module state in `apiTrace.ts` and outlives the channel it
     // points at; drop it with the channel rather than leave a disposed one wired.
     new vscode.Disposable(() => setApiTraceSink(undefined)),
+  );
+
+  // The click timing log (C68): the same shape as the API trace above. The
+  // channel always exists, so it is in the Output picker whether or not the
+  // setting is on; there is deliberately no palette command for it (the
+  // palette is pinned). `=== true` for the same reason as `trace.api`.
+  const timingChannel = vscode.window.createOutputChannel('Verdict: Timing');
+  const applyClickTimingSetting = (): void => {
+    setClickTimingSink(
+      vscode.workspace.getConfiguration('codeVerdict').get<unknown>('trace.timing') === true
+        ? { appendLine: (line: string) => timingChannel.appendLine(line) }
+        : undefined,
+    );
+  };
+  applyClickTimingSetting();
+  context.subscriptions.push(
+    timingChannel,
+    new vscode.Disposable(() => setClickTimingSink(undefined)),
   );
 
   // House style of the API trace channel above: created whether or not there is
@@ -739,23 +760,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
     try {
       const read = appStore.read(pod);
-      const data = read.data ?? (await read.fetch!);
       const vocabulary = getProvider(pod.providerId).vocabulary;
-      const picked = await vscode.window.showQuickPick(
-        data.changeRequests.map((cr) => ({
-          label: `${vocabulary.formatCrRef(cr.ref.number)} · ${cr.title}`,
-          description: pod.repos?.find((repo) => repo.id === cr.ref.repoId)?.path ?? cr.ref.repoId,
-          detail: cr.webUrl,
-          ref: cr.ref,
-          crTitle: cr.title,
-        })),
-        {
-          canPickMany: true,
-          matchOnDetail: true,
-          title: `New changeset — ${vocabulary.changeRequestNounPlural} that ship together`,
-          placeHolder: `Pick two or more, or paste a ${vocabulary.changeRequestNoun} URL to find it`,
-        },
-      );
+      // The picker opens at once and shows its own busy state while the pod's
+      // data loads (C68); it is handed the data as a promise, never awaited here first.
+      const picked = await pickChangesetMembers(pod, read.data !== undefined ? Promise.resolve(read.data) : read.fetch!);
       if (!picked || picked.length === 0) return;
       if (picked.length < 2) {
         void vscode.window.showWarningMessage(`Verdict: a changeset needs at least two ${vocabulary.changeRequestNounPlural}.`);
@@ -871,7 +879,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       return;
     }
     try {
-      const pod = await runDebugBootstrap(bypass, podStore, secrets);
+      const pod = await withNotification('Verdict: Setting up the pod…', () => runDebugBootstrap(bypass, podStore, secrets));
       sidebar.refresh();
       void vscode.window.showInformationMessage(
         `Verdict: connected to ${bypass.instanceUrl} as @${pod.username ?? 'you'} — "${pod.name}" watches ${repoCountOf(getProvider(pod.providerId).vocabulary, pod.repos?.length ?? 0)}.`,
@@ -1013,8 +1021,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     });
     if (!input?.trim()) return;
     try {
-      const connection = await connectionForPod(pod, secrets);
-      const resolved = await connection.resolveSource(input.trim());
+      // The lookup is the slow part, so it runs under a cancellable notification
+      // (C68). Cancelling does not abort the request in flight; it means "do not act on the answer".
+      const looked = await lookUp(async (token) => {
+        const connection = await connectionForPod(pod, secrets);
+        const answer = await connection.resolveSource(input.trim());
+        return token.isCancellationRequested ? undefined : answer;
+      });
+      if (looked === undefined) return;
+      const resolved = looked;
       if (resolved.kind === 'noMatch' || resolved.kind === 'notVisible') {
         void vscode.window.showWarningMessage(
           resolved.kind === 'notVisible'
@@ -1148,12 +1163,31 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         );
       }
     },
-    [COMMANDS.refresh]: async () => {
-      sidebar.refresh();
-      await DashboardPanel.refreshIfOpen();
-      ChangesetPanel.refreshIfOpen();
-      TuningPanel.refreshIfOpen();
-    },
+    // Window progress while it works (C68). Refresh reads the shared store, so
+    // inside the freshness window it fetches nothing: when no new data landed
+    // it says "Up to date" for a moment. It makes no platform call of its own.
+    [COMMANDS.refresh]: () => withWindowProgress(`Verdict: ${stageText('checkingForUpdates')}`, async (progress) => {
+      let landed = 0;
+      let fetchEnded = true;
+      const watch = appStore.subscribe(() => { landed += 1; });
+      try {
+        const sidebarDone = sidebar.reload();
+        await DashboardPanel.refreshIfOpen();
+        ChangesetPanel.refreshIfOpen();
+        TuningPanel.refreshIfOpen();
+        await sidebarDone;
+        // A stale held copy paints at once and revalidates behind the paint:
+        // wait for that fetch before judging, and say nothing if it failed.
+        const pod = podStore.activePod;
+        if (pod) fetchEnded = await appStore.settled(pod.id);
+      } finally {
+        watch.dispose();
+      }
+      if (landed === 0 && fetchEnded) {
+        progress.report({ message: stageText('upToDate') });
+        await new Promise((resolve) => setTimeout(resolve, UP_TO_DATE_MS));
+      }
+    }),
     [COMMANDS.signIn]: signIn,
     [COMMANDS.newPod]: signIn,
     [COMMANDS.switchPod]: switchPod,
@@ -1423,6 +1457,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       // Toggling tracing takes effect on the next request, not the next
       // window: the wrapper reads the sink per call.
       if (event.affectsConfiguration('codeVerdict.trace.api')) applyApiTraceSetting();
+      if (event.affectsConfiguration('codeVerdict.trace.timing')) applyClickTimingSetting();
     }),
     notifier,
   );

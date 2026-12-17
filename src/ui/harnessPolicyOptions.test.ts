@@ -274,7 +274,7 @@ describe('package.json cannot drift from DEFAULT_HARNESS_POLICY', () => {
 
 /**
  * Every contributed `codeVerdict.*` setting sits in exactly one bucket, so a new setting cannot ship
- * without someone deciding whether a review profile should set it. 7 + 2 + 38 = 47.
+ * without someone deciding whether a review profile should set it. 7 + 2 + 39 = 48.
  */
 describe('every contributed setting is in exactly one profile bucket (C74)', () => {
   const PROFILE_KEYS = ['codeVerdict.profile', 'codeVerdict.repositories'];
@@ -322,14 +322,15 @@ describe('every contributed setting is in exactly one profile bucket (C74)', () 
     'codeVerdict.changesets.branchDetection',
     'codeVerdict.trace.api',
     'codeVerdict.trace.rawPayloads',
+    'codeVerdict.trace.timing',
   ];
 
-  it('splits 47 settings into 7 profiled, 2 profile keys and 38 not profiled, with no overlap and none missing', () => {
+  it('splits 48 settings into 7 profiled, 2 profile keys and 39 not profiled, with no overlap and none missing', () => {
     expect(PROFILED).toHaveLength(7);
     expect(PROFILE_KEYS).toHaveLength(2);
-    expect(NOT_PROFILED).toHaveLength(38);
+    expect(NOT_PROFILED).toHaveLength(39);
     const buckets = [...PROFILED, ...PROFILE_KEYS, ...NOT_PROFILED];
-    expect(new Set(buckets).size).toBe(47);
+    expect(new Set(buckets).size).toBe(48);
     expect(Object.keys(manifestProperties).filter((key) => key.startsWith('codeVerdict.')).sort()).toEqual([...buckets].sort());
   });
 });

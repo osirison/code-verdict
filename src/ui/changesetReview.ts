@@ -88,12 +88,13 @@ import { changesetDetectionOptions } from './changesetOptions';
 import { readAutoAdvance } from './reviewPanelOptions';
 import { flowCommandMessage, isTriageOnlyMessage } from './flowCommands';
 import type { AutoContextItemView, ContextUsageView, FlowMessage, FlowScreen, FlowViewState, TriageItemView } from './reviewFlowHtml';
-import { renderReviewFlowBody, renderReviewFlowHtml, renderReviewFlowLoadingHtml, reviewFlowCrumb } from './reviewFlowHtml';
+import { renderReviewFlowBody, renderReviewFlowErrorHtml, renderReviewFlowHtml, renderReviewFlowLoadingHtml, reviewFlowCrumb } from './reviewFlowHtml';
 import { escapeHtml } from './theme';
 import { AppSurface, type AppRoute } from './appSurface';
 import { locateInWorkspace } from './inDiffEditor';
 import type { SidebarActiveReview } from './sidebarHtml';
 import { renderMarkdown } from './markdown';
+import { openPage, PageNotOpenedError } from './openPage';
 import { findingFollowUpPrompt, followUpQuestion, type AskPreset } from './findingFollowUp';
 
 export interface ChangesetReviewDeps {
@@ -141,7 +142,8 @@ export class ChangesetReviewPanel {
     if (!panel || panel.disposed || !ChangesetReviewPanel.isCommandTargetActive()) return false;
     const message = flowCommandMessage(command, arg, panel.selectedId);
     if (!message) return false;
-    void panel.onMessage(message);
+    // Answered like a click the page made (C68): the stage line shows what it is doing and done ends it.
+    void panel.route.command(message);
     return true;
   }
 
@@ -290,7 +292,7 @@ export class ChangesetReviewPanel {
     // load() has set `changeset`, render() declines and the stored loading
     // page (task 7.6) is the right thing to leave on screen.
     route.onReload(() => this.render());
-    route.onMessage((message) => void this.onMessage(message as FlowMessage));
+    route.onMessage((message) => this.onMessage(message as FlowMessage));
     this.contextUsageWatch = vscode.workspace.onDidChangeConfiguration((event) => {
       if (!event.affectsConfiguration('codeVerdict.contextUsage.enabled')) return;
       this.contextUsageEnabled = readContextUsageEnabled();
@@ -636,8 +638,18 @@ export class ChangesetReviewPanel {
       this.scheduleContextUsage();
       this.render();
     } catch (error) {
-      void vscode.window.showErrorMessage(`Verdict: ${error instanceof Error ? error.message : String(error)}`);
-      this.deps.openDashboard();
+      if (this.disposed) return;
+      // In place (C68), the same error panel with Retry the single review
+      // shows — not a pop-up and a jump to the dashboard, which took the
+      // reviewer away from the screen that could have retried. Painting it
+      // also ends the first-paint skeleton, so `painted` is cleared for the
+      // Retry below to show the skeleton again.
+      this.painted = false;
+      this.route.setHtml(renderReviewFlowErrorHtml(
+        { refLabel: (this.changeset as DetectedChangeset | undefined)?.name ?? this.changesetId, projectPath: this.deps.podStore.activePod?.name ?? '' },
+        toScmError(error).message,
+        crypto.randomBytes(16).toString('hex'),
+      ));
     }
   }
 
@@ -830,7 +842,24 @@ export class ChangesetReviewPanel {
     return true;
   }
 
+  /**
+   * Every message goes through here so a rejection cannot vanish (the same
+   * outer catch `ReviewFlowPanel.onMessage` has, #41): the palette path
+   * dispatches with `void`, and a click's done must not depend on every case
+   * handling its own failures.
+   */
   private async onMessage(message: FlowMessage): Promise<void> {
+    try {
+      await this.handleMessage(message);
+    } catch (error) {
+      // Not a failure of the screen: the stage line says it (see PageNotOpenedError).
+      if (error instanceof PageNotOpenedError) throw error;
+      void vscode.window.showErrorMessage(`Verdict: ${toScmError(error).message}`);
+      if (!this.disposed) this.render();
+    }
+  }
+
+  private async handleMessage(message: FlowMessage): Promise<void> {
     // Refused here rather than at the keyboard map, so the palette entries and
     // any future caller are refused the same way a keystroke is.
     if (isTriageOnlyMessage(message) && this.screen !== 'triage') return;
@@ -911,7 +940,8 @@ export class ChangesetReviewPanel {
           (latest) => this.resolveInstructionReferences(latest, targetIsCurrent),
         );
         if (!targetIsCurrent()) return;
-        void this.run();
+        // Awaited, so the click's done (C68) waits for the Running screen.
+        await this.run();
         return;
       }
       // Two meanings on one message — see `ReviewFlowPanel`. A live run is
@@ -935,7 +965,8 @@ export class ChangesetReviewPanel {
       case 'resumeRun':
         this.deps.runs.resume(this.runKey());
         return;
-      case 'retryRun': case 'rerun': void this.run(); return;
+      case 'retryRun': case 'rerun': await this.run(); return;
+      case 'retryLoad': await this.load(); return;
       case 'usePartial':
         this.deps.runs.acknowledge(this.runKey());
         this.runRecord = undefined;
@@ -1030,7 +1061,9 @@ export class ChangesetReviewPanel {
       case 'regenerate': this.summaryText = this.generateSummary(); break;
       case 'setNote': this.finalNote = message.text; this.persist(); return;
       case 'toggleOption': if (message.option === 'postThread') this.postThread = !this.postThread; else this.requestChanges = !this.requestChanges; break;
-      case 'submit': case 'retrySubmit': void this.submit(); return;
+      // Awaited: this screen has no Submitting view, so the posting itself is
+      // what the click waits on, and the busy button cannot be pressed twice.
+      case 'submit': case 'retrySubmit': await this.submit(); return;
       case 'copyMarkdown': await vscode.env.clipboard.writeText(composeSummaryBody(
         this.summaryText,
         this.finalNote,
@@ -1072,13 +1105,13 @@ export class ChangesetReviewPanel {
       case 'openMr': {
         const item = this.review?.items.find((candidate) => candidate.id === this.selectedId);
         const member = this.changeset.members.find((candidate) => candidate.ref.repoId === item?.repoId && candidate.ref.number === item.crNumber) ?? this.changeset.members[0];
-        if (member) void vscode.env.openExternal(vscode.Uri.parse(member.webUrl));
+        if (member) await openPage(member.webUrl);
         return;
       }
       case 'trackReplies': this.deps.openDashboard(); return;
       case 'openTuning': await vscode.commands.executeCommand('codeVerdict.selectAgent'); return;
       case 'reconnect': await vscode.commands.executeCommand('codeVerdict.signIn'); return;
-      case 'reanchor': void this.run(); return;
+      case 'reanchor': await this.run(); return;
     }
     this.scheduleContextUsage();
     this.render();

@@ -55,6 +55,97 @@ export function elapsedClock(ms: number): string {
 }
 
 /**
+ * How long the `upToDate` stage stays up after a refresh that found nothing
+ * new (C68). One value for the dashboard, the sidebar and the palette.
+ */
+export const UP_TO_DATE_MS = 700;
+
+/**
+ * The stage line's wording (C68): what a click is waiting for, in one place so
+ * every screen and the action table in `clickFeedback.ts` say the same thing.
+ * Keys, not strings, in the table — and the platform noun, where a stage has
+ * one, comes from the active `Vocabulary` (the vocabulary test bans literals).
+ * With no vocabulary given the neutral contract's own words are used; the
+ * dispatcher gets one from the screen (`AppRoute.onStageVocabulary`).
+ */
+export type StageKey =
+  | 'working'
+  | 'preparingReview'
+  | 'checkingModel'
+  | 'loadingChangeRequests'
+  | 'loadingDiff'
+  | 'loadingNewDiff'
+  | 'savingDecisions'
+  | 'approving'
+  | 'thinking'
+  | 'checkingForUpdates'
+  | 'loadingThreads'
+  | 'resolvingThread'
+  | 'reopening'
+  | 'sendingReply'
+  | 'checkingConnection'
+  | 'scanningAgentFolders'
+  | 'clearingCache'
+  | 'lookingUp'
+  | 'saving'
+  | 'upToDate'
+  | 'couldNotOpenPage';
+
+export function stageText(key: StageKey, vocabulary?: Vocabulary): string {
+  switch (key) {
+    case 'working':
+      return 'Working…';
+    case 'preparingReview':
+      return 'Preparing the review…';
+    case 'checkingModel':
+      return 'Checking the model…';
+    case 'loadingChangeRequests':
+      return `Loading ${vocabulary?.changeRequestNounPlural ?? 'change requests'}…`;
+    case 'loadingDiff':
+      return 'Loading the diff…';
+    case 'loadingNewDiff':
+      return 'Loading the new diff…';
+    case 'savingDecisions':
+      return 'Saving your decisions…';
+    case 'approving':
+      return 'Approving…';
+    case 'thinking':
+      return 'Thinking…';
+    case 'checkingForUpdates':
+      return 'Checking for updates…';
+    case 'loadingThreads':
+      return 'Loading threads…';
+    case 'resolvingThread':
+      return 'Resolving the thread…';
+    case 'reopening':
+      return 'Reopening…';
+    case 'sendingReply':
+      return 'Sending reply…';
+    case 'checkingConnection':
+      return 'Checking the connection…';
+    case 'scanningAgentFolders':
+      return 'Scanning agent folders…';
+    case 'clearingCache':
+      return 'Clearing the cache…';
+    case 'lookingUp':
+      return 'Looking up…';
+    case 'saving':
+      return 'Saving…';
+    // What a refresh that found nothing new says for a moment before it is done.
+    case 'upToDate':
+      return 'Up to date';
+    // Not a stage but the answer when the browser did not open a link; kept
+    // here so every click's wording lives in one place.
+    case 'couldNotOpenPage':
+      return 'Could not open the page';
+    default: {
+      const exhaustive: never = key;
+      return exhaustive;
+    }
+  }
+}
+
+/**
  * The compact, public label for a `RunProjection.lifecycle` value (task
  * 14.1/14.3, design.md D14). One spelling shared by the active review
  * screen and the sidebar's active-run list — two label maps over the same

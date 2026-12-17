@@ -34,6 +34,7 @@ import {
 } from './harnessPolicyOptions';
 import { readNotificationPrefs } from './notifier';
 import type { ObjectCache } from '../localgit/objectAcquisition';
+import { stageText } from './vocab';
 import { CLEAR_FAILED_TEXT, CLEARING_TEXT, clearCacheAfterConfirm } from './cacheClear';
 
 const CONTEXT_BUDGET_KEYS = {
@@ -85,6 +86,8 @@ export class SettingsPanel {
   private connected = false;
   private hasToken = false;
   private agentLocations: AgentLocationView[] = [];
+  /** True while a folder scan runs; the Agents section names it (C68). */
+  private agentsScanning = false;
 
   // The Local cache region's own state. `clearRunning` is the guard (it is set
   // from the click, so a second click while the confirm is open is ignored too);
@@ -105,7 +108,7 @@ export class SettingsPanel {
     // repaint from the fields already held rather than re-testing the
     // connection or re-scanning agent locations a second time.
     route.onReload(() => this.paint(SETTINGS_REGION_IDS));
-    route.onMessage((message) => void this.onMessage(message as SettingsMessage));
+    route.onMessage((message) => this.onMessage(message as SettingsMessage));
   }
 
   /**
@@ -117,21 +120,39 @@ export class SettingsPanel {
   private async testLiveState(): Promise<void> {
     const pod = this.deps.podStore.activePod;
     if (!pod || this.disposed) return;
-    const token = await readToken(this.deps.secrets, pod.providerId, pod.instanceUrl);
-    if (this.disposed) return;
-    this.hasToken = token !== undefined;
+    // Paint before the first await (C68): the secret read, the connection test
+    // and the folder scan used to leave the previous screen up, or this one
+    // blank, for the whole wait. The status line names what it waits for.
+    this.connected = false;
+    this.connectionStatus = stageText('checkingConnection');
+    this.agentsScanning = true;
+    this.paint(SETTINGS_REGION_IDS);
     try {
-      const status = await (await connectionForPod(pod, this.deps.secrets)).testConnection();
-      this.connected = status.ok;
-      this.connectionStatus = status.ok
-        ? formatConnectionStatus(status, pod.username)
-        : status.error?.message ?? 'connection failed';
+      const token = await readToken(this.deps.secrets, pod.providerId, pod.instanceUrl);
+      if (this.disposed) return;
+      this.hasToken = token !== undefined;
+      try {
+        const status = await (await connectionForPod(pod, this.deps.secrets)).testConnection();
+        this.connected = status.ok;
+        this.connectionStatus = status.ok
+          ? formatConnectionStatus(status, pod.username)
+          : status.error?.message ?? 'connection failed';
+      } catch (error) {
+        this.connected = false;
+        this.connectionStatus = error instanceof Error ? error.message : String(error);
+      }
+      if (this.disposed) return;
+      // The connection line is done; the scan is what is left.
+      this.route.stage(stageText('scanningAgentFolders'));
+      this.paint(['set-connection']);
+      this.agentLocations = await this.agentLocationViews();
     } catch (error) {
+      // Shown where the person is looking, not thrown into the void.
       this.connected = false;
       this.connectionStatus = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.agentsScanning = false;
     }
-    if (this.disposed) return;
-    this.agentLocations = await this.agentLocationViews();
     if (this.disposed) return;
     // Every region, not just connection/agents: `show()` reaches this method
     // on an already-open panel too (e.g. the reviewer edited settings.json
@@ -162,6 +183,18 @@ export class SettingsPanel {
     }));
   }
 
+  /** The scan after a folder was added or removed: the Agents section says it is scanning until the result is in. */
+  private async rescanAgentLocations(): Promise<void> {
+    this.agentsScanning = true;
+    this.paint(['set-agents']);
+    try {
+      this.agentLocations = await this.agentLocationViews();
+    } finally {
+      this.agentsScanning = false;
+    }
+    this.paint(['set-agents']);
+  }
+
   private buildState(pod: { providerId: string; instanceUrl: string }): SettingsViewState {
     const vocabulary = getProvider(pod.providerId).vocabulary;
     const contextBudgets = readContextBudgets();
@@ -189,6 +222,7 @@ export class SettingsPanel {
         requireInspectionMinRisk: readRequireInspectionMinRisk(),
       },
       agentLocations: this.agentLocations,
+      agentsScanning: this.agentsScanning,
       cache: this.cacheLine === undefined ? { busy: this.cacheBusy } : { busy: this.cacheBusy, line: this.cacheLine },
       notifications: NOTIFICATION_EVENTS.map((event) => ({
         key: event.key,
@@ -239,8 +273,7 @@ export class SettingsPanel {
         await config.update('agentLocations', [...current, folder.fsPath], vscode.ConfigurationTarget.Global);
         // This case is what the scan is *about* — re-run it and patch only
         // the agents region, never the connection (task 3.1/3.3).
-        this.agentLocations = await this.agentLocationViews();
-        this.paint(['set-agents']);
+        await this.rescanAgentLocations();
         return;
       }
       case 'removeAgentLocation': {
@@ -250,8 +283,7 @@ export class SettingsPanel {
           current.filter((entry) => entry.trim() !== message.label),
           vscode.ConfigurationTarget.Global,
         );
-        this.agentLocations = await this.agentLocationViews();
-        this.paint(['set-agents']);
+        await this.rescanAgentLocations();
         return;
       }
       case 'rotateToken': {

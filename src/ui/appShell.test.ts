@@ -305,8 +305,18 @@ describe('the first-paint size bound (task 8.7)', () => {
    * fit an arbitrary line is how the next round loses the reasoning. Headroom
    * is restored to 5,818 characters (4.5%), the usual ~5% margin, so the
    * next addition trips this test and states its own cost the same way.
+   *
+   * Raised to 141,000 by the shared click feedback (C68): about 123,200 before
+   * it (the last entry above), 133,690 after, so about 10,500 more. The growth
+   * is one script every page carries (the wrapper around the host API, the
+   * pressed and busy marks, the stage line's timers and its error state), the
+   * action table serialized into it (one short code per message type), and the
+   * stage line's markup and CSS plus the shared pressed and busy styles.
+   * Paid once per panel lifetime, like the rest of the shell.
+   * Every screen the next builder adds to the table grows the JSON by a few
+   * dozen characters; the ~5% margin (7,300) is restored for that.
    */
-  const BUDGET_CHARS = 129_000;
+  const BUDGET_CHARS = 141_000;
 
   it(`the shell document stays under ${BUDGET_CHARS} characters`, () => {
     const doc = renderShellDocument({

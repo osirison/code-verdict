@@ -183,6 +183,23 @@ export class AppStore {
     return this.startFlight(pod, entry, 'background').promise;
   }
 
+  /**
+   * Resolves once the fetch now running for this pod (if any) has ended, with
+   * whether it succeeded; `true` at once when nothing is running. Never starts
+   * a fetch and never rejects, so a caller can wait for a revalidation that
+   * `read()` already started before it judges whether anything changed (C68).
+   */
+  async settled(podId: string): Promise<boolean> {
+    const flight = this.entries.get(podId)?.inFlight;
+    if (!flight) return true;
+    try {
+      await flight.promise;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private entryFor(podId: string): Entry {
     let entry = this.entries.get(podId);
     if (!entry) {

@@ -13,7 +13,7 @@ import type { KeyValueStore, SecretStore } from '../app/storage';
 import { getProvider } from '../platform/registry';
 import { NEUTRAL_VOCABULARY } from '../platform/provider';
 import { formatAge } from './dashboardState';
-import { escapeHtml, renderFallbackHtml } from './dashboardHtml';
+import { renderFallbackHtml } from './dashboardHtml';
 import type { PostedMessage, PostedRow, PostedViewState } from './postedReviewsHtml';
 import { renderPostedReviewsHtml, renderPostedReviewsRegions } from './postedReviewsHtml';
 import {
@@ -29,6 +29,7 @@ import {
   visiblePostedRows,
 } from './postedReviewsState';
 import { AppSurface, type AppRoute } from './appSurface';
+import { stageText } from './vocab';
 import type { SidebarThread, SidebarThreads } from './sidebarHtml';
 import { COMMANDS } from '../commands';
 
@@ -85,6 +86,8 @@ export class PostedReviewsPanel {
   private selectedRef?: { repoId: string; number: string };
   private expandedThreadId?: string;
   private opinions: Record<string, string> = {};
+  /** threadId → why its last resolve, reopen, concede or reply failed; cleared by the next try or a fetch. */
+  private threadErrors: Record<string, string> = {};
   /**
    * `replyDraftKey(...)` → in-progress reply text (issue #46 task 9.3): the
    * only copy of a half-typed reply once patching (task 7.4) replaces
@@ -117,7 +120,7 @@ export class PostedReviewsPanel {
     // so a plain re-render (falling back to setHtml since readiness was
     // just reset) is enough — no need to hit the network again.
     route.onReload(() => this.render());
-    route.onMessage((message) => void this.onMessage(message as PostedMessage));
+    route.onMessage((message) => this.onMessage(message as PostedMessage));
   }
 
   private visibleRows(): PostedRow[] {
@@ -161,6 +164,8 @@ export class PostedReviewsPanel {
       const pod = this.pod;
       if (!pod) return;
       const view = this.selectedView();
+      // A new try wipes the thread's last failure; the catch below sets it again.
+      if (m.type === 'resolve' || m.type === 'concede' || m.type === 'reply') delete this.threadErrors[m.threadId];
       switch (m.type) {
         case 'selectReview':
           this.selectedRef = { repoId: m.repoId, number: m.number };
@@ -180,6 +185,8 @@ export class PostedReviewsPanel {
           return;
         case 'resolve': {
           if (!view) return;
+          // The table's first stage says "Resolving"; a reopen is the same message.
+          if (!m.resolved) this.route.stage(stageText('reopening'));
           const connection = await connectionForPod(pod, this.deps.secrets);
           await connection.resolveThread(
             { repoId: view.repoId, number: view.crNumber },
@@ -290,9 +297,14 @@ export class PostedReviewsPanel {
           return;
       }
     } catch (e) {
-      void vscode.window.showErrorMessage(
-        `Verdict: ${e instanceof Error ? e.message : String(e)}`,
-      );
+      const reason = e instanceof Error ? e.message : String(e);
+      // On the thread where it happened (C68), as well as the pop-up.
+      if (m.type === 'resolve' || m.type === 'concede' || m.type === 'reply') {
+        this.threadErrors[m.threadId] = reason;
+        this.expandedThreadId = m.threadId;
+        this.render();
+      }
+      void vscode.window.showErrorMessage(`Verdict: ${reason}`);
     }
   }
 
@@ -400,6 +412,7 @@ export class PostedReviewsPanel {
       if (!canRender()) return;
       this.pod = pod;
       this.rows = rows;
+      this.threadErrors = {};
       // Drop drafts for threads a real fetch no longer returns (task 9.3) —
       // only a real fetch knows the current thread set; a local patch
       // (resolve/concede/reply) never adds or removes one, so it has no basis
@@ -443,9 +456,20 @@ export class PostedReviewsPanel {
       this.render();
     } catch (e) {
       if (!canRender()) return;
-      this.route.setHtml(renderFallbackHtml(
-        `<p>Could not load posted reviews: ${escapeHtml(e instanceof Error ? e.message : String(e))}</p>`,
-      ));
+      // The error panel with Retry, inside the shell (C68) — not a bare page.
+      const state: PostedViewState = {
+        vocabulary: getProvider(pod.providerId).vocabulary,
+        podName: pod.name,
+        now: Date.now(),
+        waitingOnYouTotal: 0,
+        rows: [],
+        showArchived: false,
+        archivedCount: 0,
+        opinions: {},
+        replyDrafts: {},
+        loadError: e instanceof Error ? e.message : String(e),
+      };
+      this.route.setHtml(renderPostedReviewsHtml(state, crypto.randomBytes(16).toString('hex')));
     }
   }
 
@@ -521,6 +545,7 @@ export class PostedReviewsPanel {
       expandedThreadId: this.expandedThreadId,
       opinions: this.opinions,
       replyDrafts: this.replyDrafts,
+      threadErrors: this.threadErrors,
     };
     // Patch the two regions in place rather than replacing the whole
     // document (#39) — a plain selection (selectReview/toggleThread/
