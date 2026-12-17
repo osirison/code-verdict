@@ -1436,6 +1436,7 @@ describe("recording a verdict reaches every screen that shows the review's progr
       baseSeconds: () => 60,
     });
     const sidebarView = { html: '', postMessage: vi.fn() };
+    let sidebarMessageHandler: ((message: unknown) => void) | undefined;
     const sidebar = new VerdictSidebarProvider(podStoreFake, {
       appStore,
       extensionUri: {} as never,
@@ -1451,7 +1452,10 @@ describe("recording a verdict reaches every screen that shows the review's progr
           sidebarView.html = value;
         },
         postMessage: sidebarView.postMessage,
-        onDidReceiveMessage: () => ({ dispose: () => undefined }),
+        onDidReceiveMessage: (handler: (message: unknown) => void) => {
+          sidebarMessageHandler = handler;
+          return { dispose: () => undefined };
+        },
         options: undefined,
         cspSource: 'test:',
         asWebviewUri: undefined,
@@ -1460,6 +1464,16 @@ describe("recording a verdict reaches every screen that shows the review's progr
     } as never);
     // The sidebar's own first pod read (unrelated to the review) lands here.
     await new Promise((resolve) => setTimeout(resolve, 0));
+    // The sidebar no longer reassigns its document while the page arms: updates
+    // are owed until the page posts verdictReady, then go out as one regions
+    // patch. The webview's own script would post this; simulate it.
+    sidebarMessageHandler?.({ type: 'verdictReady' });
+    // What the screen shows is the latest regions patch the page was sent.
+    const sidebarRegions = (): string => {
+      const messages = sidebarView.postMessage.mock.calls.map((call) => call[0] as { type: string; regions?: Record<string, string> });
+      const last = messages.filter((message) => message.type === 'verdict:regions').at(-1);
+      return Object.values(last?.regions ?? {}).join('\n');
+    };
 
     const statusBar = new VerdictStatusBar();
     const verdictSegment = statusBarItems[0] as unknown as { text: string; tooltip: string };
@@ -1472,8 +1486,8 @@ describe("recording a verdict reaches every screen that shows the review's progr
     await h.open();
 
     // Baseline, before any triage: two undecided findings, nothing recorded.
-    expect(sidebarView.html).toContain('0 acc');
-    expect(sidebarView.html).toContain('2 left');
+    expect(sidebarRegions()).toContain('0 acc');
+    expect(sidebarRegions()).toContain('2 left');
     expect(verdictSegment.tooltip).toContain('0 accepted, 0 rejected, 0 skipped');
     expect(verdictSegment.text).toContain('2 left');
 
@@ -1482,9 +1496,9 @@ describe("recording a verdict reaches every screen that shows the review's progr
     // Both screens reflect the actual new counts — not a string ("Verdict",
     // "acc"/"left" labels) that would read the same regardless of which
     // verdict was recorded, but the accepted/undecided numbers themselves.
-    expect(sidebarView.html).toContain('1 acc');
-    expect(sidebarView.html).toContain('1 left');
-    expect(sidebarView.html).toContain('1/2');
+    expect(sidebarRegions()).toContain('1 acc');
+    expect(sidebarRegions()).toContain('1 left');
+    expect(sidebarRegions()).toContain('1/2');
     expect(verdictSegment.tooltip).toContain('1 accepted, 0 rejected, 0 skipped');
     expect(verdictSegment.text).toContain('1 left');
 
