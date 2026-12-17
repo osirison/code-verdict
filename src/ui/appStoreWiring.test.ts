@@ -252,7 +252,7 @@ describe('one pod fetch is shared by every surface that wants it (task 6.6)', ()
     const sidebar = await openSidebar(s);
     const before = { ...world.calls };
     panel.state.htmlLog.length = 0;
-    view.html = '';
+    view.postMessage.mockClear();
 
     // What a submit or a recorded run fans out to (extension.ts's
     // repaintReviewSurfaces) — each call now reads held state.
@@ -262,7 +262,8 @@ describe('one pod fetch is shared by every surface that wants it (task 6.6)', ()
     await flush();
 
     expect(world.calls).toEqual(before);
-    // Both surfaces still repainted from the held copy.
+    // The dashboard repainted from the held copy; the sidebar's held copy
+    // renders what it already shows, so it is left as it is (C75).
     expect(panel.state.htmlLog.length).toBeGreaterThan(0);
     expect(view.html).toContain('Add per-tenant rate limiting');
   });
@@ -466,17 +467,60 @@ describe('the changeset screen reads the pod through the store (task 6.2)', () =
     ];
   });
 
-  it('opening it costs one pod read plus the member diffs; an event repaint inside the window costs diffs only', async () => {
+  it('opening it costs one pod read plus the member diffs; an event repaint with unchanged heads costs nothing (C75)', async () => {
     const s = await setup();
     const ChangesetPanel = await openChangeset(s);
     expect(world.calls).toEqual({ changeRequests: 1, workItems: 1, ciRuns: 1, diffs: 2 });
     expect(panel.webview.html).toContain('Tenant limits');
 
-    // The event fan-out's call: the pod read is served held, so only the
-    // member diffs — per change request, never pod-keyed — hit the platform.
+    // The event fan-out's call: the pod read is served held and every
+    // member's line counts are kept against its head, so nothing is fetched.
     ChangesetPanel.refreshIfOpen();
     await flush();
-    expect(world.calls).toEqual({ changeRequests: 1, workItems: 1, ciRuns: 1, diffs: 4 });
+    ChangesetPanel.refreshIfOpen();
+    await flush();
+    expect(world.calls).toEqual({ changeRequests: 1, workItems: 1, ciRuns: 1, diffs: 2 });
+  });
+
+  it('a member whose head moved costs exactly one diff on the next load', async () => {
+    const s = await setup();
+    await openChangeset(s);
+    s.clock.t += 60_000;
+    world.crs = [
+      changeRequest('7', 'Add per-tenant rate limiting'),
+      { ...changeRequest('8', 'Enforce the limit at the gateway'), headSha: 'bbbb' },
+    ];
+
+    await s.appStore.revalidate(s.activePod);
+    await flush();
+
+    expect(world.calls.diffs).toBe(3);
+  });
+
+  it('a member whose target branch moved costs one diff too', async () => {
+    const s = await setup();
+    await openChangeset(s);
+    s.clock.t += 60_000;
+    world.crs = [
+      { ...changeRequest('7', 'Add per-tenant rate limiting'), targetBranch: 'release' },
+      changeRequest('8', 'Enforce the limit at the gateway'),
+    ];
+
+    await s.appStore.revalidate(s.activePod);
+    await flush();
+
+    expect(world.calls.diffs).toBe(3);
+  });
+
+  it('the explicit Refresh drops the kept counts: one diff per member again', async () => {
+    const s = await setup();
+    const ChangesetPanel = await openChangeset(s);
+    expect(world.calls.diffs).toBe(2);
+
+    ChangesetPanel.refreshNow();
+    await flush();
+
+    expect(world.calls.diffs).toBe(4);
   });
 
   it('a poll that finds changed data repaints the open changeset screen', async () => {
@@ -608,14 +652,17 @@ describe('the changeset screen reads the pod through the store (task 6.2)', () =
       const s = await setup();
       await openChangeset(s);
       armReady();
+      panel.webview.postMessage.mockClear();
+      panel.state.htmlLog.length = 0;
+      const callsBefore = { ...world.calls };
       // A second `verdictReady` while already ready is what a webview reload
       // looks like (AppRoute.onReload's doc comment) — it resets `ready` and
       // fires the reload handlers, which for this screen is `load()` again.
+      // The members' line counts are kept, so it fetches nothing (C75).
       armReady();
-      panel.webview.postMessage.mockClear();
-      panel.state.htmlLog.length = 0;
 
       await flush();
+      expect(world.calls).toEqual(callsBefore);
 
       expect(panel.webview.postMessage).not.toHaveBeenCalled();
       expect(panel.state.htmlLog.length).toBeGreaterThan(0);
