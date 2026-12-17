@@ -73,11 +73,11 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
-function pod(id: string, name: string): Pod {
+function pod(id: string, name: string, providerId = 'github'): Pod {
   return {
     id,
     name,
-    providerId: 'github',
+    providerId,
     instanceUrl: 'https://github.example',
     username: 'you',
     sources: [{ kind: 'repository', repoId: 'acme/repo' }],
@@ -126,7 +126,7 @@ function shown(): string {
   return [panel.webview.html, ...patches].join('\n');
 }
 
-async function openDashboard(extraDeps: Record<string, unknown> = {}): Promise<{
+async function openDashboard(extraDeps: Record<string, unknown> = {}, secondProviderId = 'github'): Promise<{
   podStore: PodStore;
   second: Pod;
   setActive: ReturnType<typeof vi.fn>;
@@ -134,7 +134,7 @@ async function openDashboard(extraDeps: Record<string, unknown> = {}): Promise<{
   const { DashboardPanel } = await import('./dashboard.js');
   const { AppStore } = await import('../app/appStore.js');
   const first = pod('pod-1', 'Platform squad');
-  const second = pod('pod-2', 'Payments squad');
+  const second = pod('pod-2', 'Payments squad', secondProviderId);
   const state = { active: first };
   const setActive = vi.fn(async (id: string) => { state.active = id === 'pod-2' ? second : first; });
   const podStore = {
@@ -235,6 +235,21 @@ describe('dashboard pod switch', () => {
     gate.resolve();
     await click;
     expect(ofType('verdict:done', 'c5')).toEqual([{ type: 'verdict:done', clickId: 'c5', ok: true }]);
+  });
+
+  it('names the target pod\'s platform noun in its first stage, not a neutral one', async () => {
+    await openDashboard({}, 'gitlab');
+    const gate = deferred();
+    world.gate = gate.promise;
+
+    const click = handlers.message!({ type: 'selectPod', podId: 'pod-2', clickId: 'c7' });
+    await flush();
+
+    expect(ofType('verdict:stage', 'c7')[0]?.stage).toBe('Loading merge requests…');
+    expect(shown()).toContain('Loading merge requests');
+
+    gate.resolve();
+    await click;
   });
 
   it('shows a failed switch as the error panel with Retry, not a bare page', async () => {
