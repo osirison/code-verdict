@@ -19,6 +19,7 @@ import {
 } from './onboardingHtml';
 import type { SidebarSetup } from './sidebarHtml';
 import { AppSurface, type AppRoute } from './appSurface';
+import { stageText } from './vocab';
 import { COMMANDS } from '../commands';
 
 interface DraftSource extends OnboardingSourceView {
@@ -71,6 +72,8 @@ export class OnboardingPanel {
   private podName = 'Platform squad';
   private sources: DraftSource[] = [];
   private disposed = false;
+  /** The sources step's status line (C68); undefined shows the platform's usual hint. */
+  private sourceStatus: string | undefined;
 
   private constructor(
     private readonly route: AppRoute,
@@ -126,6 +129,7 @@ export class OnboardingPanel {
       podName: this.podName,
       sources: this.sources,
       selectedProjects,
+      sourceStatus: this.sourceStatus,
     };
     // Patch the region in place rather than replacing the whole document
     // (task 7.3) — falling back to setHtml only when the page has not yet
@@ -194,9 +198,18 @@ export class OnboardingPanel {
   private async connectWithSession(instanceUrl: string): Promise<void> {
     this.instanceUrl = instanceUrl.trim().replace(/\/$/, '');
     const provider = getProvider(this.providerId);
-    const accessToken = await acquireSessionFor(this.providerId, this.instanceUrl, {
-      createIfNone: true,
-    });
+    this.checking();
+    let accessToken: string | undefined;
+    try {
+      accessToken = await acquireSessionFor(this.providerId, this.instanceUrl, {
+        createIfNone: true,
+      });
+    } catch (error) {
+      this.connected = false;
+      this.connectionStatus = error instanceof Error ? error.message : String(error);
+      this.render();
+      return;
+    }
     if (accessToken === undefined) {
       this.connected = false;
       this.connectionStatus = `No ${provider.vocabulary.platformName} account available — paste a token instead.`;
@@ -210,6 +223,13 @@ export class OnboardingPanel {
       credential: { kind: 'session', accessToken },
     });
     await this.applyStatus();
+    this.render();
+  }
+
+  /** The placeholder before a connection check (C68): the status line names the wait. */
+  private checking(): void {
+    this.connected = false;
+    this.connectionStatus = stageText('checkingConnection');
     this.render();
   }
 
@@ -240,6 +260,7 @@ export class OnboardingPanel {
       : { kind: 'token', token };
     this.authMode = credential.kind;
     this.connection = provider.connect({ instanceUrl: this.instanceUrl, credential });
+    this.checking();
     try {
       const status = await this.connection.testConnection();
       this.connected = status.ok;
@@ -258,13 +279,24 @@ export class OnboardingPanel {
 
   private async addSource(input: string): Promise<void> {
     if (!this.connection || input.trim() === '') return;
-    const resolved = await this.connection.resolveSource(input.trim());
+    // Placeholder first (C68), then the lookup; whatever comes of it is told on
+    // the sources step itself, where the person is looking.
+    this.sourceStatus = stageText('lookingUp');
+    this.render();
+    let resolved;
+    try {
+      resolved = await this.connection.resolveSource(input.trim());
+    } catch (error) {
+      this.sourceStatus = error instanceof Error ? error.message : String(error);
+      return;
+    }
     if (resolved.kind === 'noMatch' || resolved.kind === 'notVisible') {
-      this.connectionStatus = resolved.kind === 'notVisible'
+      this.sourceStatus = resolved.kind === 'notVisible'
         ? `${cap(getProvider(this.providerId).vocabulary.repoNoun)} ${resolved.id} is not visible with this token`
         : 'No match — check the id or paste the full URL';
       return;
     }
+    this.sourceStatus = undefined;
     const repositories = resolved.kind === 'group' ? resolved.repositories : [resolved.repo];
     const id = resolved.kind === 'group' ? resolved.group.id : resolved.repo.id;
     const key = `${resolved.kind}:${id}`;
