@@ -1900,7 +1900,8 @@ export class ReviewFlowPanel {
   dispatchCommand(command: string, arg?: unknown): boolean {
     const message = flowCommandMessage(command, arg, this.selectedId);
     if (!message) return false;
-    void this.onMessage(message);
+    // Answered like a click the page made (C68): the stage line shows what it is doing and done ends it.
+    void this.route.command(message);
     return true;
   }
 

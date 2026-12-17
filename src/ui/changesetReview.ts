@@ -142,7 +142,8 @@ export class ChangesetReviewPanel {
     if (!panel || panel.disposed || !ChangesetReviewPanel.isCommandTargetActive()) return false;
     const message = flowCommandMessage(command, arg, panel.selectedId);
     if (!message) return false;
-    void panel.onMessage(message);
+    // Answered like a click the page made (C68): the stage line shows what it is doing and done ends it.
+    void panel.route.command(message);
     return true;
   }
 

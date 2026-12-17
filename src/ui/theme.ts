@@ -782,7 +782,7 @@ const drop = (c, report) => {
   window.clearTimeout(c.timer);
   pending.delete(c.id);
   unmark(c);
-  if (report) raw.postMessage({ type: 'verdict:clickTiming', action: c.action, firstFeedbackMs: Math.round(c.first < 0 ? now() - c.t0 : c.first), doneMs: Math.round(now() - c.t0) });
+  if (report && !c.host) raw.postMessage({ type: 'verdict:clickTiming', action: c.action, firstFeedbackMs: Math.round(c.first < 0 ? now() - c.t0 : c.first), doneMs: Math.round(now() - c.t0) });
 };
 const begin = (message, action, flag, el) => {
   err = null;
@@ -819,7 +819,13 @@ const arm = (ev) => {
 const disarm = () => { act = null; };
 for (const type of ['click', 'keydown', 'change']) { window.addEventListener(type, arm, true); window.addEventListener(type, disarm); }
 window.addEventListener('message', (ev) => {
-  const d = ev.data, c = d && typeof d.clickId === 'string' ? pending.get(d.clickId) : null;
+  const d = ev.data;
+  let c = d && typeof d.clickId === 'string' ? pending.get(d.clickId) : null;
+  if (!c && d && d.type === 'verdict:stage' && typeof d.clickId === 'string' && d.clickId.startsWith('h:')) {
+    c = { id: d.clickId, action: 'host', msg: {}, retry: false, nav: false, hard: false, el: null, key: '', t0: now(), first: -1, last: now(), stage: 'Working…', on: false, timer: 0, host: true };
+    pending.set(c.id, c);
+    c.timer = window.setTimeout(() => { c.on = true; render(); }, 100);
+  }
   if (!c) return;
   if (d.type === 'verdict:stage') {
     if (c.first < 0) c.first = now() - c.t0;

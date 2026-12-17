@@ -14,6 +14,9 @@ import { stageText } from './vocab';
  */
 type MessageHandler = (message: unknown) => void | Promise<unknown>;
 
+/** Click ids the host makes start with this; a page's own are `<salt>-<n>`, which cannot (see `CLICK_SCRIPT`). */
+const HOST_CLICK_PREFIX = 'h:';
+
 export interface AppRoute {
   readonly panel: vscode.WebviewPanel;
   onMessage(handler: MessageHandler): void;
@@ -25,6 +28,16 @@ export interface AppRoute {
    * running for a palette command, a debounce, or after done).
    */
   stage(text: string): void;
+  /**
+   * A click the host makes itself: a palette command, key chord or status-bar
+   * segment acting on this screen. The page posted nothing, so the host makes the
+   * click id (`h:` prefix, which the page recognises) and answers it exactly like
+   * a page click: the action table's first stage (or "Working…"), the handlers
+   * run with the bare message, then done. Resolves when done is sent; never
+   * rejects (a failure becomes done with `ok: false`). Does nothing when this
+   * route is no longer the active one.
+   */
+  command(message: unknown): Promise<void>;
   onLeave(handler: () => void): void;
   /**
    * Fires when this route's document reloads out from under it — "Developer:
@@ -105,6 +118,11 @@ export class AppSurface {
         if (clickId === undefined) return;
         surface.clickTimers.get(clickId)?.stage(text);
         surface.post({ type: 'verdict:stage', clickId, stage: text });
+      },
+      command: async (message) => {
+        if (surface.active !== route) return;
+        const body = typeof message === 'object' && message !== null ? message : {};
+        await surface.dispatch({ ...body, clickId: `${HOST_CLICK_PREFIX}${++surface.hostClicks}` });
       },
       onLeave: (handler) => surface.active?.leaveHandlers.push(handler),
       onReload: (handler) => surface.active?.reloadHandlers.push(handler),
@@ -209,6 +227,8 @@ export class AppSurface {
   private loadedRouteId?: string;
   /** Host-side timers for clicks in flight; empty unless `codeVerdict.trace.timing` is on. */
   private readonly clickTimers = new Map<string, HostClickTimer>();
+  /** Counts the clicks the host made itself (`AppRoute.command`); gives each its own id. */
+  private hostClicks = 0;
 
   private constructor() {
     this.panel.webview.onDidReceiveMessage((message: unknown) => this.dispatch(message));
@@ -273,7 +293,10 @@ export class AppSurface {
       if (timer) this.clickTimers.set(clickId, timer);
       // The first stage goes out before any handler runs, so the page has
       // the words in hand if the click is still pending 100 ms later.
-      const first = clickAction(key).stage;
+      // A click the host made has no page control to mark, so the stage is how
+      // the page learns of it at all: a command with no stage of its own says
+      // "Working…" and the page shows the line only if it is still pending 100 ms on.
+      const first = clickAction(key).stage ?? (clickId.startsWith(HOST_CLICK_PREFIX) ? 'working' : undefined);
       if (first !== undefined) {
         const text = stageText(first);
         timer?.stage(text);
