@@ -445,6 +445,31 @@ describe('AppSurface answers every click (C68)', () => {
     handlers.dispose?.();
   });
 
+  it('feeds the timing log: host stages and done for a click, and the page report, nothing else', async () => {
+    const { AppSurface } = await import('./appSurface.js');
+    const { setClickTimingSink } = await import('./clickTiming.js');
+    const lines: string[] = [];
+    setClickTimingSink({ appendLine: (line) => { lines.push(line); } });
+    try {
+      const review = AppSurface.show('review', 'Verdict: Review');
+      review.onMessage(() => undefined);
+      await handlers.message?.({ type: 'run', instructions: 'private words', clickId: 'c10' });
+      await handlers.message?.({ type: 'setInstructions', text: 'typed words' });
+      await handlers.message?.({ type: 'verdict:clickTiming', action: 'review:run', firstFeedbackMs: 12, doneMs: 90 });
+      // The host's own wall clock moves between lines, so the digits are normalized.
+      expect(lines.map((line) => line.slice(13).replace(/ \d+ ms/, ' N ms'))).toEqual([
+        'review:run host stage "Preparing the review…" at N ms',
+        'review:run host done ok after N ms',
+        'review:run page first feedback 12 ms, done 90 ms',
+      ]);
+      expect(lines.join('\n')).not.toContain('private');
+      expect(lines.join('\n')).not.toContain('typed');
+    } finally {
+      setClickTimingSink(undefined);
+    }
+    handlers.dispose?.();
+  });
+
   it('an unknown message type still gets done, with no first stage', async () => {
     const { AppSurface } = await import('./appSurface.js');
     const review = AppSurface.show('review', 'Verdict: Review');
