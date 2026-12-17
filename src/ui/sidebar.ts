@@ -110,6 +110,8 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
   private setup?: SidebarSetup;
   private activeRoute?: string;
   private activeRuns: SidebarActiveRun[] = [];
+  /** The pod whose "Loading…" placeholder is the document on screen right now, if that is what is shown. */
+  private placeholderPodId?: string;
   /** The data path's last result — see `SidebarDataState`. */
   private podState: SidebarDataState = NO_POD_STATE;
   /**
@@ -196,6 +198,8 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
     // A freshly (re)resolved view has armed nothing yet, whatever a prior
     // view on this same provider instance had done.
     this.ready = false;
+    // The new document holds no pod data yet, whatever the last one showed.
+    this.placeholderPodId = undefined;
     // Before the options, never after (see renderSidebarPlaceholderHtml):
     // VS Code answers a content-options change by re-sending the html the
     // view is currently holding, which is the empty string it was created
@@ -263,6 +267,8 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
    */
   private paint(view: vscode.WebviewView, data: SidebarDataState): void {
     this.podState = data;
+    // Whatever is painted now replaces the loading placeholder, if it was up.
+    this.placeholderPodId = undefined;
     // Mirrors AppSurface.setHtml (appSurface.ts:67-70): a full assignment
     // always invalidates readiness, so a patch racing right after this
     // always falls back to another full assignment instead of posting into
@@ -337,15 +343,18 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
       // issues nothing — and a stale entry revalidates behind the paint,
       // the constructor's subscription repainting if it changed anything.
       const read = this.deps.appStore.read(pod);
-      if (!read.data) {
+      if (!read.data && this.placeholderPodId !== pod.id) {
         // Nothing held for this pod (a first paint, or a pod switch): the old
         // rows go and the list names what it waits for (C68), instead of the
-        // previous pod's rows standing in for the whole fetch.
+        // previous pod's rows standing in for the whole fetch. A second read
+        // that starts while this one still waits finds the placeholder
+        // already up and does not assign the same document again.
         const vocabulary = tryGetProvider(pod.providerId)?.vocabulary ?? NEUTRAL_VOCABULARY;
         this.paint(view, {
           ...this.podShell(pod, repoCountOf(vocabulary, repoIdsOf(pod).length), vocabulary),
           listLoading: stageText('loadingChangeRequests', vocabulary),
         });
+        this.placeholderPodId = pod.id;
       }
       const data = read.data ?? (await read.fetch!);
       if (seq !== this.refreshSeq || this.view !== view) return;

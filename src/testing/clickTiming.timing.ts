@@ -343,11 +343,15 @@ for (const profile of PROFILES) {
     it('sidebar:resolve (cold store)', async () => {
       const world = await buildWorld(profile);
       const app = wire(world);
-      results.push(
-        await measure('sidebar:resolve (open the sidebar, cold)', profile, () => app.sidebar.resolveWebviewView(app.sidebarHost.view as never), {
-          surfaces: ['sidebar'],
-        }),
-      );
+      const cold = await measure('sidebar:resolve (open the sidebar, cold)', profile, () => app.sidebar.resolveWebviewView(app.sidebarHost.view as never), {
+        surfaces: ['sidebar'],
+      });
+      results.push(cold);
+      // The script-free first document, the "Loading…" placeholder, and the three
+      // that follow the fetch (two of them identical, older than C68). The
+      // placeholder is painted once: a page that never ran a script said nothing
+      // that could make the sidebar paint it again.
+      expect(cold.htmlRenders).toBe(5);
     });
 
     it('posted:open, toggleThread, reply', async () => {
