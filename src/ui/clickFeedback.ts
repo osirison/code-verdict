@@ -69,7 +69,13 @@ export const CLICK_ACTIONS: Readonly<Record<string, ClickAction>> = {
   'app:appBack': { kind: 'navigate' },
   'dashboard:refresh': { kind: 'work', stage: 'checkingForUpdates' },
   ...Object.fromEntries(Object.entries(REVIEW_FLOW_ACTIONS).map(([type, action]) => [`review:${type}`, action])),
-  ...Object.fromEntries(Object.entries(REVIEW_FLOW_ACTIONS).map(([type, action]) => [`changesetReview:${type}`, action])),
+  ...Object.fromEntries(Object.entries({
+    ...REVIEW_FLOW_ACTIONS,
+    // A changeset has no single change request to approve: the click only goes to the dashboard.
+    approve: { kind: 'navigate' },
+    // "Re-anchor" on a changeset starts a whole new review (click map, csreview:reanchor).
+    reanchor: { kind: 'work', stage: 'preparingReview', retryable: true },
+  } satisfies Record<string, ClickAction>).map(([type, action]) => [`changesetReview:${type}`, action])),
 };
 
 /** The screen a route id belongs to: `changesetReview:abc` is `changesetReview`. */

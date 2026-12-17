@@ -88,7 +88,7 @@ import { changesetDetectionOptions } from './changesetOptions';
 import { readAutoAdvance } from './reviewPanelOptions';
 import { flowCommandMessage, isTriageOnlyMessage } from './flowCommands';
 import type { AutoContextItemView, ContextUsageView, FlowMessage, FlowScreen, FlowViewState, TriageItemView } from './reviewFlowHtml';
-import { renderReviewFlowBody, renderReviewFlowHtml, renderReviewFlowLoadingHtml, reviewFlowCrumb } from './reviewFlowHtml';
+import { renderReviewFlowBody, renderReviewFlowErrorHtml, renderReviewFlowHtml, renderReviewFlowLoadingHtml, reviewFlowCrumb } from './reviewFlowHtml';
 import { escapeHtml } from './theme';
 import { AppSurface, type AppRoute } from './appSurface';
 import { locateInWorkspace } from './inDiffEditor';
@@ -636,8 +636,18 @@ export class ChangesetReviewPanel {
       this.scheduleContextUsage();
       this.render();
     } catch (error) {
-      void vscode.window.showErrorMessage(`Verdict: ${error instanceof Error ? error.message : String(error)}`);
-      this.deps.openDashboard();
+      if (this.disposed) return;
+      // In place (C68), the same error panel with Retry the single review
+      // shows — not a pop-up and a jump to the dashboard, which took the
+      // reviewer away from the screen that could have retried. Painting it
+      // also ends the first-paint skeleton, so `painted` is cleared for the
+      // Retry below to show the skeleton again.
+      this.painted = false;
+      this.route.setHtml(renderReviewFlowErrorHtml(
+        { refLabel: (this.changeset as DetectedChangeset | undefined)?.name ?? this.changesetId, projectPath: this.deps.podStore.activePod?.name ?? '' },
+        toScmError(error).message,
+        crypto.randomBytes(16).toString('hex'),
+      ));
     }
   }
 
@@ -830,7 +840,22 @@ export class ChangesetReviewPanel {
     return true;
   }
 
+  /**
+   * Every message goes through here so a rejection cannot vanish (the same
+   * outer catch `ReviewFlowPanel.onMessage` has, #41): the palette path
+   * dispatches with `void`, and a click's done must not depend on every case
+   * handling its own failures.
+   */
   private async onMessage(message: FlowMessage): Promise<void> {
+    try {
+      await this.handleMessage(message);
+    } catch (error) {
+      void vscode.window.showErrorMessage(`Verdict: ${toScmError(error).message}`);
+      if (!this.disposed) this.render();
+    }
+  }
+
+  private async handleMessage(message: FlowMessage): Promise<void> {
     // Refused here rather than at the keyboard map, so the palette entries and
     // any future caller are refused the same way a keystroke is.
     if (isTriageOnlyMessage(message) && this.screen !== 'triage') return;
@@ -911,7 +936,8 @@ export class ChangesetReviewPanel {
           (latest) => this.resolveInstructionReferences(latest, targetIsCurrent),
         );
         if (!targetIsCurrent()) return;
-        void this.run();
+        // Awaited, so the click's done (C68) waits for the Running screen.
+        await this.run();
         return;
       }
       // Two meanings on one message — see `ReviewFlowPanel`. A live run is
@@ -935,7 +961,8 @@ export class ChangesetReviewPanel {
       case 'resumeRun':
         this.deps.runs.resume(this.runKey());
         return;
-      case 'retryRun': case 'rerun': void this.run(); return;
+      case 'retryRun': case 'rerun': await this.run(); return;
+      case 'retryLoad': await this.load(); return;
       case 'usePartial':
         this.deps.runs.acknowledge(this.runKey());
         this.runRecord = undefined;
@@ -1030,7 +1057,9 @@ export class ChangesetReviewPanel {
       case 'regenerate': this.summaryText = this.generateSummary(); break;
       case 'setNote': this.finalNote = message.text; this.persist(); return;
       case 'toggleOption': if (message.option === 'postThread') this.postThread = !this.postThread; else this.requestChanges = !this.requestChanges; break;
-      case 'submit': case 'retrySubmit': void this.submit(); return;
+      // Awaited: this screen has no Submitting view, so the posting itself is
+      // what the click waits on, and the busy button cannot be pressed twice.
+      case 'submit': case 'retrySubmit': await this.submit(); return;
       case 'copyMarkdown': await vscode.env.clipboard.writeText(composeSummaryBody(
         this.summaryText,
         this.finalNote,
@@ -1078,7 +1107,7 @@ export class ChangesetReviewPanel {
       case 'trackReplies': this.deps.openDashboard(); return;
       case 'openTuning': await vscode.commands.executeCommand('codeVerdict.selectAgent'); return;
       case 'reconnect': await vscode.commands.executeCommand('codeVerdict.signIn'); return;
-      case 'reanchor': void this.run(); return;
+      case 'reanchor': await this.run(); return;
     }
     this.scheduleContextUsage();
     this.render();

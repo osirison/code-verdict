@@ -926,7 +926,8 @@ describe('click feedback on the changeset review (C68)', () => {
     await send({ type: 'retryLoad', clickId: 'c3' });
     expect(log.events).toEqual(['stage:Loading the diff…', 'done']);
     expect(panel.webview.html).not.toContain('id="retry-load"');
-    expect(panel.webview.html).toContain('data-flow-screen="agent"');
+    // The retained review the draft holds is what it opens on.
+    expect(panel.webview.html).toContain('data-flow-screen="triage"');
   });
 
   it('a handler that fails is caught: the pop-up shows, the screen repaints, and the click is still answered', async () => {
