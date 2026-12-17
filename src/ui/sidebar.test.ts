@@ -859,7 +859,7 @@ describe('sidebar clicks answer at once and always end (C68)', () => {
     host.openExternal = () => new Promise<boolean>((resolve) => { land = resolve; });
     await readySidebar();
 
-    view.messageHandler?.({ type: 'openIssue', webUrl: 'https://example.test/issues/1', busyKey: 'issue:acme/repo#1' });
+    view.messageHandler?.({ type: 'openIssue', webUrl: 'https://github.example/acme/repo/issues/1', busyKey: 'issue:acme/repo#1' });
     await vi.waitFor(() => expect(land).toBeTypeOf('function'));
     expect(host.progress.open).toBe(1);
 
@@ -876,7 +876,7 @@ describe('sidebar clicks answer at once and always end (C68)', () => {
     host.openExternal = () => new Promise<boolean>((resolve) => { land = resolve; });
     await readySidebar();
 
-    view.messageHandler?.({ type: 'openWeb', url: 'https://example.test/pr/1', busyKey: 'web:https://example.test/pr/1' });
+    view.messageHandler?.({ type: 'openWeb', url: 'https://github.example/acme/repo/pull/1', busyKey: 'web:https://github.example/acme/repo/pull/1' });
     await vi.waitFor(() => expect(land).toBeTypeOf('function'));
     expect(host.progress.open).toBe(1);
 
@@ -886,6 +886,19 @@ describe('sidebar clicks answer at once and always end (C68)', () => {
     const regions = posted('verdict:regions').map((message) => (message.regions as Record<string, string>)['sidebar-notice'] ?? '');
     expect(regions.join(' ')).toContain('Could not open the page');
     expect(posted('verdict:busy').at(-1)).toEqual({ type: 'verdict:busy', keys: [] });
+  });
+
+  it('an issue row with an address on another host is refused and VS Code is never asked (C70)', async () => {
+    const opened = vi.fn(() => Promise.resolve(true));
+    host.openExternal = opened;
+    await readySidebar();
+
+    view.messageHandler?.({ type: 'openIssue', webUrl: 'https://example.test/issues/1', busyKey: 'issue:acme/repo#1' });
+    await flush();
+
+    expect(opened).not.toHaveBeenCalled();
+    const regions = posted('verdict:regions').map((message) => (message.regions as Record<string, string>)['sidebar-notice'] ?? '');
+    expect(regions.join(' ')).toContain('Could not open the page');
   });
 
   it('a site link whose address is not a web address never reaches VS Code (C70)', async () => {
@@ -906,7 +919,7 @@ describe('sidebar clicks answer at once and always end (C68)', () => {
     host.openExternal = () => new Promise<boolean>((resolve) => { land = resolve; });
     await readySidebar();
 
-    view.messageHandler?.({ type: 'openIssue', webUrl: 'https://example.test/issues/1', busyKey: 'issue:acme/repo#1' });
+    view.messageHandler?.({ type: 'openIssue', webUrl: 'https://github.example/acme/repo/issues/1', busyKey: 'issue:acme/repo#1' });
     await vi.waitFor(() => expect(land).toBeTypeOf('function'));
     land(true);
     await flush();

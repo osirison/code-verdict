@@ -37,7 +37,7 @@ import { NEUTRAL_VOCABULARY } from '../platform/provider';
 import type { Pod } from '../domain/types';
 import type { ChangeRequestRef, ReviewThread } from '../platform/types';
 import { AppSurface } from './appSurface';
-import { openWebLink } from './openPage';
+import { openOwnLink } from './openPage';
 import { stageText } from './vocab';
 
 /**
@@ -421,7 +421,7 @@ export class VerdictNotifier implements vscode.Disposable {
   /** The pop-up's button has no stage line to fail on, so a page that did not open gets a warning (C70). */
   private async openPipeline(webUrl: string): Promise<void> {
     try {
-      await openWebLink(webUrl);
+      await openOwnLink(webUrl);
     } catch {
       void vscode.window.showWarningMessage(`Verdict: ${stageText('couldNotOpenPage')}`);
     }

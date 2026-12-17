@@ -5,7 +5,7 @@
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_POD_ID } from '../app/demoPod';
-import { repoPageUrl, webLinkFor } from '../app/webLinks';
+import { podSiteHost, repoPageUrl, webLinkFor } from '../app/webLinks';
 import type { Pod } from '../domain/types';
 import { registerBuiltInProviders } from '../registry';
 import { CLICK_ACTIONS } from './clickFeedback';
@@ -70,6 +70,21 @@ function pod(over: Partial<Pod> = {}): Pod {
 describe('web link helpers', () => {
   it('passes an address through for a real pod', () => {
     expect(webLinkFor(pod(), 'https://gitlab.example/x')).toBe('https://gitlab.example/x');
+  });
+
+  it('drops an address on another host, a look-alike host or another port (C70)', () => {
+    for (const url of ['https://ci.other.example/run/1', 'https://gitlab.example.evil.example/x', 'https://evil.example/gitlab.example/x', 'https://gitlab.example@evil.example/x', 'https://gitlab.example:8443/x', 'javascript:alert(1)']) {
+      expect(webLinkFor(pod(), url)).toBeUndefined();
+    }
+  });
+
+  it('names the site host: GitHub www/api settings name github.com, a port stays, demo and fixture have none', () => {
+    expect(podSiteHost(pod({ providerId: 'github', instanceUrl: 'https://www.github.com' }))).toBe('github.com');
+    expect(podSiteHost(pod({ providerId: 'github', instanceUrl: 'https://api.github.com' }))).toBe('github.com');
+    expect(podSiteHost(pod({ instanceUrl: 'https://git.internal:8443/' }))).toBe('git.internal:8443');
+    expect(podSiteHost(pod({ id: DEMO_POD_ID }))).toBeUndefined();
+    expect(podSiteHost(pod({ providerId: 'fixture' }))).toBeUndefined();
+    expect(podSiteHost(pod({ instanceUrl: 'not a url' }))).toBeUndefined();
   });
 
   it('drops an empty or missing address', () => {

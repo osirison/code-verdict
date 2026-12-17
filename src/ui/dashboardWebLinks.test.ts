@@ -175,7 +175,7 @@ describe('dashboard links: the demo pod', () => {
 
 describe('dashboard links: other pods and providers', () => {
   it('a GitHub pod links the project to github.com and the number as #', () => {
-    const html = renderDashboardBody(build({}, pod({ providerId: 'github', instanceUrl: 'https://github.com', repos: [{ id: '9101', name: 'core', path: 'acme/core' }] })));
+    const html = renderDashboardBody(build({ changeRequests: [cr('7', { webUrl: 'https://github.com/acme/core/pull/7' })] }, pod({ providerId: 'github', instanceUrl: 'https://github.com', repos: [{ id: '9101', name: 'core', path: 'acme/core' }] })));
     expect(linksIn(html, '.mr-row .cell-repo')).toEqual([{ text: 'core', href: 'https://github.com/acme/core' }]);
     expect(linksIn(html, '.mr-row .row-meta')[0]?.text).toBe('#7');
   });

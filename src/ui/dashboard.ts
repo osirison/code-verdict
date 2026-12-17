@@ -114,7 +114,7 @@ export class DashboardPanel {
         case 'openWeb':
           // Not caught here: a page that did not open ends the click with the
           // error on the stage line (see PageNotOpenedError).
-          await openWebLink(message.url);
+          await openWebLink(this.podStore.activePod, message.url);
           break;
         case 'newChangeset':
           this.deps.createChangeset?.();

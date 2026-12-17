@@ -303,17 +303,26 @@ describe('dashboard first load', () => {
 describe('dashboard site links (C70)', () => {
   it('opens the address and is done ok', async () => {
     await openDashboard();
-    await handlers.message!({ type: 'openWeb', url: 'https://example.test/pr/7', clickId: 'w1' });
-    expect(host.opened).toEqual(['https://example.test/pr/7']);
+    await handlers.message!({ type: 'openWeb', url: 'https://github.example/acme/repo/pull/7', clickId: 'w1' });
+    expect(host.opened).toEqual(['https://github.example/acme/repo/pull/7']);
     expect(ofType('verdict:done', 'w1')).toEqual([{ type: 'verdict:done', clickId: 'w1', ok: true }]);
   });
 
   it('ends with the error on the stage line when VS Code did not open the page', async () => {
     await openDashboard();
     host.answer = false;
-    await handlers.message!({ type: 'openWeb', url: 'https://example.test/pr/7', clickId: 'w2' });
+    await handlers.message!({ type: 'openWeb', url: 'https://github.example/acme/repo/pull/7', clickId: 'w2' });
     const done = ofType('verdict:done', 'w2');
     expect(done).toHaveLength(1);
+    expect(done[0]).toMatchObject({ ok: false });
+    expect(String(done[0]!.error)).toContain('Could not open the page');
+  });
+
+  it('an address on another host ends with "Could not open the page" and VS Code is never asked (C70)', async () => {
+    await openDashboard();
+    await handlers.message!({ type: 'openWeb', url: 'https://example.test/pr/7', clickId: 'w4' });
+    expect(host.opened).toEqual([]);
+    const done = ofType('verdict:done', 'w4');
     expect(done[0]).toMatchObject({ ok: false });
     expect(String(done[0]!.error)).toContain('Could not open the page');
   });
