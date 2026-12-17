@@ -592,6 +592,23 @@ describe('sidebar clicks answer at once and always end (C68)', () => {
     await flush();
   });
 
+  it('a cold open paints the loading placeholder once, even when a second read starts before the first lands', async () => {
+    let open!: () => void;
+    world.gate = new Promise<void>((resolve) => { open = resolve; });
+    const { sidebar } = await makeTwoPodSidebar();
+    await flush();
+    sidebar.refresh();
+    await flush();
+
+    const placeholders = view.assignments.filter((a) => a.member === 'html' && a.html?.includes('Loading pull requests…'));
+    expect(placeholders).toHaveLength(1);
+
+    open();
+    await flush();
+    expect(view.html).not.toContain('Loading pull requests…');
+    expect(view.html).toContain('Add per-tenant rate limiting');
+  });
+
   it('a pod switch names what it waits for before its fetch lands', async () => {
     await readySidebar();
     let open!: () => void;
