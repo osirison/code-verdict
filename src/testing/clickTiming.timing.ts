@@ -101,6 +101,7 @@ function wire(world: World) {
     workspaceState: world.workspaceState,
     globalState: world.globalState,
     runs: world.runs,
+    appStore: world.appStore,
   };
   const dashboardDeps = {
     submittedRefs: () => world.reviewHistory.submittedRefs(),
