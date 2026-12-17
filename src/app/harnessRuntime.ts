@@ -528,6 +528,7 @@ async function buildCandidateAssembly(
       // The attempt this lease belongs to, not the run: a second attempt in the
       // same lineage takes its own lease and releases its own.
       attemptId: `${options.identity.runId}:${String(options.identity.attempt)}`,
+      maxElapsedMsPerAttempt: policy.maxElapsedMsPerAttempt,
       // Gated on whether a source was supplied, not on whether this is a demo
       // run: a demo *agent* on a connected pod is supplied nothing and needs the
       // object store like any other agent. Only a pod whose change is in no

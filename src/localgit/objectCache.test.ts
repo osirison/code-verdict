@@ -319,6 +319,47 @@ describe('the cache on disk', () => {
       expect(existsSync(lease?.path ?? '')).toBe(false);
     });
 
+    describe('hold follows the attempt time limit', () => {
+      const MIN = 60_000;
+      const START = 1_000_000;
+
+      it('a 60-minute attempt’s lease is live at 45 minutes without a refresh, judged on the default policy, and stale after 60', () => {
+        const paths = cacheEntryPaths(root, IDENTITY);
+        mkdirSync(paths.directory, { recursive: true });
+        const lease = takeCacheLease(paths, 'long-attempt', { now: () => START, staleAfterMs: 60 * MIN });
+        expect(lease).toBeDefined();
+        expect(liveLeaseCount(paths, DEFAULT_LOCAL_GIT_POLICY, { now: () => START + 45 * MIN })).toBe(1);
+        expect(liveLeaseCount(paths, DEFAULT_LOCAL_GIT_POLICY, { now: () => START + 61 * MIN })).toBe(0);
+        expect(existsSync(lease?.path ?? '')).toBe(false);
+      });
+
+      it('a refresh keeps the longer stale time', () => {
+        const paths = cacheEntryPaths(root, IDENTITY);
+        mkdirSync(paths.directory, { recursive: true });
+        let clock = START;
+        const lease = takeCacheLease(paths, 'long-attempt', { now: () => clock, staleAfterMs: 60 * MIN });
+        clock = START + 50 * MIN;
+        lease?.refresh();
+        expect(liveLeaseCount(paths, DEFAULT_LOCAL_GIT_POLICY, { now: () => START + 100 * MIN })).toBe(1);
+      });
+
+      it('a default attempt’s lease is stale after 30 minutes, as before', () => {
+        const paths = cacheEntryPaths(root, IDENTITY);
+        mkdirSync(paths.directory, { recursive: true });
+        takeCacheLease(paths, 'default-attempt', { now: () => START, staleAfterMs: DEFAULT_LOCAL_GIT_POLICY.leaseStaleMs });
+        expect(liveLeaseCount(paths, DEFAULT_LOCAL_GIT_POLICY, { now: () => START + 29 * MIN })).toBe(1);
+        expect(liveLeaseCount(paths, DEFAULT_LOCAL_GIT_POLICY, { now: () => START + 31 * MIN })).toBe(0);
+      });
+
+      it('an older record without the field uses the policy', () => {
+        const paths = cacheEntryPaths(root, IDENTITY);
+        mkdirSync(paths.leaseDirectory, { recursive: true });
+        writeFileSync(join(paths.leaseDirectory, 'old.json'), JSON.stringify({ attemptId: 'old', pid: process.pid, refreshedAtMs: START }));
+        expect(liveLeaseCount(paths, DEFAULT_LOCAL_GIT_POLICY, { now: () => START + 29 * MIN })).toBe(1);
+        expect(liveLeaseCount(paths, DEFAULT_LOCAL_GIT_POLICY, { now: () => START + 31 * MIN })).toBe(0);
+      });
+    });
+
     it('is defending against something: a lease left by a process that was killed would pin its repository until the staleness bound', () => {
       const paths = cacheEntryPaths(root, IDENTITY);
       mkdirSync(paths.leaseDirectory, { recursive: true });
