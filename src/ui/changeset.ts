@@ -8,6 +8,7 @@ import { ManualChangesetStore } from '../app/manualChangesets';
 import { deriveMergeOrder } from '../app/mergeOrder';
 import type { PodStore } from '../app/pods';
 import { ReviewHistory } from '../app/reviewHistory';
+import { repoPageUrl, webLinkFor } from '../app/webLinks';
 import { getProvider } from '../platform/registry';
 import type { KeyValueStore, SecretStore } from '../app/storage';
 import { diffStats } from '../domain/diffHunks';
@@ -17,6 +18,7 @@ import type { ChangesetMessage, ChangesetViewState } from './changesetHtml';
 import { renderChangesetBody, renderChangesetErrorHtml, renderChangesetHtml, renderChangesetLoadingHtml } from './changesetHtml';
 import { changesetDetectionOptions } from './changesetOptions';
 import { AppSurface, type AppRoute } from './appSurface';
+import { openWebLink } from './openPage';
 
 export interface ChangesetPanelDeps {
   podStore: PodStore;
@@ -188,6 +190,7 @@ export class ChangesetPanel {
         id: changeset.id,
         name: changeset.name,
         linkedIssue: changeset.linkedIssue,
+        linkedIssueUrl: webLinkFor(pod, changeset.linkedIssueUrl),
         detectionDetail: changeset.detectionDetail,
         manual: changeset.detection === 'manual',
         added: stats.added,
@@ -215,6 +218,9 @@ export class ChangesetPanel {
           ciStatus: member.ci?.status,
           reviewed: submitted.has(`${member.ref.repoId}!${member.ref.number}`),
           reason,
+          webUrl: webLinkFor(pod, member.webUrl),
+          projectUrl: repoPageUrl(pod, member.ref.repoId),
+          ciUrl: webLinkFor(pod, member.ci?.webUrl),
         })),
       };
       // Patch the region in place rather than replacing the whole document
@@ -242,6 +248,10 @@ export class ChangesetPanel {
     switch (message.type) {
       case 'retry':
         return this.load();
+      case 'openWeb':
+        // A site link on the page (C70). Not caught here: a page that did not
+        // open ends the click with the error on the stage line.
+        return openWebLink(this.deps.podStore.activePod, message.url);
       case 'openMember':
         return this.deps.openCr({ repoId: message.repoId, number: message.number });
       case 'openFinding':
