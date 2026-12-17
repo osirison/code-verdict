@@ -67,6 +67,7 @@ const settingsState: SettingsViewState = {
   digestCadence: 'End of day',
   notifications: [{ key: 'reviewReplies', label: 'Replies to your reviews', hint: 'Author replied', mode: 'Badge' }],
   agentLocations: [],
+  cache: { busy: false },
 };
 
 /** A route's content re-hosted in the shell, the way AppSurface does it. */

@@ -144,6 +144,7 @@ const settingsState = {
   digestCadence: 'End of day',
   notifications: [],
   agentLocations: [],
+  cache: { busy: false },
 } as unknown as settingsHtml.SettingsViewState;
 
 const onboardingState = {

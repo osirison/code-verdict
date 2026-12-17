@@ -398,7 +398,13 @@ describe('every screen redraws in place on a state change, never a rebuild', () 
     const activePod = pod();
     const podStore = podStoreFor(activePod);
 
-    await SettingsPanel.show({ podStore, secrets });
+    await SettingsPanel.show({
+      podStore,
+      secrets,
+      objectCache: () => {
+        throw new Error('this screen test never clears the cache');
+      },
+    });
     await flush();
     handlers.message?.({ type: 'verdictReady' });
     const htmlBefore = panel.webview.html;

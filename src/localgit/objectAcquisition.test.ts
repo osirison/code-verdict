@@ -44,7 +44,7 @@ import { join, relative } from 'node:path';
 import { gitProcessArguments, planGitInvocation, runGitInvocation, type GitRunner } from './gitInvocation';
 import { lockStaleFor, type LocalGitPolicy } from './localGitPolicy';
 import { createObjectCache } from './objectAcquisition';
-import { cacheEntryPaths, objectCacheRoot, readCacheEntryMetadata, type RepositoryIdentity } from './objectCache';
+import { cacheEntryPaths, clearObjectCache, objectCacheRoot, readCacheEntryMetadata, type RepositoryIdentity } from './objectCache';
 import { createTwoCommitRepository, gitExecutableVersion, runGit, type LocalGitFixture } from '../testing/localGitRepository';
 
 const gitVersion = gitExecutableVersion();
@@ -393,6 +393,54 @@ describe.skipIf(gitVersion === undefined || backend === undefined)('obtaining th
       expect(outcome.code).toBe('wrongObject');
       expect(outcome.commit).toBe(repo.headSha);
       expect(inCache(cacheEntryPaths(root, IDENTITY).gitDir, ['rev-parse', '--verify', '--quiet', `${repo.headSha}^{commit}`])).toBe('');
+    });
+  });
+
+  describe('clearing the cache on request', () => {
+    it('lets the next acquisition fetch again after a clear', async () => {
+      const server = await source();
+      const cache = createObjectCache({ root });
+      const request = {
+        identity: IDENTITY,
+        descriptor: { fetchUrl: server.url, mergeTargetRef: 'refs/heads/main' },
+        headCommit: repo.headSha,
+      };
+      const first = await cache.acquire({ ...request, attemptId: 'attempt-1' });
+      expect(first.state).toBe('acquired');
+      if (first.state !== 'acquired') return;
+      first.lease.release();
+
+      const cleared = await clearObjectCache(cache.root, cache.policy);
+      expect(cleared.removed).toBe(1);
+      expect(cleared.inUse).toBe(0);
+      expect(existsSync(cacheEntryPaths(root, IDENTITY).directory)).toBe(false);
+
+      const second = await cache.acquire({ ...request, attemptId: 'attempt-2' });
+      expect(second.state).toBe('acquired');
+      if (second.state !== 'acquired') return;
+      expect([...second.fetched].sort()).toEqual([repo.baseSha, repo.headSha].sort());
+      expect(second.alreadyPresent).toEqual([]);
+      second.lease.release();
+    });
+
+    it('keeps the entry a running review holds, and its commits stay readable', async () => {
+      const server = await source();
+      const cache = createObjectCache({ root });
+      const running = await cache.acquire({
+        identity: IDENTITY,
+        descriptor: { fetchUrl: server.url, mergeTargetRef: 'refs/heads/main' },
+        attemptId: 'attempt-running',
+        headCommit: repo.headSha,
+      });
+      expect(running.state).toBe('acquired');
+      if (running.state !== 'acquired') return;
+
+      const cleared = await clearObjectCache(cache.root, cache.policy);
+      expect(cleared.inUse).toBe(1);
+      expect(cleared.removed).toBe(0);
+      expect(inCache(running.gitDir, ['rev-parse', `${repo.headSha}^{commit}`])).toBe(repo.headSha);
+      expect(inCache(running.gitDir, ['rev-parse', `${repo.baseSha}^{commit}`])).toBe(repo.baseSha);
+      running.lease.release();
     });
   });
 

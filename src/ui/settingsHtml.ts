@@ -68,6 +68,8 @@ export interface SettingsViewState {
   notifications: NotificationSettingView[];
   /** Where `*.agent.md` definitions are searched, and what each one yielded. */
   agentLocations: AgentLocationView[];
+  /** The Local cache section: whether a clear is running, and the line to show under the button. */
+  cache: { busy: boolean; line?: string };
 }
 
 export interface AgentLocationView {
@@ -118,7 +120,9 @@ export type SettingsMessage =
   | { type: 'setHarnessMinRisk'; value: HarnessSettingsView['requireInspectionMinRisk'] }
   | { type: 'addAgentLocation' }
   | { type: 'removeAgentLocation'; label: string }
-  | { type: 'openSettingsJson' };
+  | { type: 'openSettingsJson' }
+  /** Carries nothing: whether anything is cleared is decided by the host's own confirm. */
+  | { type: 'clearCache' };
 
 const CSS = `
 .wrap { max-width: 820px; padding: 26px 30px; display: flex; flex-direction: column; gap: 26px; }
@@ -410,6 +414,21 @@ function jsonPreviewRegion(state: SettingsViewState): string {
     </section>`;
 }
 
+/**
+ * The Local cache region. Last on the page, after settings.json: the
+ * hint there says every control above writes a setting, and this button does
+ * not. Only its own host handler repaints it, so a settings change never
+ * touches the line shown here.
+ */
+function storageRegion(state: SettingsViewState): string {
+  const disabled = state.cache.busy ? 'disabled' : '';
+  const line = state.cache.line ? `<span class="subnote" role="status">${escapeHtml(state.cache.line)}</span>` : '';
+  return `<section class="section"><div class="label">Local cache</div>
+      <p class="note">Copies of repository history downloaded for reviews. Clearing them frees disk space; the next review downloads what it needs again. Your settings and pods are kept.</p>
+      <div class="settings-head"><button class="btn" id="clear-cache" ${disabled}>Clear cache</button>${line}</div>
+    </section>`;
+}
+
 export const SETTINGS_REGION_IDS = [
   'set-connection',
   'set-notifications',
@@ -418,6 +437,7 @@ export const SETTINGS_REGION_IDS = [
   'set-harness',
   'set-privacy',
   'set-json',
+  'set-storage',
 ] as const;
 
 export type SettingsRegionId = (typeof SETTINGS_REGION_IDS)[number];
@@ -432,6 +452,7 @@ export function renderSettingsRegions(state: SettingsViewState): Record<Settings
     'set-harness': harnessRegion(state),
     'set-privacy': privacyRegion(state),
     'set-json': jsonPreviewRegion(state),
+    'set-storage': storageRegion(state),
   };
 }
 
@@ -497,6 +518,7 @@ const SCRIPT = `
   });
   on('open-json', 'openSettingsJson');
   on('add-location', 'addAgentLocation');
+  on('clear-cache', 'clearCache');
   document.addEventListener('click', (ev) => {
     const button = ev.target.closest('[data-remove-location]');
     if (button) post({ type: 'removeAgentLocation', label: button.dataset.removeLocation });
