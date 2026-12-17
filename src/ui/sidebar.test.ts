@@ -748,6 +748,36 @@ describe('sidebar clicks answer at once and always end (C68)', () => {
     expect(posted('verdict:busy').at(-1)).toEqual({ type: 'verdict:busy', keys: [] });
   });
 
+  it('opening a site link is pressed until the browser answers, and a page that did not open says so (C70)', async () => {
+    let land!: (opened: boolean) => void;
+    host.openExternal = () => new Promise<boolean>((resolve) => { land = resolve; });
+    await readySidebar();
+
+    view.messageHandler?.({ type: 'openWeb', url: 'https://example.test/pr/1', busyKey: 'web:https://example.test/pr/1' });
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+    expect(host.progress.open).toBe(1);
+
+    land(false);
+    await flush();
+    expect(host.progress.open).toBe(0);
+    const regions = posted('verdict:regions').map((message) => (message.regions as Record<string, string>)['sidebar-notice'] ?? '');
+    expect(regions.join(' ')).toContain('Could not open the page');
+    expect(posted('verdict:busy').at(-1)).toEqual({ type: 'verdict:busy', keys: [] });
+  });
+
+  it('a site link whose address is not a web address never reaches VS Code (C70)', async () => {
+    const opened = vi.fn(() => Promise.resolve(true));
+    host.openExternal = opened;
+    await readySidebar();
+
+    view.messageHandler?.({ type: 'openWeb', url: 'javascript:alert(1)', busyKey: 'web:x' });
+    await flush();
+
+    expect(opened).not.toHaveBeenCalled();
+    const regions = posted('verdict:regions').map((message) => (message.regions as Record<string, string>)['sidebar-notice'] ?? '');
+    expect(regions.join(' ')).toContain('Could not open the page');
+  });
+
   it('opening an issue that opens clears the pressed mark and shows no notice', async () => {
     let land!: (opened: boolean) => void;
     host.openExternal = () => new Promise<boolean>((resolve) => { land = resolve; });

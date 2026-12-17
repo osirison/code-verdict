@@ -57,6 +57,7 @@ import { CoalescedDraftWriter } from '../app/draftWriter';
 import type { ReviewRunManager, RunInput, RunRecord } from '../app/reviewRunManager';
 import type { KeyValueStore, SecretStore } from '../app/storage';
 import { composeCommentDrafts, composeSummaryBody, performSubmit } from '../app/submit';
+import { webLinkFor } from '../app/webLinks';
 import { type AnchorCandidate, movedAnchors, resolveAnchor } from '../domain/anchor';
 import { diffAnchorCandidates, diffStats, parseHunks } from '../domain/diffHunks';
 import {
@@ -2221,6 +2222,7 @@ export class ReviewFlowPanel {
     this.deps.onSidebarState?.(this.review ? {
       headline: `${state.header.refLabel} · ${state.header.title}`,
       refLabel: state.header.refLabel,
+      webUrl: webLinkFor(pod, this.cr.webUrl),
       context: state.header.branch,
       agent: this.agentLabel(),
       added: state.header.added,
@@ -2244,6 +2246,7 @@ export class ReviewFlowPanel {
     this.deps.onSidebarPending?.(this.review || this.screen !== 'agent' ? undefined : {
       headline: `${state.header.refLabel} · ${state.header.title}`,
       refLabel: state.header.refLabel,
+      webUrl: webLinkFor(pod, this.cr.webUrl),
       context: state.header.branch,
       agent: this.agentLabel(),
       added: state.header.added,

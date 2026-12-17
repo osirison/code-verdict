@@ -12,6 +12,7 @@
  * editor font when it is not installed (no font is bundled).
  */
 import { clickFlagsJson } from './clickFeedback';
+import { isWebAddress } from './webAddress';
 
 export const VERDICT_TOKENS_CSS = `
 :root {
@@ -145,6 +146,10 @@ body {
 .app-crumb-current { color: var(--fg2); }
 .app-content { min-height: calc(100vh - 38px); }
 a { color: var(--link); text-decoration: none; }
+/* A word that opens its page on the site (C70): the one link look for every item. */
+.web-link { color: var(--link); cursor: pointer; }
+.web-link:hover, .web-link:focus-visible { text-decoration: underline; }
+.web-link:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 5px; }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -852,7 +857,39 @@ document.addEventListener('click', (ev) => {
  */
 const STAGE_HTML = '<div id="app-stage" class="app-stage" role="status" aria-live="polite"><span class="app-stage-bar" aria-hidden="true"></span><span id="app-stage-text" class="app-stage-text"></span><button id="app-stage-retry" class="app-stage-btn" type="button" hidden>Retry</button><button id="app-stage-dismiss" class="app-stage-btn" type="button" hidden>Dismiss</button></div>';
 
-const APP_BACK_SCRIPT = `document.addEventListener('click',(ev)=>{if(ev.target.closest('#app-back'))window.verdictVscode.postMessage({type:'appBack'});});`;
+/**
+ * An item word that opens its page on the site (C70): `label` as an anchor to
+ * `url`, or just the escaped label when there is no web address, so a missing
+ * address is never a dead link. `platformName` comes from the active
+ * `Vocabulary` where one is at hand; the title never names a platform itself.
+ * The busy key is the address, so `CLICK_SCRIPT` can mark the pressed link.
+ */
+export function renderWebLink(label: string, url: string | undefined, platformName?: string): string {
+  if (!isWebAddress(url)) return escapeHtml(label);
+  const title = platformName === undefined ? 'Open in your browser' : `Open on ${platformName}`;
+  const href = escapeHtml(url);
+  return `<a class="web-link" href="${href}" data-busy-key="web:${href}" title="${escapeHtml(title)}">${escapeHtml(label)}</a>`;
+}
+
+/**
+ * Installed after `CLICK_SCRIPT`, so its capture listeners have already marked
+ * the link pressed. A click on a site link posts `openWeb` and goes no further,
+ * so the row around it does not also open its screen; Enter on a link stops
+ * before the row's own Enter handler (the browser's click on the link follows).
+ * No backslashes or regexes in here: the template literal eats a backslash.
+ */
+const WEB_LINK_SCRIPT = `;(() => {
+const link = (ev) => (ev.target && ev.target.closest ? ev.target.closest('a.web-link') : null);
+window.addEventListener('click', (ev) => {
+  const a = link(ev);
+  if (!a) return;
+  ev.preventDefault(); ev.stopPropagation();
+  window.verdictVscode.postMessage({ type: 'openWeb', url: a.getAttribute('href') });
+}, true);
+window.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && link(ev)) ev.stopPropagation(); }, true);
+})();`;
+
+const APP_BACK_SCRIPT =`document.addEventListener('click',(ev)=>{if(ev.target.closest('#app-back'))window.verdictVscode.postMessage({type:'appBack'});});`;
 
 /**
  * Codicons for the extension chrome (issue #6). A webview gets no icon font
@@ -944,7 +981,7 @@ export function renderPage(opts: {
   // full assignment the screen degrades to rebuilding itself on every change
   // with nothing anywhere reporting why.
   const bootstrap = opts.script || opts.breadcrumb || opts.regions || !opts.embedded
-    ? `window.verdictVscode=acquireVsCodeApi();${opts.embedded ? '' : CLICK_SCRIPT}${backScript}${opts.script ?? ''}${keysScript}${regionsScript}`
+    ? `window.verdictVscode=acquireVsCodeApi();${opts.embedded ? '' : CLICK_SCRIPT + WEB_LINK_SCRIPT}${backScript}${opts.script ?? ''}${keysScript}${regionsScript}`
     : `${keysScript}${regionsScript}`;
   const script = bootstrap ? `<script nonce="${opts.nonce}">${bootstrap}</script>` : '';
   const css = opts.routeClass ? scopeRouteCss(opts.routeClass, opts.css) : opts.css;

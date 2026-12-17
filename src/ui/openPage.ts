@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { stageText } from './vocab';
+import { isWebAddress } from './webAddress';
 
 /**
  * VS Code did not open the page. A panel's own message catch shows other
@@ -24,4 +25,15 @@ export async function openPage(url: string): Promise<void> {
   if ((await vscode.env.openExternal(vscode.Uri.parse(url))) === false) {
     throw new PageNotOpenedError();
   }
+}
+
+/**
+ * Opens a web address a page handed over (C70). Only http and https go to VS
+ * Code: a page can post anything, so `javascript:`, `command:`, `file:` and
+ * every non-string end as "Could not open the page" without VS Code being
+ * asked. Otherwise the same press-and-answer as `openPage`.
+ */
+export async function openWebLink(url: unknown): Promise<void> {
+  if (!isWebAddress(url)) throw new PageNotOpenedError();
+  await openPage(url);
 }

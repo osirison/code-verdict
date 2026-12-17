@@ -26,7 +26,7 @@ import { tryGetProvider } from '../platform/registry';
 import { NEUTRAL_VOCABULARY } from '../platform/provider';
 import type { Pod } from '../domain/types';
 import { clickErrorText } from './clickFeedback';
-import { openPage } from './openPage';
+import { openPage, openWebLink } from './openPage';
 import { approxDelay, repoCountOf, stageText, UP_TO_DATE_MS } from './vocab';
 import type { PollPause } from './notifier';
 import type { CodiconAssets } from './theme';
@@ -535,6 +535,10 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
         // `getWorkItem` provider capability no provider declares yet.
         // Pressed until VS Code answers; a page that did not open says so (C68).
         await this.withViewProgress(() => openPage(message.webUrl));
+        break;
+      case 'openWeb':
+        // A site link on a row or header (C70): same press, progress and failure as an issue row.
+        await this.withViewProgress(() => openWebLink(message.url));
         break;
     }
   }

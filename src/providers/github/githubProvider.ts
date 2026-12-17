@@ -1196,6 +1196,12 @@ export function createGitHubProvider(fetchImpl?: FetchLike, now?: () => number):
     authModesFor(instanceUrl: string): readonly AuthMode[] {
       return isDotCom(instanceUrl) ? ['session', 'token'] : ['token'];
     },
+    /** github.com (and the API host a pod may hold) is the one site; an enterprise host setting is the site root. */
+    repoWebUrl(instanceUrl: string, path: string): string | undefined {
+      if (path === '') return undefined;
+      const root = isDotCom(instanceUrl) ? 'https://github.com' : instanceUrl.replace(/\/+$/, '');
+      return root === '' ? undefined : `${root}/${path}`;
+    },
     connect(config: ConnectionConfig): Connection {
       return new GitHubConnection(
         new GitHubHttp(config.instanceUrl, credentialSecret(config.credential), fetchImpl, now, etags, {

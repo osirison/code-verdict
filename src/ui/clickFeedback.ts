@@ -58,6 +58,8 @@ const REVIEW_FLOW_ACTIONS: Readonly<Record<string, ClickAction>> = {
   approve: { kind: 'work', stage: 'approving', retryable: true },
   ask: { kind: 'work', stage: 'thinking' },
   openMr: { kind: 'external' },
+  // A site link on the page (C70): one message for every item word.
+  openWeb: { kind: 'external' },
   backToDashboard: { kind: 'navigate' },
   openTuning: { kind: 'navigate' },
   openChangeset: { kind: 'navigate' },
@@ -75,6 +77,9 @@ export const CLICK_ACTIONS: Readonly<Record<string, ClickAction>> = {
   'dashboard:openCr': { kind: 'navigate' },
   'dashboard:openChangeset': { kind: 'navigate' },
   'dashboard:newChangeset': { kind: 'local' },
+  'dashboard:openWeb': { kind: 'external' },
+  'posted:openWeb': { kind: 'external' },
+  'changeset:openWeb': { kind: 'external' },
   'posted:refresh': { kind: 'work', stage: 'loadingThreads', retryable: true },
   'posted:backToDashboard': { kind: 'navigate' },
   'posted:rerun': { kind: 'navigate' },
