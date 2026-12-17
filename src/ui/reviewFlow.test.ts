@@ -1876,6 +1876,34 @@ describe('click feedback on the review screen (C68)', () => {
     expect(log.sent('verdict:done')).toHaveLength(1);
   });
 
+  it('submit: a second click during the draft flush does not take over the first click\'s done', async () => {
+    const h = await onSummary();
+    const log = record();
+    const flush = holdDraftWrites(h);
+    let releasePost!: () => void;
+    world.submitReview = (submission) => new Promise((resolve) => {
+      releasePost = () => resolve(defaultSubmitReview(submission));
+    });
+
+    const first = handlers.message?.({ type: 'submit', clickId: 'c5' }) as Promise<void>;
+    await vi.waitFor(() => expect(flush.held()).toBeGreaterThan(0));
+    // The impatient second click, while the flush is still held.
+    const second = handlers.message?.({ type: 'submit', clickId: 'c6' }) as Promise<void>;
+    await second;
+    flush.release();
+
+    // The first click is done when the Submitting screen shows, with the
+    // platform call still held open — not after the whole posting.
+    await vi.waitFor(() => expect(log.sent('verdict:done').map((m) => m.clickId)).toContain('c5'));
+    expect(releasePost).toBeTypeOf('function');
+    expect(panel.webview.html).toContain('data-flow-screen="submitting"');
+    await first;
+    releasePost();
+    await vi.waitFor(() => expect(panel.webview.html).toContain('data-flow-screen="done"'));
+    expect(log.sent('verdict:done').filter((m) => m.clickId === 'c5')).toHaveLength(1);
+    expect(world.calls.submits).toBe(1);
+  });
+
   it('retrySubmit: the same, after a failed first attempt', async () => {
     const h = await onSummary();
     world.submitReview = () => Promise.resolve({
