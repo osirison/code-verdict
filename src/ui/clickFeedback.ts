@@ -91,6 +91,7 @@ export const CLICK_ACTIONS: Readonly<Record<string, ClickAction>> = {
   'changeset:reviewTogether': { kind: 'navigate' },
   'changeset:removeChangeset': { kind: 'local' },
   'changeset:back': { kind: 'navigate' },
+  'changeset:retry': { kind: 'work', stage: 'loadingDiff', retryable: true },
   'settings:testConnection': { kind: 'work', stage: 'checkingConnection', retryable: true },
   'settings:rotateToken': { kind: 'local' },
   'settings:openSettingsJson': { kind: 'local' },
