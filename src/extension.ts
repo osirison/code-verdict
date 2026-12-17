@@ -60,6 +60,8 @@ import { TuningPanel } from './ui/tuning';
 import { AppSurface } from './ui/appSurface';
 import { changesetDetectionOptions } from './ui/changesetOptions';
 import { routeToActiveReviewCommand } from './ui/flowCommands';
+import { lookUp, withNotification } from './ui/outsideFeedback';
+import { pickChangesetMembers } from './ui/changesetPicker';
 import { readPollIntervalSeconds, VerdictNotifier } from './ui/notifier';
 import { removeDeadSettings } from './ui/settingsMigration';
 import { readHarnessCoverageRules, readResolvedHarnessPolicy } from './ui/harnessPolicyOptions';
@@ -763,23 +765,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
     try {
       const read = appStore.read(pod);
-      const data = read.data ?? (await read.fetch!);
       const vocabulary = getProvider(pod.providerId).vocabulary;
-      const picked = await vscode.window.showQuickPick(
-        data.changeRequests.map((cr) => ({
-          label: `${vocabulary.formatCrRef(cr.ref.number)} · ${cr.title}`,
-          description: pod.repos?.find((repo) => repo.id === cr.ref.repoId)?.path ?? cr.ref.repoId,
-          detail: cr.webUrl,
-          ref: cr.ref,
-          crTitle: cr.title,
-        })),
-        {
-          canPickMany: true,
-          matchOnDetail: true,
-          title: `New changeset — ${vocabulary.changeRequestNounPlural} that ship together`,
-          placeHolder: `Pick two or more, or paste a ${vocabulary.changeRequestNoun} URL to find it`,
-        },
-      );
+      // The picker opens at once and shows its own busy state while the pod's
+      // data loads (C68); it is handed the data as a promise, never awaited here first.
+      const picked = await pickChangesetMembers(pod, read.data !== undefined ? Promise.resolve(read.data) : read.fetch!);
       if (!picked || picked.length === 0) return;
       if (picked.length < 2) {
         void vscode.window.showWarningMessage(`Verdict: a changeset needs at least two ${vocabulary.changeRequestNounPlural}.`);
@@ -895,7 +884,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       return;
     }
     try {
-      const pod = await runDebugBootstrap(bypass, podStore, secrets);
+      const pod = await withNotification('Verdict: Setting up the pod…', () => runDebugBootstrap(bypass, podStore, secrets));
       sidebar.refresh();
       void vscode.window.showInformationMessage(
         `Verdict: connected to ${bypass.instanceUrl} as @${pod.username ?? 'you'} — "${pod.name}" watches ${repoCountOf(getProvider(pod.providerId).vocabulary, pod.repos?.length ?? 0)}.`,
@@ -1037,8 +1026,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     });
     if (!input?.trim()) return;
     try {
-      const connection = await connectionForPod(pod, secrets);
-      const resolved = await connection.resolveSource(input.trim());
+      // The lookup is the slow part, so it runs under a cancellable notification
+      // (C68). Cancelling does not abort the request in flight; it means "do not act on the answer".
+      const looked = await lookUp(async (token) => {
+        const connection = await connectionForPod(pod, secrets);
+        const answer = await connection.resolveSource(input.trim());
+        return token.isCancellationRequested ? undefined : answer;
+      });
+      if (looked === undefined) return;
+      const resolved = looked;
       if (resolved.kind === 'noMatch' || resolved.kind === 'notVisible') {
         void vscode.window.showWarningMessage(
           resolved.kind === 'notVisible'
