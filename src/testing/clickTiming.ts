@@ -22,6 +22,7 @@
 import { vi } from 'vitest';
 import { GitLabEmulator } from '../../emulator/engine';
 import { emulatorFetch, type EmulatorFetch } from '../../emulator/fetch';
+import { BUILTIN_AGENT_DESCRIPTOR } from '../app/agents';
 import { AppStore } from '../app/appStore';
 import { connectionForPod } from '../app/connections';
 import { createHarnessRunStore } from '../app/harnessRunStore';
@@ -31,10 +32,12 @@ import { PodStore } from '../app/pods';
 import { ReviewHistory } from '../app/reviewHistory';
 import { ReviewRunStore } from '../app/reviewRuns';
 import { ReviewRunManager } from '../app/reviewRunManager';
+import { draftKeyFor, retainedFromRun } from '../app/retainedReview';
 import type { KeyValueStore, SecretStore } from '../app/storage';
 import { tokenSecretKey } from '../app/storage';
 import { DEFAULT_CRITERIA } from '../domain/criteria';
-import type { Pod } from '../domain/types';
+import { addedLines } from '../domain/diffHunks';
+import type { Pod, Review, ReviewItem } from '../domain/types';
 import { clearProviders } from '../platform/registry';
 import type { ChangeRequestDiff, ChangeRequestRef, InvestigationSource } from '../platform/types';
 import { registerBuiltInProviders } from '../registry';
@@ -461,6 +464,8 @@ export interface World {
   appStore: AppStore;
   runs: ReviewRunManager;
   model: { turns: () => number };
+  /** The diff of `REVIEW_REF` as the emulator serves it; what a seeded review is anchored on. */
+  diff: ChangeRequestDiff;
 }
 
 /**
@@ -517,7 +522,48 @@ export async function buildWorld(profile: Profile): Promise<World> {
     investigationSource: () => investigationSourceFromDiff(diff),
   };
   const runs = new ReviewRunManager({ workspaceState, globalState, runners: createReviewHarnessFactory(deps) });
-  return { profile, emulator, podStore, secrets, workspaceState, globalState, reviewHistory, reviewRuns, appStore, runs, model };
+  return { profile, emulator, podStore, secrets, workspaceState, globalState, reviewHistory, reviewRuns, appStore, runs, model, diff };
+}
+
+/**
+ * Stores a finished review of `REVIEW_REF` the way a completed run leaves it, with `count` findings
+ * anchored on real added lines of the emulator's diff, so triage rows do not depend on the model.
+ * Returns the item ids in order.
+ */
+export async function seedRetainedReview(world: World, count = 5): Promise<string[]> {
+  const anchors = world.diff.files.flatMap((file) => addedLines(file.diff).slice(0, 3).map((line) => ({ file: file.newPath, line: line.line, text: line.text })));
+  const severities = ['blocker', 'major', 'major', 'minor', 'nit'] as const;
+  const items: ReviewItem[] = Array.from({ length: count }, (_, index) => {
+    const anchor = anchors[index % Math.max(1, anchors.length)] ?? { file: world.diff.files[0]?.newPath ?? 'src/a.ts', line: 1, text: '' };
+    return {
+      id: `i${index + 1}`,
+      anchored: true,
+      file: anchor.file,
+      line: anchor.line,
+      severity: severities[index % severities.length] as ReviewItem['severity'],
+      category: 'craftsmanship',
+      confidence: 90 - index,
+      title: `Finding ${index + 1} on ${anchor.file}`,
+      body: 'A seeded finding for click timing.',
+      code: anchor.text.trim(),
+    } as ReviewItem;
+  });
+  const review: Review = {
+    repoId: REVIEW_REF.repoId,
+    crNumber: REVIEW_REF.number,
+    agentId: BUILTIN_AGENT_DESCRIPTOR.id,
+    modelId: 'lm:acme/turbo',
+    criteria: structuredClone(DEFAULT_CRITERIA),
+    headSha: world.diff.headSha,
+    items,
+    verdicts: {},
+    summary: '',
+  };
+  await world.workspaceState.update(
+    draftKeyFor(REVIEW_REF),
+    retainedFromRun({ review, ranAt: new Date().toISOString(), agentId: BUILTIN_AGENT_DESCRIPTOR.id, agentLabel: BUILTIN_AGENT_DESCRIPTOR.label, modelId: 'lm:acme/turbo' }),
+  );
+  return items.map((item) => item.id);
 }
 
 /**
@@ -564,6 +610,8 @@ export interface RowResult {
   htmlRenders: number;
   patches: number;
   navPatches: number;
+  /** Every visible change after the click: `<ms> <kind> <region ids>`, for rows that need the sequence. */
+  timeline: string[];
   notes: string[];
 }
 
@@ -663,6 +711,7 @@ export async function measure(
     htmlRenders: events.filter((e) => e.kind === 'html').length,
     patches: events.filter((e) => e.kind === 'regions').length,
     navPatches: events.filter((e) => e.kind === 'nav').length,
+    timeline: events.map((e) => `${e.t - t0} ms ${e.surface}:${e.kind} ${e.detail} (${e.bytes} B)`),
     notes,
   };
 }

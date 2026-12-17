@@ -4,6 +4,7 @@
  * "Click timing" for how to read the table.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { draftKeyFor } from '../app/retainedReview';
 import { clearProviders } from '../platform/registry';
 import { ChangesetPanel } from '../ui/changeset';
 import { DashboardPanel } from '../ui/dashboard';
@@ -22,6 +23,8 @@ import {
   drive,
   measure,
   renderTable,
+  seedRetainedReview,
+  type Profile,
   type RowResult,
   type World,
 } from './clickTiming';
@@ -102,6 +105,16 @@ async function settle(ms = 50): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms);
 }
 
+/** A review screen open on a retained review with findings, armed and idle. */
+async function reviewReady(profile: Profile) {
+  const world = await buildWorld(profile);
+  const ids = await seedRetainedReview(world);
+  const app = wire(world);
+  await drive(ReviewFlowPanel.open(app.flowDeps, REVIEW_REF));
+  await settle(200);
+  return { world, app, ids };
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-09-01T10:00:00.000Z'));
@@ -121,6 +134,11 @@ afterAll(() => {
     describeDelays(PROFILES),
     '',
     renderTable(results),
+    '',
+    'Visible changes after each click, normal profile (fake-clock ms after the click):',
+    ...results
+      .filter((r) => r.profile === PROFILES[0]?.name)
+      .flatMap((r) => [`- ${r.row}`, ...r.timeline.slice(0, 14).map((line) => `    ${line}`), ...(r.timeline.length > 14 ? [`    ... ${r.timeline.length - 14} more`] : [])]),
     '',
   ].join('\n');
   process.stdout.write(out);
@@ -144,6 +162,52 @@ for (const profile of PROFILES) {
       const result = await measure('dashboard:refresh', profile, () => clickMessage({ type: 'refresh' }), { surfaces: ['panel'] });
       results.push(result);
       expect(result.doneMs).toBeDefined();
+    });
+
+    it('review:run (start an AI review, to done)', async () => {
+      const world = await buildWorld(profile);
+      const app = wire(world);
+      await drive(ReviewFlowPanel.open(app.flowDeps, REVIEW_REF));
+      await settle(200);
+      let started = false;
+      const finished = (): boolean => {
+        if (world.runs.active().length > 0) started = true;
+        return started && world.runs.active().length === 0;
+      };
+      const result = await measure('review:run (to done)', profile, () => clickMessage({ type: 'run' }), {
+        surfaces: ['panel'],
+        isDone: finished,
+        notes: [`model turns: see below`],
+      });
+      result.notes = [`model turns ${world.model.turns()}`, ...result.notes.filter((n) => !n.startsWith('model turns'))];
+      results.push(result);
+      expect(result.doneMs).toBeDefined();
+      // A failed run would look fast: make sure a review was actually retained.
+      expect(world.workspaceState.get(draftKeyFor(REVIEW_REF))).toBeDefined();
+    });
+
+    it('review:move (next finding)', async () => {
+      await reviewReady(profile);
+      results.push(await measure('review:move (next finding)', profile, () => clickMessage({ type: 'move', delta: 1 }), { surfaces: ['panel'] }));
+    });
+
+    it('review:verdict (record a verdict)', async () => {
+      const { ids } = await reviewReady(profile);
+      results.push(
+        await measure('review:verdict (record a verdict)', profile, () => clickMessage({ type: 'verdict', itemId: ids[0], verdict: 'accepted' }), { surfaces: ['panel'] }),
+      );
+    });
+
+    it('review:generateSummary + review:submit', async () => {
+      const { ids } = await reviewReady(profile);
+      for (const id of ids) {
+        clickMessage({ type: 'verdict', itemId: id, verdict: 'accepted' });
+        await settle(5);
+      }
+      results.push(await measure('review:generateSummary', profile, () => clickMessage({ type: 'generateSummary' }), { surfaces: ['panel'] }));
+      const submit = await measure('review:submit', profile, () => clickMessage({ type: 'submit' }), { surfaces: ['panel'] });
+      results.push(submit);
+      expect(submit.doneMs).toBeDefined();
     });
 
     it('dashboard:openCr', async () => {
