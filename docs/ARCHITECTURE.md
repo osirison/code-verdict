@@ -666,9 +666,10 @@ scoped one, so existing pods are not silently signed out.
   that waits on fake timers) and then calls `measure('<screen>:<message type>', profile, click)`.
   A later change that adds a pressed state or a placeholder can assert that *first visible* is below
   the platform delay for its row. Not covered: feedback the page draws itself at the click (the
-  harness never runs page scripts; today only the dashboard's refresh button does, marking itself
-  busy before it posts, so that row's *first visible* overstates what the reviewer waits for; a
-  search of the `*Html.ts` scripts found no other pressed state), real webview load and layout, real model latency,
+  harness never runs page scripts; since C68 the shared click script in `theme.ts` marks every
+  control that posts a click busy before it posts, and the dashboard's refresh button keeps its own
+  spinner, so *first visible* overstates what the reviewer waits for; the page side is proven in
+  `clickFeedbackScript.test.ts`), real webview load and layout, real model latency,
   `vscode.lm` model discovery, settings.json writes, and anything behind a QuickPick or input box
   (`switchPod`, `runReview`), which need a person.
 - **Adversarial and limits** (the review harness): tests feed forged tool names, fabricated source
