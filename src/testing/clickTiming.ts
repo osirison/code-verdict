@@ -175,8 +175,13 @@ const live = {
 export function clickMessage(message: unknown): void {
   const handler = live.panel?.message;
   if (!handler) throw new Error('clickTiming: no panel is open to receive a click');
-  handler(message);
+  // The page stamps a click id on a message posted during a click (C68); the
+  // host answers a stamped message with a stage and a done, which is what the
+  // "first feedback" column below measures.
+  handler({ ...(message as Record<string, unknown>), clickId: `timing-${(clickSeq += 1)}` });
 }
+
+let clickSeq = 0;
 
 /** Closes the editor tab (resets `AppSurface` and every panel's static `current`). */
 export function closePanel(): void {
@@ -697,6 +702,12 @@ export interface RowResult {
   profile: string;
   /** Click to the first html assignment or patch the reviewer could see; undefined when nothing ever changed. */
   firstVisibleMs?: number;
+  /**
+   * Click to the first `verdict:stage` or `verdict:done` message the extension posts to the page (C68). The page
+   * script is not run here, so this is when the extension hands the page its first words, not when they paint;
+   * the target is 0 ms. Undefined when the click was never answered.
+   */
+  firstFeedbackMs?: number;
   /** What that first change was (`html`, `nav`, `regions`, `other`) and on which surface. */
   firstKind?: string;
   /** Click to the done condition; undefined when the cap was reached first. */
@@ -777,7 +788,10 @@ export async function measure(
 
   const events = log.events.slice(eventsFrom).filter((e) => !options.surfaces || options.surfaces.includes(e.surface));
   // The first thing the reviewer could see differ: a repaint of what is already shown is not a response.
-  const first = events.find((e) => e.changed);
+  // The stage and done answers are words about the click, not a change the page shows: they have their own column.
+  const isAnswer = (e: UiEvent): boolean => e.kind === 'other' && (e.detail.startsWith('verdict:stage') || e.detail.startsWith('verdict:done'));
+  const first = events.find((e) => e.changed && !isAnswer(e));
+  const feedback = events.find(isAnswer);
   const fetches = log.fetches.slice(fetchesFrom);
 
   // Critical-path round trips and peak concurrency from the call intervals.
@@ -804,6 +818,7 @@ export async function measure(
     row,
     profile: profile.name,
     firstVisibleMs: first ? first.t - t0 : undefined,
+    firstFeedbackMs: feedback ? feedback.t - t0 : undefined,
     firstKind: first ? `${first.surface}:${first.kind}` : undefined,
     doneMs,
     calls: fetches.length,
@@ -839,12 +854,12 @@ function ms(value: number | undefined): string {
 }
 
 export function renderTable(results: readonly RowResult[]): string {
-  const head = ['row', 'profile', 'first visible (ms)', 'first change', 'done (ms)', 'calls', 'waves', 'max parallel', 'full renders', 'patches', 'nav patches', 'identical repaints', 'notes'];
+  const head = ['row', 'profile', 'first feedback (ms)', 'first visible (ms)', 'first change', 'done (ms)', 'calls', 'waves', 'max parallel', 'full renders', 'patches', 'nav patches', 'identical repaints', 'notes'];
   const lines = [
     `| ${head.join(' | ')} |`,
     `| ${head.map(() => '---').join(' | ')} |`,
     ...results.map((r) =>
-      `| ${[r.row, r.profile, ms(r.firstVisibleMs), r.firstKind ?? 'none', ms(r.doneMs), r.calls, r.waves, r.maxParallel, r.htmlRenders, r.patches, r.navPatches, r.identical, r.notes.join('; ')].join(' | ')} |`,
+      `| ${[r.row, r.profile, ms(r.firstFeedbackMs), ms(r.firstVisibleMs), r.firstKind ?? 'none', ms(r.doneMs), r.calls, r.waves, r.maxParallel, r.htmlRenders, r.patches, r.navPatches, r.identical, r.notes.join('; ')].join(' | ')} |`,
     ),
   ];
   return lines.join('\n');

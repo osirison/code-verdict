@@ -654,6 +654,9 @@ scoped one, so existing pods are not silently signed out.
   turn. Columns: *first visible* is the click to the first full render or patch that changes what the page shows (a repaint of
   exactly what is already there, nonce aside, is counted under *identical repaints* instead,
   because it is not a response);
+  *first feedback* is the click to the first `verdict:stage` or `verdict:done` the extension posts to
+  the page (C68; the harness stamps a click id on every click, as the page script would), target 0 ms;
+  it is when the page is handed its first words, not when they paint, because no page script runs here;
   *done* is the click to the end of the work; *calls* are platform calls; *waves* are round trips on
   the critical path (a call that starts with none in flight), so `waves x platform ms` is the floor
   on *done* for platform-bound clicks; *max parallel* is the most calls in flight at once; *full
