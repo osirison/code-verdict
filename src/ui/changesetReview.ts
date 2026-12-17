@@ -1563,7 +1563,8 @@ export class ChangesetReviewPanel {
       submitError: this.submitError,
       username: pod.username ?? 'you',
       doneSentence: this.doneSentence,
-      crWebUrl: this.changeset.members[0]?.webUrl ?? '',
+      // A combined review is not one change request: no address, so the header ref is plain text (C70).
+      crWebUrl: '',
     };
     const abbrev = `${this.members.length} ${vocabulary.changeRequestAbbrev}s`;
     this.panel.title = this.screen === 'done' ? `Verdict: Posted · ${abbrev}` : `Verdict: Review · ${abbrev}`;

@@ -2285,7 +2285,8 @@ function renderDone(s: FlowViewState): string {
     <div class="actions-row actions-center">
       <button class="btn btn-accent" id="track-replies">Track replies</button>
       <button class="btn" id="new-run">Run a new review</button>
-      <button class="btn" id="back-dash">Back to dashboard</button>    </div>
+      <button class="btn" id="back-dash">Back to dashboard</button>
+    </div>
   </div>`;
 }
 

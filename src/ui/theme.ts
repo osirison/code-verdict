@@ -886,6 +886,7 @@ window.addEventListener('click', (ev) => {
   ev.preventDefault(); ev.stopPropagation();
   window.verdictVscode.postMessage({ type: 'openWeb', url: a.getAttribute('href') });
 }, true);
+window.addEventListener('auxclick', (ev) => { if (link(ev)) ev.preventDefault(); }, true);
 window.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && link(ev)) ev.stopPropagation(); }, true);
 })();`;
 

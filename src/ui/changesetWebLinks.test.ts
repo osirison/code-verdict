@@ -100,6 +100,15 @@ describe('changeset member rows', () => {
     expect(posted.map((m) => m.url)).toEqual([CR, PROJECT, PIPELINE]);
   });
 
+  it('a middle-click on a link posts nothing and its default is prevented', () => {
+    const { dom, posted } = load(state);
+    const link = dom.window.document.querySelector('.member a.web-link')!;
+    const ev = new dom.window.MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 });
+    link.dispatchEvent(ev);
+    expect(posted).toEqual([]);
+    expect(ev.defaultPrevented).toBe(true);
+  });
+
   it('Enter and Space on a focused link post no row message', () => {
     const { dom, posted } = load(state);
     const link = dom.window.document.querySelector('.member a.web-link')!;

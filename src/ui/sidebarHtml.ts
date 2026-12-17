@@ -873,6 +873,7 @@ export function renderSidebarHtml(state: SidebarViewState, nonce: string): strin
       ev.stopPropagation();
       post({ type: 'openWeb', url: link.getAttribute('href') });
     }, true);
+    document.addEventListener('auxclick', (ev) => { if (ev.target.closest('a.web-link')) ev.preventDefault(); }, true);
     // The change request row is a box with role=button: Enter and Space press it
     // like the button it replaced. Only when the row itself has focus, never a link inside it.
     document.addEventListener('keydown', (ev) => {

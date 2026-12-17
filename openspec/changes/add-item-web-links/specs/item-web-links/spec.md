@@ -39,7 +39,9 @@ The extension SHALL open an address a page hands over only when it is a string w
 
 ### Requirement: A link inside a row does not open the row
 
-In a row that opens a screen inside the extension, only the number, the pipeline status word and the project name SHALL be links. A click on a link SHALL open the site and SHALL NOT also open the screen. Enter on a focused link SHALL open the site and SHALL NOT also open the screen. A click anywhere else on the row, and Enter or Space on the row itself, SHALL open the screen as before. A row that holds a link SHALL NOT be a button element, because a link cannot sit inside a button; it SHALL be a focusable box with the button role that answers click, Enter and Space.
+In a row that opens a screen inside the extension, only the number, the pipeline status word and the project name SHALL be links. A click on a link SHALL open the site and SHALL NOT also open the screen. Enter on a focused link SHALL open the site and SHALL NOT also open the screen. A click anywhere else on the row, and Enter or Space on the row itself, SHALL open the screen as before. A row that holds a link SHALL NOT be a button element, because a link cannot sit inside a button; it SHALL be a focusable box with the button role that answers click, Enter and Space. A middle-click or other non-primary click on a link SHALL NOT open the address by the webview's own means.
+
+Accepted limitation: in sidebar change request rows and changeset member rows the links sit inside a keyboard-operable row (role=button), and assistive technology may treat a button's children as presentational; the owner accepted this because the row must keep opening its screen (C70 decision a).
 
 #### Scenario: Clicking the number on a dashboard row
 

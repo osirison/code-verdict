@@ -7,8 +7,10 @@
  * in-memory `KeyValueStore`, the way the reviewer does — the writer is never
  * poked directly.
  */
+import { JSDOM, VirtualConsole } from 'jsdom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppStore } from '../app/appStore';
+import { DEMO_POD_ID } from '../app/demoPod';
 import { BUILTIN_AGENT_DESCRIPTOR } from '../app/agents';
 import { COMMANDS } from '../commands';
 import { DRAFT_WRITE_WINDOW_MS } from '../app/draftWriter';
@@ -2194,5 +2196,32 @@ describe('opening a review reuses a fresh store instead of listing again', () =>
     const items = (fromHeld as { linkedItems: Array<{ number: string; resolved: boolean }> }).linkedItems;
     expect(items.map((i) => i.number)).toEqual(['7', '3', '1', '6', '2', '5', '4']);
     expect(items.find((i) => i.number === '3')?.resolved).toBe(false);
+  });
+});
+
+describe('the header ref is a site link only for an address on the pod\'s own host (C70)', () => {
+  const headerLinks = (): string[] => {
+    const doc = new JSDOM(panel.webview.html, { virtualConsole: new VirtualConsole() }).window.document;
+    return [...doc.querySelectorAll('.subline a.web-link')].map((a) => a.getAttribute('href') ?? '');
+  };
+
+  it('links the ref when the address is on the pod host', async () => {
+    const h = await harness();
+    await h.open();
+    expect(headerLinks()).toContain(`https://example.test/pr/${REF.number}`);
+  });
+
+  it('is plain text when the address is on another host', async () => {
+    world.changeRequests = [{ ...changeRequest(), webUrl: `https://other.example/pr/${REF.number}` }, changeRequest(REF_B, 'Change B')];
+    const h = await harness();
+    await h.open();
+    expect(headerLinks().filter((href) => href.includes('/pr/'))).toEqual([]);
+  });
+
+  it('is plain text in the demo pod', async () => {
+    const h = await harness();
+    (h.deps.podStore as unknown as { activePod: unknown }).activePod = { ...pod(), id: DEMO_POD_ID };
+    await h.open();
+    expect(headerLinks().filter((href) => href.includes('/pr/'))).toEqual([]);
   });
 });

@@ -9,6 +9,7 @@
  * against a fake connection that counts calls — the sibling harness to
  * `appStoreWiring.test.ts`, which drives `ChangesetPanel` the same way.
  */
+import { JSDOM, VirtualConsole } from 'jsdom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BUILTIN_AGENT_DESCRIPTOR } from '../app/agents';
 import { changesetDraftKeyFor, changesetPartialDraftKeyFor, retainedFromRun, runKeyForChangeset, type ChangesetDraft } from '../app/retainedReview';
@@ -1037,5 +1038,39 @@ describe('click feedback on the changeset review (C68)', () => {
       process.off('unhandledRejection', onRejection);
     }
     expect(rejections).toEqual([]);
+  });
+});
+
+describe('the combined review header is not one change request (C70)', () => {
+  const send = (message: Record<string, unknown>): Promise<void> =>
+    panel.state.messageHandler?.(message) as Promise<void>;
+  const doc = (): Document => new JSDOM(panel.webview.html, { virtualConsole: new VirtualConsole() }).window.document;
+  const headerLinks = (selector: string): number => doc().querySelectorAll(`${selector} a.web-link`).length;
+
+  it('the triage header has no site link while each finding label links its member', async () => {
+    await openPanel();
+    expect(panel.webview.html).toContain('data-flow-screen="triage"');
+    expect(headerLinks('.tri-meta')).toBe(0);
+    const owners = [...doc().querySelectorAll('.detail-meta a.web-link')].map((a) => a.getAttribute('href'));
+    expect(owners.length).toBeGreaterThan(0);
+    expect(owners.every((href) => href?.startsWith('https://github.example/acme/repo/pull/'))).toBe(true);
+  });
+
+  it('the run step header has no site link', async () => {
+    await openPanel();
+    await send({ type: 'newRun' });
+    await flush();
+    expect(panel.webview.html).toContain('data-flow-screen="agent"');
+    expect(headerLinks('.subline')).toBe(0);
+  });
+
+  it('the summary header has no site link', async () => {
+    await openPanel();
+    await send({ type: 'verdict', itemId: 'i1', verdict: 'accepted', applyFix: false });
+    await send({ type: 'verdict', itemId: 'i2', verdict: 'accepted', applyFix: false });
+    await send({ type: 'generateSummary' });
+    await flush();
+    expect(panel.webview.html).toContain('data-flow-screen="summary"');
+    expect(headerLinks('.subline')).toBe(0);
   });
 });

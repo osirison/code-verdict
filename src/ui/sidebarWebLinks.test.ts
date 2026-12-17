@@ -114,6 +114,15 @@ describe('sidebar change request rows', () => {
     expect(posted).toEqual([]);
   });
 
+  it('a middle-click on a link posts nothing and its default is prevented', () => {
+    const { dom, posted } = loadPage(base);
+    const link = dom.window.document.querySelector('[data-cr-repo] a.web-link')!;
+    const ev = new dom.window.MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 });
+    link.dispatchEvent(ev);
+    expect(posted).toEqual([]);
+    expect(ev.defaultPrevented).toBe(true);
+  });
+
   it('issue rows are unchanged: still buttons that open the site', () => {
     const { dom, posted } = loadPage(base);
     const issue = dom.window.document.querySelector('[data-issue-url]')!;
