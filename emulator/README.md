@@ -20,6 +20,22 @@ npm run emulator -- --port 9000 --seed 7 --scenario empty-pod
 Or press F5 with the **Run Extension + GitLab emulator** launch configuration, which starts the
 server first.
 
+### Simulated network delay
+
+Both ways of consuming the engine can add a fixed delay to every request, to see how the UI behaves
+on a slow link. The default is 0 (no delay, no timer).
+
+```sh
+npm run emulator -- --latency 300     # every HTTP response waits 300 ms
+```
+
+```ts
+emulatorFetch(emulator, { latencyMs: 300 })   // in-process adapter; waits on the global setTimeout
+```
+
+The in-process wait uses the global `setTimeout`, so vitest fake timers control it. A negative or
+non-numeric value is rejected. The click-timing suite (`npm run timing`) uses this.
+
 In onboarding, connect with:
 
 | Field | Value |

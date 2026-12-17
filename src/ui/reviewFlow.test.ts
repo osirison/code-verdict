@@ -33,7 +33,7 @@ import { VerdictSidebarProvider, VerdictStatusBar } from './sidebar';
 // ---- vscode and module mocks ---------------------------------------------------
 
 const handlers = vi.hoisted(() => ({
-  message: undefined as ((message: unknown) => void) | undefined,
+  message: undefined as ((message: unknown) => unknown) | undefined,
   dispose: undefined as (() => void) | undefined,
   viewState: undefined as ((event: { webviewPanel: { active: boolean; visible: boolean } }) => void) | undefined,
   windowState: undefined as ((state: { focused: boolean }) => void) | undefined,
@@ -52,7 +52,7 @@ const panel = vi.hoisted(() => ({
   webview: {
     html: '',
     postMessage: vi.fn(),
-    onDidReceiveMessage: (handler: (message: unknown) => void) => {
+    onDidReceiveMessage: (handler: (message: unknown) => unknown) => {
       handlers.message = handler;
       return { dispose: vi.fn() };
     },
@@ -159,6 +159,7 @@ const world = vi.hoisted(() => ({
   submitReview: undefined as ((submission: { comments: Array<{ key: string }>; requestChanges: boolean }) => Promise<unknown>) | undefined,
   submitCalls: [] as Array<{ storedAtCall: unknown }>,
   approve: undefined as ((ref: ChangeRequestRef) => Promise<void>) | undefined,
+  diffGate: undefined as Promise<void> | undefined,
   workspaceState: undefined as (KeyValueStore & { updates: number }) | undefined,
   /** Every platform call, so triage actions can be asserted to make none. */
   calls: { changeRequests: 0, diffs: 0, workItems: 0, submits: 0 },
@@ -181,7 +182,9 @@ vi.mock('../app/connections', () => ({
       },
       getChangeRequestDiff: (ref: ChangeRequestRef) => {
         world.calls.diffs += 1;
-        return Promise.resolve(diffFor(ref));
+        // A test that wants the diff reply held sets a gate; with none the
+        // reply is as immediate as it always was.
+        return world.diffGate ? world.diffGate.then(() => diffFor(ref)) : Promise.resolve(diffFor(ref));
       },
       listWorkItems: () => {
         world.calls.workItems += 1;
@@ -417,6 +420,7 @@ beforeEach(() => {
   world.submitReview = undefined;
   world.submitCalls = [];
   world.approve = undefined;
+  world.diffGate = undefined;
   world.calls = { changeRequests: 0, diffs: 0, workItems: 0, submits: 0 };
   statusBarItems.length = 0;
   executeCommand.mockClear();
@@ -1744,5 +1748,317 @@ describe('approving from the clean screen', () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
 
     expect(openedDashboard()).toBe(false);
+  });
+});
+
+// ---- C68 — every click answers at once, and "done" means the next screen shows ----
+
+describe('click feedback on the review screen (C68)', () => {
+  /** What the page would be told, in order, with the document at the moment of each done. */
+  function record(): { events: string[]; htmlAtDone: string[]; sent: (type: string) => Array<Record<string, unknown>> } {
+    const events: string[] = [];
+    const htmlAtDone: string[] = [];
+    panel.webview.postMessage.mockImplementation((m: Record<string, unknown>) => {
+      if (m.type === 'verdict:stage') events.push(`stage:${String(m.stage)}`);
+      if (m.type === 'verdict:done') {
+        events.push(m.ok === true ? 'done' : 'done:failed');
+        htmlAtDone.push(panel.webview.html);
+      }
+      return Promise.resolve(true);
+    });
+    return {
+      events,
+      htmlAtDone,
+      sent: (type) => panel.webview.postMessage.mock.calls
+        .map((call) => call[0] as Record<string, unknown>)
+        .filter((m) => m.type === type),
+    };
+  }
+
+  const runRecord = (): RunRecord => ({ key: runKeyForCr(REF), status: 'queued', lifecycle: 'queued' } as RunRecord);
+
+  afterEach(() => {
+    panel.webview.postMessage.mockReset();
+  });
+
+  it('run: both stages are posted before the model reply lands, and done only once the Running screen shows', async () => {
+    const h = await harness();
+    await h.open();
+    const log = record();
+    h.runs.trigger.mockReturnValue(runRecord());
+    let releaseModels!: (models: Array<{ id: string; label: string }>) => void;
+    world.discoverModels.mockImplementationOnce(() => new Promise((resolve) => { releaseModels = resolve; }));
+
+    const dispatched = handlers.message?.({ type: 'run', clickId: 'c1' }) as Promise<void>;
+    await vi.waitFor(() => expect(releaseModels).toBeTypeOf('function'));
+    expect(log.events).toEqual(['stage:Preparing the review…', 'stage:Checking the model…']);
+    expect(log.sent('verdict:stage').every((m) => m.clickId === 'c1')).toBe(true);
+
+    releaseModels([{ id: 'lm:acme/turbo', label: 'Turbo' }]);
+    await dispatched;
+    expect(log.events).toEqual(['stage:Preparing the review…', 'stage:Checking the model…', 'done']);
+    expect(log.htmlAtDone[0]).toContain('data-flow-screen="running"');
+  });
+
+  it.each(['rerun', 'retryRun'])('%s: done waits for the Running screen too, not for nothing', async (type) => {
+    const h = await harness();
+    await h.open();
+    const log = record();
+    h.runs.trigger.mockReturnValue(runRecord());
+    let releaseModels!: (models: Array<{ id: string; label: string }>) => void;
+    world.discoverModels.mockImplementationOnce(() => new Promise((resolve) => { releaseModels = resolve; }));
+
+    const dispatched = handlers.message?.({ type, clickId: 'c2' }) as Promise<void>;
+    await vi.waitFor(() => expect(releaseModels).toBeTypeOf('function'));
+    expect(log.events).not.toContain('done');
+    releaseModels([{ id: 'lm:acme/turbo', label: 'Turbo' }]);
+    await dispatched;
+    expect(log.events.at(-1)).toBe('done');
+    expect(log.htmlAtDone[0]).toContain('data-flow-screen="running"');
+  });
+
+  /** A retained review with one accepted finding, on the summary screen. */
+  async function onSummary(): Promise<Harness> {
+    const h = await harness(retainedRecord(['i1']));
+    await h.open();
+    await h.post({ type: 'verdict', itemId: 'i1', verdict: 'accepted' });
+    await h.post({ type: 'generateSummary' });
+    return h;
+  }
+
+  /** Holds every draft write open, so the flush before a submit cannot finish until `release()`. */
+  function holdDraftWrites(h: Harness): { release: () => void; held: () => number } {
+    const realUpdate = h.workspaceState.update.bind(h.workspaceState);
+    const releasers: Array<() => void> = [];
+    h.workspaceState.update = (key, value) => new Promise<void>((resolve) => {
+      releasers.push(() => { void Promise.resolve(realUpdate(key, value)).then(() => resolve()); });
+    });
+    return {
+      // Releasing also puts the real write back: later writes (the submit ledger) must not be held.
+      release: () => {
+        h.workspaceState.update = realUpdate;
+        for (const release of releasers.splice(0)) release();
+      },
+      held: () => releasers.length,
+    };
+  }
+
+  it('submit: the stage comes first, done comes when the Submitting screen shows, before the posting ends', async () => {
+    const h = await onSummary();
+    const log = record();
+    const flush = holdDraftWrites(h);
+    let releasePost!: () => void;
+    world.submitReview = (submission) => new Promise((resolve) => {
+      log.events.push('platform:submit');
+      releasePost = () => resolve(defaultSubmitReview(submission));
+    });
+
+    const dispatched = handlers.message?.({ type: 'submit', clickId: 'c3' }) as Promise<void>;
+    // The stage is out while the draft flush is still held, and the click is not done:
+    // the Submitting screen only shows after the flush.
+    await vi.waitFor(() => expect(flush.held()).toBeGreaterThan(0));
+    expect(log.events).toEqual(['stage:Saving your decisions…']);
+    flush.release();
+    await dispatched;
+    // Done has been sent while the platform call is still held open.
+    expect(log.events[0]).toBe('stage:Saving your decisions…');
+    expect(log.events).toContain('done');
+    expect(log.events.indexOf('stage:Saving your decisions…')).toBeLessThan(log.events.indexOf('done'));
+    expect(log.htmlAtDone[0]).toContain('data-flow-screen="submitting"');
+
+    // The platform call is in flight (held) and the click has already been answered.
+    await vi.waitFor(() => expect(releasePost).toBeTypeOf('function'));
+    log.events.push('posting:ends');
+    expect(log.events.indexOf('done')).toBeLessThan(log.events.indexOf('posting:ends'));
+    releasePost();
+    await vi.waitFor(() => expect(panel.webview.html).toContain('data-flow-screen="done"'));
+    // One answer per click, however the posting ends.
+    expect(log.sent('verdict:done')).toHaveLength(1);
+  });
+
+  it('submit: a second click during the draft flush does not take over the first click\'s done', async () => {
+    const h = await onSummary();
+    const log = record();
+    const flush = holdDraftWrites(h);
+    let releasePost!: () => void;
+    world.submitReview = (submission) => new Promise((resolve) => {
+      releasePost = () => resolve(defaultSubmitReview(submission));
+    });
+
+    const first = handlers.message?.({ type: 'submit', clickId: 'c5' }) as Promise<void>;
+    await vi.waitFor(() => expect(flush.held()).toBeGreaterThan(0));
+    // The impatient second click, while the flush is still held.
+    const second = handlers.message?.({ type: 'submit', clickId: 'c6' }) as Promise<void>;
+    await second;
+    flush.release();
+
+    // The first click is done when the Submitting screen shows, with the
+    // platform call still held open — not after the whole posting.
+    await vi.waitFor(() => expect(log.sent('verdict:done').map((m) => m.clickId)).toContain('c5'));
+    expect(releasePost).toBeTypeOf('function');
+    expect(panel.webview.html).toContain('data-flow-screen="submitting"');
+    await first;
+    releasePost();
+    await vi.waitFor(() => expect(panel.webview.html).toContain('data-flow-screen="done"'));
+    expect(log.sent('verdict:done').filter((m) => m.clickId === 'c5')).toHaveLength(1);
+    expect(world.calls.submits).toBe(1);
+  });
+
+  it('retrySubmit: the same, after a failed first attempt', async () => {
+    const h = await onSummary();
+    world.submitReview = () => Promise.resolve({
+      comments: [{ key: 'i1', ok: false, error: { message: 'the platform said no' } }],
+      summaryPosted: false,
+      requestChangesApplied: false,
+      postedAsSingleReview: true,
+    } as unknown as SubmitResult);
+    await h.post({ type: 'submit' });
+    expect(panel.webview.html).toContain('data-flow-screen="summary"');
+
+    const log = record();
+    let releasePost!: () => void;
+    world.submitReview = (submission) => new Promise((resolve) => {
+      releasePost = () => resolve(defaultSubmitReview(submission));
+    });
+    // Nothing is left to flush after a failed attempt, so unlike the first
+    // submit there is no draft write to hold open here.
+    await (handlers.message?.({ type: 'retrySubmit', clickId: 'c4' }) as Promise<void>);
+    expect(log.events[0]).toBe('stage:Saving your decisions…');
+    expect(log.events).toContain('done');
+    expect(log.htmlAtDone[0]).toContain('data-flow-screen="submitting"');
+    await vi.waitFor(() => expect(releasePost).toBeTypeOf('function'));
+    releasePost();
+    await vi.waitFor(() => expect(panel.webview.html).toContain('data-flow-screen="done"'));
+  });
+
+  it('submit: a refused click (not on the summary screen) is still answered', async () => {
+    const h = await harness(retainedRecord(['i1']));
+    await h.open();
+    const log = record();
+    await (handlers.message?.({ type: 'submit', clickId: 'c5' }) as Promise<void>);
+    expect(log.events).toEqual(['stage:Saving your decisions…', 'done']);
+  });
+
+  it('approve: the stage is posted before the held reply lands, and done follows it', async () => {
+    let releaseApprove!: () => void;
+    world.approve = () => new Promise<void>((resolve) => { releaseApprove = resolve; });
+    const h = await harness();
+    await h.open();
+    const log = record();
+
+    const dispatched = handlers.message?.({ type: 'approve', clickId: 'c6' }) as Promise<void>;
+    await vi.waitFor(() => expect(releaseApprove).toBeTypeOf('function'));
+    expect(log.events).toEqual(['stage:Approving…']);
+    releaseApprove();
+    await dispatched;
+    expect(log.events).toEqual(['stage:Approving…', 'done']);
+  });
+
+  it('approve that the platform refuses: the existing pop-up still shows, and the click is still answered', async () => {
+    world.approve = () => Promise.reject(new Error('not a reviewer'));
+    const h = await harness();
+    await h.open();
+    const log = record();
+    await (handlers.message?.({ type: 'approve', clickId: 'c7' }) as Promise<void>);
+    const vscode = await import('vscode');
+    expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(expect.stringContaining('not a reviewer'));
+    expect(log.events).toEqual(['stage:Approving…', 'done']);
+  });
+
+  it('reanchor: the stage is posted before the new diff lands, and done follows it', async () => {
+    const h = await harness(retainedRecord(['i1']));
+    await h.open();
+    const log = record();
+    let releaseDiff!: () => void;
+    world.diffGate = new Promise<void>((resolve) => { releaseDiff = resolve; });
+
+    const dispatched = handlers.message?.({ type: 'reanchor', clickId: 'c8' }) as Promise<void>;
+    await vi.waitFor(() => expect(world.calls.diffs).toBeGreaterThan(1));
+    expect(log.events).toEqual(['stage:Loading the new diff…']);
+    releaseDiff();
+    await dispatched;
+    expect(log.events).toEqual(['stage:Loading the new diff…', 'done']);
+  });
+
+  it('retryLoad: the stage is posted before the diff lands, and done follows the load', async () => {
+    const h = await harness();
+    await h.open();
+    const log = record();
+    let releaseDiff!: () => void;
+    world.diffGate = new Promise<void>((resolve) => { releaseDiff = resolve; });
+
+    const dispatched = handlers.message?.({ type: 'retryLoad', clickId: 'c9' }) as Promise<void>;
+    await vi.waitFor(() => expect(world.calls.diffs).toBeGreaterThan(1));
+    expect(log.events).toEqual(['stage:Loading the diff…']);
+    releaseDiff();
+    await dispatched;
+    expect(log.events).toEqual(['stage:Loading the diff…', 'done']);
+  });
+
+  it('a palette command on the open review (Run review) shows the stage line like a click: host-made id, stages first, done when the Running screen shows', async () => {
+    const h = await harness();
+    await h.open();
+    const log = record();
+    h.runs.trigger.mockReturnValue(runRecord());
+    let releaseModels!: (models: Array<{ id: string; label: string }>) => void;
+    world.discoverModels.mockImplementationOnce(() => new Promise((resolve) => { releaseModels = resolve; }));
+    const { ReviewFlowPanel } = await import('./reviewFlow.js');
+
+    expect(ReviewFlowPanel.handleCommand('codeVerdict.runReview')).toBe(true);
+    await vi.waitFor(() => expect(releaseModels).toBeTypeOf('function'));
+    expect(log.events).toEqual(['stage:Preparing the review…', 'stage:Checking the model…']);
+    expect(log.sent('verdict:stage').every((m) => String(m.clickId).startsWith('h:'))).toBe(true);
+
+    releaseModels([{ id: 'lm:acme/turbo', label: 'Turbo' }]);
+    await vi.waitFor(() => expect(log.events.at(-1)).toBe('done'));
+    expect(log.htmlAtDone[0]).toContain('data-flow-screen="running"');
+  });
+
+  it('a palette command with no stage of its own (Next item) still gets a click id and a done', async () => {
+    const h = await harness(retainedRecord(['i1', 'i2']));
+    await h.open();
+    const log = record();
+    const { ReviewFlowPanel } = await import('./reviewFlow.js');
+
+    expect(ReviewFlowPanel.handleCommand('codeVerdict.nextItem')).toBe(true);
+    await vi.waitFor(() => expect(log.events.at(-1)).toBe('done'));
+    expect(log.events[0]).toBe('stage:Working…');
+  });
+
+  it('openMr: done waits for openExternal, and a page that could not open is said so on the stage line', async () => {
+    const h = await harness();
+    await h.open();
+    const log = record();
+    const vscode = await import('vscode');
+    let settle!: (opened: boolean) => void;
+    vi.mocked(vscode.env.openExternal).mockImplementationOnce(() => new Promise<boolean>((resolve) => { settle = resolve; }));
+
+    const dispatched = handlers.message?.({ type: 'openMr', clickId: 'c20' }) as Promise<void>;
+    await vi.waitFor(() => expect(settle).toBeTypeOf('function'));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(log.sent('verdict:done')).toEqual([]);
+
+    settle(false);
+    await dispatched;
+    expect(log.sent('verdict:done')).toEqual([{ type: 'verdict:done', clickId: 'c20', ok: false, error: 'Could not open the page' }]);
+  });
+
+  it('openMr that opens is done with ok', async () => {
+    const h = await harness();
+    await h.open();
+    const log = record();
+    const vscode = await import('vscode');
+    vi.mocked(vscode.env.openExternal).mockImplementationOnce(() => Promise.resolve(true));
+
+    await (handlers.message?.({ type: 'openMr', clickId: 'c21' }) as Promise<void>);
+    expect(log.sent('verdict:done')).toEqual([{ type: 'verdict:done', clickId: 'c21', ok: true }]);
+  });
+
+  it('a click that arrives as typed text (setInstructions) is not a click: no stage, no done', async () => {
+    const h = await harness();
+    await h.open();
+    const log = record();
+    await h.post({ type: 'setInstructions', text: 'Review #file:a.ts' });
+    expect(log.events).toEqual([]);
   });
 });

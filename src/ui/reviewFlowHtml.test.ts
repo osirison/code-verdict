@@ -7,6 +7,7 @@ import type { FlowScreen, FlowViewState, ReviewContextView } from './reviewFlowH
 import { renderReviewFlowBody, renderReviewFlowErrorHtml, renderReviewFlowHtml, renderReviewFlowLoadingHtml } from './reviewFlowHtml';
 import type { Limitation, RunProjection } from '../domain/harnessActivity';
 import { INLINE_STYLE_ATTRIBUTE } from '../testing/inlineStyle';
+import { stripClickId } from '../testing/stripClickId';
 
 const state: FlowViewState = {
   vocabulary: GITLAB_VOCABULARY,
@@ -2411,7 +2412,7 @@ describe('the triage keyboard map is scoped to the triage screen and to not-typi
       virtualConsole,
       beforeParse(window) {
         (window as unknown as { acquireVsCodeApi: () => unknown }).acquireVsCodeApi = () => ({
-          postMessage: (message: unknown) => posted.push(message),
+          postMessage: (message: unknown) => posted.push(stripClickId(message)),
         });
       },
     });
@@ -2491,7 +2492,7 @@ describe('the triage keyboard map is scoped to the triage screen and to not-typi
       virtualConsole,
       beforeParse(window) {
         (window as unknown as { acquireVsCodeApi: () => unknown }).acquireVsCodeApi = () => ({
-          postMessage: (message: unknown) => posted.push(message),
+          postMessage: (message: unknown) => posted.push(stripClickId(message)),
         });
       },
     });

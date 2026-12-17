@@ -13,7 +13,7 @@ import type { KeyValueStore, SecretStore } from '../app/storage';
 import { diffStats } from '../domain/diffHunks';
 import type { Review } from '../domain/types';
 import type { ChangesetMessage, ChangesetViewState } from './changesetHtml';
-import { renderChangesetBody, renderChangesetHtml, renderChangesetLoadingHtml } from './changesetHtml';
+import { renderChangesetBody, renderChangesetErrorHtml, renderChangesetHtml, renderChangesetLoadingHtml } from './changesetHtml';
 import { changesetDetectionOptions } from './changesetOptions';
 import { AppSurface, type AppRoute } from './appSurface';
 
@@ -85,7 +85,7 @@ export class ChangesetPanel {
     // needed here, and no need to re-fetch since the member diffs are
     // already held.
     route.onReload(() => void this.load());
-    route.onMessage((message) => void this.onMessage(message as ChangesetMessage));
+    route.onMessage((message) => this.onMessage(message as ChangesetMessage));
   }
 
   private async load(): Promise<void> {
@@ -188,13 +188,23 @@ export class ChangesetPanel {
       }
     } catch (error) {
       if (this.disposed || seq !== this.loadSeq) return;
-      void vscode.window.showErrorMessage(`Verdict: ${error instanceof Error ? error.message : String(error)}`);
-      this.deps.openDashboard();
+      // In place with a Retry (C68): a pop-up and a jump to the dashboard took
+      // the screen away from the person who had just asked for it.
+      const pod = this.deps.podStore.activePod;
+      this.route.setHtml(renderChangesetErrorHtml(
+        pod?.name ?? '',
+        this.changesetId,
+        this.changesetId,
+        error instanceof Error ? error.message : String(error),
+        crypto.randomBytes(16).toString('hex'),
+      ));
     }
   }
 
   private async onMessage(message: ChangesetMessage): Promise<void> {
     switch (message.type) {
+      case 'retry':
+        return this.load();
       case 'openMember':
         return this.deps.openCr({ repoId: message.repoId, number: message.number });
       case 'openFinding':

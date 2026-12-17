@@ -437,6 +437,11 @@
           "default": false,
           "description": "Log every API request the extension makes — method, full URL, status, elapsed time, remaining rate limit, and the full request and response body — to the \"Verdict: API\" output channel, each line led by the local time of day. Credentials are redacted: request headers (Authorization above all) are never logged at all, tokens carried in a URL are replaced before the line is written, and any credential-shaped text inside a body is redacted too. A body larger than this channel writes whole is never silently cut — it says exactly how many bytes were left out."
         },
+        "codeVerdict.trace.timing": {
+          "type": "boolean",
+          "default": false,
+          "description": "Log where each click spends its time to the \"Verdict: Timing\" output channel — the action name, the stage names and milliseconds, each line led by the local time of day. Titles, references, links, file paths and anything you typed are never written. Find the channel in the Output panel's drop-down list."
+        },
         "codeVerdict.trace.rawPayloads": {
           "type": "boolean",
           "default": false,
@@ -560,6 +565,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src emulator",
     "test": "vitest run",
+    "timing": "vitest run --config vitest.timing.config.ts",
     "probe": "npm run build && node scripts/activation-probe.cjs",
     "emulator": "esbuild emulator/main.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/emulator.cjs --log-level=warning && node dist/emulator.cjs"
   },

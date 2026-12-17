@@ -160,9 +160,27 @@ export interface SidebarViewState {
   changesets?: Array<{ id: string; name: string }>;
   activeRoute?: string;
   codicons?: CodiconAssets;
+  /**
+   * Controls with a click still being handled (C68). Held by the host and
+   * rendered into every document it assigns: a data landing reassigns the
+   * whole page, which wipes any mark only the page knew about.
+   */
+  busyKeys?: string[];
+  /** One line under the header: a stage while a click works, "Up to date", or the failure. */
+  notice?: SidebarNotice;
+  /** While a pod's lists are being fetched: names what the lists wait for, in place of the lists. */
+  listLoading?: string;
 }
 
-export type SidebarMessage =
+export interface SidebarNotice {
+  text: string;
+  error: boolean;
+}
+
+/** A page message carries the busy key of the control it was clicked from, when it has one. */
+export type SidebarMessage = SidebarClick & { busyKey?: string };
+
+type SidebarClick =
   | { type: 'refresh' }
   | { type: 'selectPod'; podId: string }
   | { type: 'deletePod'; podId: string }
@@ -316,6 +334,9 @@ ${WIDTH_CSS}
 /* Codicon chrome sits on the mono baseline the prototype uses for nav glyphs. */
 .nav-glyph .codicon { font-size: 14px; vertical-align: -2px; }
 .icon-btn .codicon { font-size: 14px; }
+/* One line under the header: the stage while a click works, the answer when nothing changed, or the failure (C68). */
+.notice { padding: 5px 12px; color: var(--fg-dim); font: 11px/1.4 var(--font-ui); border-bottom: 1px solid var(--line); }
+.notice-error { color: var(--sev-blocker); }
 `;
 
 /** ✓ / ✕ / ⤼ once decided, the agent's confidence while it is still open. */
@@ -341,7 +362,7 @@ function renderReviewTree(items: readonly SidebarReviewItem[]): string {
         .map(
           (item) => `<button class="finding ${item.selected ? 'selected' : ''} ${
             item.verdict === 'accepted' || item.verdict === 'rejected' ? 'decided' : ''
-          }" data-finding="${e(item.id)}" data-file="${e(file)}" data-verdict="${e(item.verdict ?? 'undecided')}" data-category="${e(item.category ?? '')}" data-cross="${item.cross ? 'true' : ''}" title="${e(item.title)}">
+          }" data-finding="${e(item.id)}" data-busy-key="${e(`finding:${item.id}`)}" data-file="${e(file)}" data-verdict="${e(item.verdict ?? 'undecided')}" data-category="${e(item.category ?? '')}" data-cross="${item.cross ? 'true' : ''}" title="${e(item.title)}">
         ${
           // Spec §15: cross-repo items swap the dot for ⧉ but keep the
           // severity colour — the glyph, not a colour change, is the signal.
@@ -494,7 +515,7 @@ function renderActiveRuns(runs: readonly SidebarActiveRun[]): string {
         <span class="run-action">${escapeHtml(action)}</span>
       </span>
       <span class="run-meta">${escapeHtml(runMetaText(run))}</span>
-      <button class="run-cancel" data-cancel-run="${escapeHtml(run.key)}" title="Cancel this review">✕</button>
+      <button class="run-cancel" data-cancel-run="${escapeHtml(run.key)}" data-busy-key="${escapeHtml(`cancel:${run.key}`)}" title="Cancel this review">✕</button>
     </div>`;
     })
     .join('');
@@ -510,7 +531,7 @@ function renderThreads(threads: SidebarThreads): string {
     .join('');
   const rows = threads.threads
     .map(
-      (thread) => `<button class="thread-row ${thread.selected ? 'selected' : ''}" data-thread="${e(thread.id)}" title="${e(thread.title)}">
+      (thread) => `<button class="thread-row ${thread.selected ? 'selected' : ''}" data-thread="${e(thread.id)}" data-busy-key="${e(`thread:${thread.id}`)}" title="${e(thread.title)}">
       <span class="thread-dot ${thread.status}"></span>
       <span><span class="thread-title">${e(thread.title)}</span><span class="thread-meta">${e(thread.meta)}</span></span>
     </button>`,
@@ -568,7 +589,7 @@ function renderNavRows(state: SidebarViewState, screen: SidebarScreen): string {
     // Spec §1: the later rows are hidden until setup completes — there is
     // nothing behind them yet.
     .filter((row) => screen !== 'setup' || row.id === 'dashboard')
-    .map((row) => `<button class="nav-row ${state.activeRoute === row.route ? 'active' : ''}" id="${row.id}"${
+    .map((row) => `<button class="nav-row ${state.activeRoute === row.route ? 'active' : ''}" id="${row.id}" data-busy-key="${row.id}"${
       row.id === 'changesets' ? ` data-first-changeset-id="${e(state.changesets?.[0]?.id ?? '')}"` : ''
     }><span class="nav-glyph">${'glyph' in row && row.glyph ? e(row.glyph) : icon(row.icon ?? '')}</span><span class="nav-label">${e(row.label)}</span>${row.count === undefined ? '' : `<span class="nav-count">${e(row.count)}</span>`}</button>`)
     .join('');
@@ -622,14 +643,18 @@ function renderReviewSection(activeReview: SidebarActiveReview): string {
 /** The default screen: open change requests and in-progress issues. */
 function renderListsSection(state: SidebarViewState): string {
   const e = escapeHtml;
+  // A pod switch (C68): the old pod's rows are gone and the list says what it waits for.
+  if (state.listLoading !== undefined) {
+    return `<div class="divider"></div><div class="section">${e(cap(state.vocabulary.changeRequestNounPlural))}</div><div class="list"><div class="empty" role="status">${e(state.listLoading)}</div></div>`;
+  }
   const mergeRequestRows = state.mergeRequests.length > 0
-    ? state.mergeRequests.map((mr) => `<button class="review" data-cr-repo="${e(mr.repoId)}" data-cr-number="${e(mr.number)}">
+    ? state.mergeRequests.map((mr) => `<button class="review" data-cr-repo="${e(mr.repoId)}" data-cr-number="${e(mr.number)}" data-busy-key="${e(`cr:${mr.repoId}#${mr.number}`)}">
         <span class="review-dot ${mr.waiting ? 'waiting' : ''}"></span>
         <span><span class="review-title">${e(mr.title)}</span><span class="review-meta">${e(mr.label)} · ${e(mr.project)}</span></span>
       </button>`).join('')
     : `<div class="empty">No open ${e(state.vocabulary.changeRequestNounPlural)}</div>`;
   const issueRows = state.issues.length > 0
-    ? state.issues.map((issue) => `<button class="issue" data-issue-repo="${e(issue.repoId)}" data-issue-number="${e(issue.number)}" data-issue-url="${e(issue.webUrl)}">
+    ? state.issues.map((issue) => `<button class="issue" data-issue-repo="${e(issue.repoId)}" data-issue-number="${e(issue.number)}" data-issue-url="${e(issue.webUrl)}" data-busy-key="${e(`issue:${issue.repoId}#${issue.number}`)}">
         <span class="issue-label">${e(issue.label)}</span><span class="issue-title">${e(issue.title)}</span>
         <span class="issue-repo">${e(issue.project)}</span>
       </button>`).join('')
@@ -651,6 +676,12 @@ function renderActiveReviewRegion(state: SidebarViewState, screen: SidebarScreen
   return '';
 }
 
+/** The notice line (C68): empty when there is nothing to say, so the region takes no room. */
+function renderNotice(notice: SidebarNotice | undefined): string {
+  if (!notice) return '';
+  return `<div class="notice${notice.error ? ' notice-error' : ''}">${escapeHtml(notice.text)}</div>`;
+}
+
 /**
  * The footer link/text also follows the precedence, so it has to be
  * repatched alongside the two content regions whenever a state change could
@@ -660,11 +691,11 @@ function renderActiveReviewRegion(state: SidebarViewState, screen: SidebarScreen
 function renderFooterRegion(state: SidebarViewState, screen: SidebarScreen): string {
   const e = escapeHtml;
   return screen === 'setup'
-    ? '<button class="foot-link" id="use-demo-pod">Skip and use a demo pod</button>'
+    ? '<button class="foot-link" id="use-demo-pod" data-busy-key="use-demo-pod">Skip and use a demo pod</button>'
     : screen === 'threads'
-      ? '<button class="foot-link" id="open-posted-tab">Open posted review</button>'
+      ? '<button class="foot-link" id="open-posted-tab" data-busy-key="open-posted-tab">Open posted review</button>'
       : screen === 'triage' || screen === 'pending'
-        ? '<button class="foot-link" id="open-review-tab">Open review tab</button>'
+        ? '<button class="foot-link" id="open-review-tab" data-busy-key="open-review-tab">Open review tab</button>'
         : `${e(state.podName)} · ${e(state.podMeta)}`;
 }
 
@@ -685,6 +716,7 @@ function renderFooterRegion(state: SidebarViewState, screen: SidebarScreen): str
 export function renderSidebarRegions(state: SidebarViewState): Record<string, string> {
   const screen = sidebarScreen(state);
   return {
+    'sidebar-notice': renderNotice(state.notice),
     'sidebar-nav': renderNavRows(state, screen),
     'sidebar-active-runs': renderActiveRuns(state.activeRuns ?? []),
     'sidebar-threads': screen === 'threads' ? renderThreads(state.threads as SidebarThreads) : '',
@@ -736,17 +768,21 @@ export function renderSidebarHtml(state: SidebarViewState, nonce: string): strin
   // the ids above there is nothing for a patch to target here.
   const podRows = state.pods.length > 0
     ? state.pods.map((pod) => `<div class="pod-row-wrap ${pod.active ? 'active' : ''}">
-        <button class="pod-row ${pod.active ? 'active' : ''}" data-pod="${e(pod.id)}">
+        <button class="pod-row ${pod.active ? 'active' : ''}" data-pod="${e(pod.id)}" data-busy-key="${e(`pod:${pod.id}`)}">
           <span class="pod-check">${pod.active ? '✓' : ''}</span>
           <span class="pod-name">${e(pod.name)}</span>
           <span class="pod-meta">${e(pod.meta)}</span>
         </button>
-        <button class="pod-delete" data-pod-delete="${e(pod.id)}" title="Delete pod" aria-label="Delete pod ${e(pod.name)}">${icon('trash')}</button>
+        <button class="pod-delete" data-pod-delete="${e(pod.id)}" data-busy-key="${e(`pod-delete:${pod.id}`)}" title="Delete pod" aria-label="Delete pod ${e(pod.name)}">${icon('trash')}</button>
       </div>`).join('')
     : '<div class="empty">No pods configured</div>';
 
-  const body = `<main class="side">
-    <header class="head"><span class="brand">Verdict</span><span class="head-tools"><button class="icon-btn" id="refresh" title="Refresh">${icon('refresh')}</button><span class="icon-btn">${icon('ellipsis')}</span></span></header>
+  // The host's busy keys ride the document itself (C68): a data landing
+  // reassigns the whole page, so the page cannot be the only place that knows.
+  const busyAttr = state.busyKeys && state.busyKeys.length > 0 ? ` data-busy="${e(JSON.stringify(state.busyKeys))}"` : '';
+  const body = `<main class="side"${busyAttr}>
+    <header class="head"><span class="brand">Verdict</span><span class="head-tools"><button class="icon-btn" id="refresh" data-busy-key="refresh" title="Refresh">${icon('refresh')}</button><span class="icon-btn">${icon('ellipsis')}</span></span></header>
+    <div id="sidebar-notice" role="status" aria-live="polite">${regions['sidebar-notice']}</div>
     <nav class="nav" id="sidebar-nav" aria-label="Verdict navigation">${regions['sidebar-nav']}</nav>
     <div id="sidebar-active-runs">${regions['sidebar-active-runs']}</div>
     ${screen === 'setup' ? '' : `<div class="divider"></div><div class="section">Pods</div><div class="pod-list">${podRows}</div>`}
@@ -764,7 +800,44 @@ export function renderSidebarHtml(state: SidebarViewState, nonce: string): strin
   // re-binding, the same reasoning as reviewFlowHtml.ts:1267-1274.
   const script = `
     const vscode = window.verdictVscode;
-    const post = (message) => vscode.postMessage(message);
+    // Click feedback (C68). The clicked control is marked in the same frame,
+    // before the host hears of it, and a second click on it is ignored. The
+    // host holds the busy keys and says when a click is done: they ride the
+    // document it assigns (data-busy) and 'verdict:busy' messages, so a data
+    // landing that reassigns the page cannot lose the mark. A region patch
+    // rebuilds controls, so the marks are applied again after every patch.
+    const busyKeys = new Set();
+    const side = document.querySelector('.side');
+    if (side && side.dataset.busy) for (const key of JSON.parse(side.dataset.busy)) busyKeys.add(key);
+    const applyBusy = () => {
+      for (const el of document.querySelectorAll('[data-busy-key]')) {
+        const on = busyKeys.has(el.getAttribute('data-busy-key'));
+        el.classList.toggle('is-busy', on);
+        if (on) { el.setAttribute('aria-busy', 'true'); el.setAttribute('aria-disabled', 'true'); }
+        else { el.removeAttribute('aria-busy'); el.removeAttribute('aria-disabled'); }
+      }
+    };
+    window.verdictClickPatched = applyBusy;
+    window.addEventListener('message', (ev) => {
+      const data = ev.data;
+      if (!data || data.type !== 'verdict:busy') return;
+      busyKeys.clear();
+      for (const key of data.keys) busyKeys.add(key);
+      applyBusy();
+    });
+    let clickKey = '';
+    document.addEventListener('click', (ev) => {
+      const el = ev.target.closest('[data-busy-key]');
+      if (!el) return;
+      const key = el.getAttribute('data-busy-key');
+      if (busyKeys.has(key)) { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
+      busyKeys.add(key);
+      applyBusy();
+      clickKey = key;
+      window.setTimeout(() => { clickKey = ''; }, 0);
+    }, true);
+    applyBusy();
+    const post = (message) => vscode.postMessage(clickKey ? Object.assign({}, message, { busyKey: clickKey }) : message);
     document.addEventListener('click', (ev) => { if (ev.target.closest('#refresh')) post({ type: 'refresh' }); });
     document.addEventListener('click', (ev) => {
       const el = ev.target.closest('[data-cancel-run]');

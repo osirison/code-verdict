@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderPage } from './theme';
 
 const handlers = vi.hoisted(() => ({
-  message: undefined as ((message: unknown) => void) | undefined,
+  message: undefined as ((message: unknown) => unknown) | undefined,
   dispose: undefined as (() => void) | undefined,
 }));
 
@@ -22,7 +22,7 @@ const panel = vi.hoisted(() => {
         htmlLog.push(value);
       },
       postMessage: vi.fn(),
-      onDidReceiveMessage: vi.fn((handler: (message: unknown) => void) => {
+      onDidReceiveMessage: vi.fn((handler: (message: unknown) => unknown) => {
         handlers.message = handler;
         return { dispose: vi.fn() };
       }),
@@ -294,5 +294,271 @@ describe('AppSurface', () => {
     expect(panel.webview.html).toContain('.route-dashboard {');
 
     handlers.dispose?.();
+  });
+});
+
+describe('AppSurface answers every click (C68)', () => {
+  const sent = (): Array<Record<string, unknown>> => panel.webview.postMessage.mock.calls
+    .map((call) => call[0] as Record<string, unknown>);
+  const ofType = (type: string): Array<Record<string, unknown>> => sent().filter((m) => m.type === type);
+
+  beforeEach(() => {
+    panel.webview.postMessage.mockReset();
+    panel.htmlLog.length = 0;
+  });
+
+  it('posts the first stage before the handler starts, and done only after it resolves', async () => {
+    const { AppSurface } = await import('./appSurface.js');
+    const review = AppSurface.show('review', 'Verdict: Review');
+    const order: string[] = [];
+    panel.webview.postMessage.mockImplementation((m: { type: string }) => {
+      order.push(`post:${m.type}`);
+      return Promise.resolve(true);
+    });
+    let release!: () => void;
+    review.onMessage(async () => {
+      order.push('handler:start');
+      await new Promise<void>((resolve) => { release = resolve; });
+      order.push('handler:end');
+    });
+
+    const dispatched = handlers.message?.({ type: 'run', clickId: 'c1' }) as Promise<void>;
+    expect(order).toEqual(['post:verdict:stage', 'handler:start']);
+    expect(ofType('verdict:stage')[0]).toEqual({ type: 'verdict:stage', clickId: 'c1', stage: 'Preparing the review…' });
+    expect(ofType('verdict:done')).toHaveLength(0);
+
+    release();
+    await dispatched;
+    expect(order).toEqual(['post:verdict:stage', 'handler:start', 'handler:end', 'post:verdict:done']);
+    expect(ofType('verdict:done')[0]).toEqual({ type: 'verdict:done', clickId: 'c1', ok: true });
+
+    handlers.dispose?.();
+  });
+
+  it('waits for every handler to settle, and hands them the message without its clickId', async () => {
+    const { AppSurface } = await import('./appSurface.js');
+    const review = AppSurface.show('review', 'Verdict: Review');
+    const seen = vi.fn();
+    let releaseSecond!: () => void;
+    review.onMessage((m) => { seen(m); });
+    review.onMessage(() => new Promise<void>((resolve) => { releaseSecond = resolve; }));
+
+    const dispatched = handlers.message?.({ type: 'select', itemId: 'f1', clickId: 'c2' }) as Promise<void>;
+    await Promise.resolve();
+    expect(seen).toHaveBeenCalledWith({ type: 'select', itemId: 'f1' });
+    expect(ofType('verdict:done')).toHaveLength(0);
+    releaseSecond();
+    await dispatched;
+    expect(ofType('verdict:done')).toHaveLength(1);
+
+    handlers.dispose?.();
+  });
+
+  it('sends done with ok:false and a plain error when a handler rejects or throws', async () => {
+    const { AppSurface } = await import('./appSurface.js');
+    const review = AppSurface.show('review', 'Verdict: Review');
+    review.onMessage(() => Promise.reject(new Error('Could not reach https://platform.example/api/v4/x?private_token=abc123 : connection refused')));
+
+    await handlers.message?.({ type: 'run', clickId: 'c3' });
+    const rejected = ofType('verdict:done')[0]!;
+    expect(rejected.ok).toBe(false);
+    expect(rejected.clickId).toBe('c3');
+    expect(String(rejected.error)).toContain('connection refused');
+    expect(String(rejected.error)).not.toContain('https://');
+    expect(String(rejected.error)).not.toContain('abc123');
+    expect(String(rejected.error)).not.toContain(' at ');
+
+    panel.webview.postMessage.mockClear();
+    const thrower = AppSurface.show('dashboard', 'Verdict: Dashboard');
+    thrower.onMessage(() => { throw new Error('boom'); });
+    await handlers.message?.({ type: 'refresh', clickId: 'c4' });
+    expect(ofType('verdict:done')[0]).toMatchObject({ clickId: 'c4', ok: false, error: 'boom' });
+
+    handlers.dispose?.();
+  });
+
+  it('sends nothing for a message with no clickId, and no done for verdictReady or the timing report', async () => {
+    const { AppSurface } = await import('./appSurface.js');
+    const review = AppSurface.show('review', 'Verdict: Review');
+    const handler = vi.fn();
+    review.onMessage(handler);
+
+    await handlers.message?.({ type: 'setInstructions', text: 'typed' });
+    await handlers.message?.({ type: 'verdictReady' });
+    await handlers.message?.({ type: 'verdict:clickTiming', action: 'review:run', firstFeedbackMs: 3, doneMs: 9, clickId: 'x' });
+    expect(ofType('verdict:stage')).toHaveLength(0);
+    expect(ofType('verdict:done')).toHaveLength(0);
+    // The timing report is not a screen message either.
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith({ type: 'setInstructions', text: 'typed' });
+
+    handlers.dispose?.();
+  });
+
+  it('gives appBack its done, and still runs the back handler only', async () => {
+    const { AppSurface } = await import('./appSurface.js');
+    const back = vi.fn();
+    const review = AppSurface.show('review', 'Verdict: Review', back);
+    const handler = vi.fn();
+    review.onMessage(handler);
+
+    await handlers.message?.({ type: 'appBack', clickId: 'c5' });
+    expect(back).toHaveBeenCalledOnce();
+    expect(handler).not.toHaveBeenCalled();
+    expect(ofType('verdict:done')).toEqual([{ type: 'verdict:done', clickId: 'c5', ok: true }]);
+
+    handlers.dispose?.();
+  });
+
+  it('does not throw when the panel is gone, whether postMessage throws or rejects', async () => {
+    const { AppSurface } = await import('./appSurface.js');
+    const review = AppSurface.show('review', 'Verdict: Review');
+    review.onMessage(() => undefined);
+
+    panel.webview.postMessage.mockImplementation(() => { throw new Error('Webview is disposed'); });
+    await expect(handlers.message?.({ type: 'run', clickId: 'c6' })).resolves.toBeUndefined();
+
+    panel.webview.postMessage.mockImplementation(() => Promise.reject(new Error('Webview is disposed')));
+    await expect(handlers.message?.({ type: 'run', clickId: 'c7' })).resolves.toBeUndefined();
+
+    handlers.dispose?.();
+  });
+
+  it('route.stage posts a later stage for the click in flight, and nothing once it is done', async () => {
+    const { AppSurface } = await import('./appSurface.js');
+    const review = AppSurface.show('review', 'Verdict: Review');
+    let release!: () => void;
+    review.onMessage(async () => {
+      review.stage('Checking the model…');
+      await new Promise<void>((resolve) => { release = resolve; });
+    });
+
+    const dispatched = handlers.message?.({ type: 'run', clickId: 'c8' }) as Promise<void>;
+    expect(ofType('verdict:stage').map((m) => m.stage)).toEqual(['Preparing the review…', 'Checking the model…']);
+    expect(ofType('verdict:stage').every((m) => m.clickId === 'c8')).toBe(true);
+    release();
+    await dispatched;
+    panel.webview.postMessage.mockClear();
+    review.stage('Too late');
+    expect(sent()).toEqual([]);
+
+    handlers.dispose?.();
+  });
+
+  it('feeds the timing log: host stages and done for a click, and the page report, nothing else', async () => {
+    const { AppSurface } = await import('./appSurface.js');
+    const { setClickTimingSink } = await import('./clickTiming.js');
+    const lines: string[] = [];
+    setClickTimingSink({ appendLine: (line) => { lines.push(line); } });
+    try {
+      const review = AppSurface.show('review', 'Verdict: Review');
+      review.onMessage(() => undefined);
+      await handlers.message?.({ type: 'run', instructions: 'private words', clickId: 'c10' });
+      await handlers.message?.({ type: 'setInstructions', text: 'typed words' });
+      await handlers.message?.({ type: 'verdict:clickTiming', action: 'review:run', firstFeedbackMs: 12, doneMs: 90 });
+      // The host's own wall clock moves between lines, so the digits are normalized.
+      expect(lines.map((line) => (line.includes(' host ') ? line.slice(13).replace(/ \d+ ms/, ' N ms') : line.slice(13)))).toEqual([
+        'review:run host stage "Preparing the review…" at N ms',
+        'review:run host done ok after N ms',
+        'review:run page first feedback 12 ms, done 90 ms',
+      ]);
+      expect(lines.join('\n')).not.toContain('private');
+      expect(lines.join('\n')).not.toContain('typed');
+    } finally {
+      setClickTimingSink(undefined);
+    }
+    handlers.dispose?.();
+  });
+
+  it('an unknown message type still gets done, with no first stage', async () => {
+    const { AppSurface } = await import('./appSurface.js');
+    const review = AppSurface.show('review', 'Verdict: Review');
+    review.onMessage(() => undefined);
+    await handlers.message?.({ type: 'someNewThing', clickId: 'c9' });
+    expect(ofType('verdict:stage')).toHaveLength(0);
+    expect(ofType('verdict:done')).toHaveLength(1);
+
+    handlers.dispose?.();
+  });
+
+  /**
+   * A click the host makes (palette, key chord, status bar): the page posted
+   * nothing, so the host makes the click id (`h:` prefix, which the page
+   * recognises) and answers it exactly like a page click.
+   */
+  describe('route.command, a click made by the host', () => {
+    it('posts the table\'s first stage under a host-made id, hands the handlers the bare message, and ends with done', async () => {
+      const { AppSurface } = await import('./appSurface.js');
+      const review = AppSurface.show('review', 'Verdict: Review');
+      const seen = vi.fn();
+      let release!: () => void;
+      review.onMessage(async (m) => {
+        seen(m);
+        await new Promise<void>((resolve) => { release = resolve; });
+      });
+
+      const settled = review.command({ type: 'run' });
+      const stage = ofType('verdict:stage')[0]!;
+      expect(stage).toEqual({ type: 'verdict:stage', clickId: expect.stringMatching(/^h:/), stage: 'Preparing the review…' });
+      expect(seen).toHaveBeenCalledWith({ type: 'run' });
+      expect(ofType('verdict:done')).toHaveLength(0);
+
+      release();
+      await settled;
+      expect(ofType('verdict:done')).toEqual([{ type: 'verdict:done', clickId: stage.clickId, ok: true }]);
+
+      handlers.dispose?.();
+    });
+
+    it('a command the table has no stage for still says "Working…", so a slow one shows a line', async () => {
+      const { AppSurface } = await import('./appSurface.js');
+      const review = AppSurface.show('review', 'Verdict: Review');
+      review.onMessage(() => undefined);
+
+      await review.command({ type: 'verdict', itemId: 'i1', verdict: 'accepted' });
+      expect(ofType('verdict:stage').map((m) => m.stage)).toEqual(['Working…']);
+      expect(ofType('verdict:done')).toHaveLength(1);
+
+      handlers.dispose?.();
+    });
+
+    it('route.stage posts a later stage for it, and each command gets its own id', async () => {
+      const { AppSurface } = await import('./appSurface.js');
+      const review = AppSurface.show('review', 'Verdict: Review');
+      review.onMessage(() => { review.stage('Checking the model…'); });
+
+      await review.command({ type: 'run' });
+      await review.command({ type: 'run' });
+      const stages = ofType('verdict:stage');
+      expect(stages.map((m) => m.stage)).toEqual(['Preparing the review…', 'Checking the model…', 'Preparing the review…', 'Checking the model…']);
+      expect(new Set(stages.map((m) => m.clickId)).size).toBe(2);
+
+      handlers.dispose?.();
+    });
+
+    it('a handler that fails ends the click with ok:false and a plain error, and command never rejects', async () => {
+      const { AppSurface } = await import('./appSurface.js');
+      const review = AppSurface.show('review', 'Verdict: Review');
+      review.onMessage(() => Promise.reject(new Error('The model refused')));
+
+      await expect(review.command({ type: 'run' })).resolves.toBeUndefined();
+      expect(ofType('verdict:done')[0]).toMatchObject({ ok: false, error: 'The model refused' });
+
+      handlers.dispose?.();
+    });
+
+    it('does nothing for a route that is no longer the active one', async () => {
+      const { AppSurface } = await import('./appSurface.js');
+      const review = AppSurface.show('review', 'Verdict: Review');
+      const handler = vi.fn();
+      review.onMessage(handler);
+      AppSurface.show('dashboard', 'Verdict');
+
+      await review.command({ type: 'run' });
+      expect(handler).not.toHaveBeenCalled();
+      expect(sent()).toEqual([]);
+
+      handlers.dispose?.();
+    });
   });
 });

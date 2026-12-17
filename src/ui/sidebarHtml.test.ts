@@ -60,6 +60,7 @@ describe('sidebar fidelity (prototype navigation)', () => {
     expect(html).toContain('<div class="pod-row-wrap active">');
     expect(html).toContain('<button class="pod-delete" data-pod-delete="platform"');
     expect(html).toContain('<button class="pod-delete" data-pod-delete="payments"');
+    expect(html).toContain('data-busy-key="pod-delete:platform"');
     expect(html).toContain('aria-label="Delete pod Platform squad"');
     // Delegated on document (issue #46 task 2.4), not bound per element —
     // a patch that replaces the pod list's innerHTML must not detach it.
@@ -67,7 +68,7 @@ describe('sidebar fidelity (prototype navigation)', () => {
     expect(html).toContain("type: 'deletePod'");
     // The selecting rows keep their own hook: [data-pod] must not match the
     // delete buttons, or every delete would also switch pods.
-    expect(html).toContain('<button class="pod-row active" data-pod="platform">');
+    expect(html).toContain('<button class="pod-row active" data-pod="platform" data-busy-key="pod:platform">');
     // Styling is a class in the nonce'd <style> block; a style attribute is
     // silently dropped by the page CSP (issue #45).
     expect(html).toContain('.pod-delete {');
@@ -81,7 +82,7 @@ describe('sidebar fidelity (prototype navigation)', () => {
     // (native keyboard activation, no bespoke handler needed) with the
     // target riding as data attributes rather than baked into markup.
     expect(html).toContain(
-      '<button class="issue" data-issue-repo="9105" data-issue-number="1180" data-issue-url="https://gitlab.example/hve/platform/notifications/-/issues/1180">',
+      '<button class="issue" data-issue-repo="9105" data-issue-number="1180" data-issue-url="https://gitlab.example/hve/platform/notifications/-/issues/1180" data-busy-key="issue:9105#1180">',
     );
     expect(html).not.toContain('<div class="issue">');
     // Delegated on document (issue #46 task 2.4) so a region patch to the

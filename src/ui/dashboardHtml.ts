@@ -193,6 +193,9 @@ header { position: relative; display: flex; align-items: center; gap: 14px; padd
    simply has no such class. */
 .head-right .tool.busy { color: var(--fg-dimmer); border-color: var(--line); }
 .refresh-glyph { display: inline-block; }
+.db-waiting { margin: 0; padding: 10px 20px 0; font-size: 12px; color: var(--fg-dim); }
+.db-error { padding: 16px 20px; max-width: 640px; }
+.db-error .tool { font-family: var(--font-mono); font-size: 11px; color: var(--fg-dim); border: 1px solid var(--line2); border-radius: 4px; background: none; padding: 4px 9px; cursor: pointer; }
 .head-right .tool.busy .refresh-glyph { animation: spin .9s linear infinite; }
 
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--line); border-bottom: 1px solid var(--line); }
@@ -277,7 +280,7 @@ export function renderDashboardBody(state: DashboardViewState): string {
   const empty = state.rows.length === 0;
 
   const podOptions = (state.podOptions ?? []).map((pod) => `
-      <button class="pod-option ${pod.active ? 'active' : ''}" type="button" data-pod-id="${e(pod.id)}">
+      <button class="pod-option ${pod.active ? 'active' : ''}" type="button" data-pod-id="${e(pod.id)}" data-busy-key="${e(`pod:${pod.id}`)}">
         <span>${e(pod.name)}</span>
         <span class="meta">${e(pod.meta)}</span>
         <span class="check">${pod.active ? '✓' : ''}</span>
@@ -483,6 +486,7 @@ const SCRIPT = `
     btn.classList.add('busy');
     post({ type: 'refresh' });
   });
+  document.addEventListener('click', (ev) => { if (ev.target.closest('#db-retry')) post({ type: 'refresh' }); });
   document.addEventListener('click', (ev) => { if (ev.target.closest('#filters')) post({ type: 'filters' }); });
   document.addEventListener('click', (ev) => {
     if (!ev.target.closest('#pod-switch')) return;
@@ -611,7 +615,7 @@ export function renderDashboardHtml(state: DashboardViewState, nonce: string): s
  * changesets — is a skeleton. Wrapped in the same `id="db-body"` container
  * so the data patch that lands later can replace it wholesale.
  */
-export function renderDashboardLoadingHtml(podName: string, meta: string, nonce: string): string {
+export function renderDashboardLoadingHtml(podName: string, meta: string, nonce: string, waitingFor?: string): string {
   const header = `
   <header>
     <div class="pod-wrap">
@@ -647,7 +651,9 @@ export function renderDashboardLoadingHtml(podName: string, meta: string, nonce:
       </div>`,
     )
     .join('');
-  const body = `<div id="db-body">${header}
+  // The skeleton says what it waits for (C68): bars alone never named it.
+  const waiting = waitingFor === undefined ? '' : `<p class="db-waiting" role="status">${escapeHtml(waitingFor)}</p>`;
+  const body = `<div id="db-body">${header}${waiting}
     <div class="stats">${statCards}</div>
     <div class="split">
       <div>
@@ -656,5 +662,27 @@ export function renderDashboardLoadingHtml(podName: string, meta: string, nonce:
       <div class="col-right"></div>
     </div>
   </div>`;
+  return renderPage({ title: 'Verdict: Dashboard', nonce, css: CSS, body, script: SCRIPT, routeClass: DASHBOARD_ROUTE.className });
+}
+
+/**
+ * The load failed (C68): the real header, the failure in the product's own
+ * words, and a Retry that posts the same `refresh` the ⟳ button does. Same
+ * `#db-body` container as the skeleton and the data, so a later patch
+ * replaces it wholesale. Replaces the bare, script-free fallback page, which
+ * had no styles, no way back and no retry.
+ */
+export function renderDashboardErrorHtml(podName: string, meta: string, failureHtml: string, nonce: string): string {
+  const body = `<div id="db-body">
+  <header>
+    <div class="pod-wrap">
+      <div class="pod-switch"><h1>${escapeHtml(podName)}</h1><span class="meta">${escapeHtml(meta)}</span></div>
+    </div>
+  </header>
+  <div class="db-error" role="alert">
+    ${failureHtml}
+    <button class="tool" id="db-retry" type="button">Retry</button>
+  </div>
+</div>`;
   return renderPage({ title: 'Verdict: Dashboard', nonce, css: CSS, body, script: SCRIPT, routeClass: DASHBOARD_ROUTE.className });
 }

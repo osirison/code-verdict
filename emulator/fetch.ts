@@ -32,9 +32,24 @@ function toResponse(res: EmResponse): EmulatorFetchResponse {
   };
 }
 
-export function emulatorFetch(emulator: GitLabEmulator): EmulatorFetch {
-  return async (url, init = {}) =>
-    toResponse(
+export interface EmulatorFetchOptions {
+  /**
+   * Simulated network delay, in milliseconds, added to every request before
+   * it resolves (default 0 = none). Waits on the global `setTimeout`, so
+   * vitest fake timers drive it. At 0 no timer is created at all, so
+   * existing tests keep their exact promise ordering.
+   */
+  latencyMs?: number;
+}
+
+export function emulatorFetch(emulator: GitLabEmulator, options: EmulatorFetchOptions = {}): EmulatorFetch {
+  const latencyMs = options.latencyMs ?? 0;
+  if (!Number.isFinite(latencyMs) || latencyMs < 0) {
+    throw new RangeError(`emulatorFetch latencyMs must be a non-negative number, got ${String(latencyMs)}`);
+  }
+  return async (url, init = {}) => {
+    if (latencyMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, latencyMs));
+    return toResponse(
       emulator.handle({
         method: init.method ?? 'GET',
         url,
@@ -42,4 +57,5 @@ export function emulatorFetch(emulator: GitLabEmulator): EmulatorFetch {
         body: init.body,
       }),
     );
+  };
 }

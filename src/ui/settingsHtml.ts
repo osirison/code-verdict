@@ -5,7 +5,7 @@ import {
   type NotificationMode,
 } from '../domain/notifications';
 import { escapeHtml, renderPage, type RouteAssets } from './theme';
-import type { Vocabulary } from './vocab';
+import { stageText, type Vocabulary } from './vocab';
 
 export type { DigestCadence, NotificationMode };
 
@@ -68,6 +68,8 @@ export interface SettingsViewState {
   notifications: NotificationSettingView[];
   /** Where `*.agent.md` definitions are searched, and what each one yielded. */
   agentLocations: AgentLocationView[];
+  /** True while the folder scan runs (C68): the Agents section says so instead of showing a stale list or an empty one. */
+  agentsScanning?: boolean;
   /** The Local cache section: whether a clear is running, and the line to show under the button. */
   cache: { busy: boolean; line?: string };
 }
@@ -206,6 +208,7 @@ function agentsRegion(state: SettingsViewState): string {
   const e = escapeHtml;
   return `<section class="section"><div class="settings-head"><span class="label">Agents</span><button class="link" id="add-location">Add a location…</button></div>
       <p class="subnote">Agents are <code>*.agent.md</code> files. The folders listed below are searched already; add more to search elsewhere.</p>
+      ${state.agentsScanning ? `<span class="subnote" role="status">${e(stageText('scanningAgentFolders'))}</span>` : ''}
       ${state.agentLocations
         .map((location) => `<div class="location">
           <span class="location-path">${e(location.label)}</span>
@@ -217,7 +220,7 @@ function agentsRegion(state: SettingsViewState): string {
           ${location.configured ? `<button class="link" data-remove-location="${e(location.label)}">Remove</button>` : ''}
         </div>`)
         .join('')}
-      ${state.agentLocations.length === 0 ? '<span class="subnote">No workspace folder is open, so there is nowhere to search.</span>' : ''}
+      ${state.agentLocations.length === 0 && !state.agentsScanning ? '<span class="subnote">No workspace folder is open, so there is nowhere to search.</span>' : ''}
     </section>`;
 }
 

@@ -188,9 +188,11 @@ const tuningState = {
  */
 const DOCUMENTS: Record<string, () => string> = {
   'changesetHtml.renderChangesetHtml': () => changesetHtml.renderChangesetHtml(changesetState, NONCE),
+  'changesetHtml.renderChangesetErrorHtml': () => changesetHtml.renderChangesetErrorHtml('Platform squad', 'Auth rotation', 'cs-1', 'Could not reach GitLab', NONCE),
   'changesetHtml.renderChangesetLoadingHtml': () => changesetHtml.renderChangesetLoadingHtml('Platform squad', 'Auth rotation', 'cs-1', NONCE),
   'dashboardHtml.renderDashboardHtml': () => dashboardHtml.renderDashboardHtml(dashboardState, NONCE),
   'dashboardHtml.renderDashboardLoadingHtml': () => dashboardHtml.renderDashboardLoadingHtml('Platform squad', '6 repositories', NONCE),
+  'dashboardHtml.renderDashboardErrorHtml': () => dashboardHtml.renderDashboardErrorHtml('Platform squad', '6 repositories', '<p>Could not load the pod.</p>', NONCE),
   'dashboardHtml.renderFallbackHtml': () => dashboardHtml.renderFallbackHtml('<p>No pod configured.</p>'),
   'onboardingHtml.renderOnboardingHtml': () => onboardingHtml.renderOnboardingHtml(onboardingState, NONCE),
   'postedReviewsHtml.renderPostedReviewsHtml': () => postedReviewsHtml.renderPostedReviewsHtml(postedState, NONCE),

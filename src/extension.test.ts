@@ -27,6 +27,7 @@ import type { ReviewRunSnapshot } from './domain/reviewRunSnapshot';
 // `consistent-type-imports` forbids the inline form, and both eviction mocks
 // need the real module's type to spread its real exports.
 import type * as ObjectAcquisitionModule from './localgit/objectAcquisition';
+import type * as ConnectionsModule from './app/connections';
 
 // ---- vscode mock: the headless probe's own stub, moved into vi.mock ------------------------
 
@@ -51,7 +52,17 @@ const state = vi.hoisted(() => ({
   settingsUpdates: [] as Array<{ key: string; value: unknown }>,
   /** Makes every settings write throw — a read-only settings file, or a VS Code that refuses an undeclared key. */
   settingsUpdateThrows: false,
+  /** C68: every `withProgress` call (its options), how many are still open, and whether the user pressed cancel. */
+  progress: { calls: [] as Array<{ options: Record<string, unknown> }>, open: 0, cancelRequested: false, reports: [] as unknown[] },
+  /** The sidebar provider the extension registered, so a test can resolve a view for it. */
+  sidebarProvider: undefined as undefined | { resolveWebviewView(view: unknown): void },
+  inputBoxImpl: (async () => undefined) as (...args: unknown[]) => Promise<unknown>,
+  warningMessages: [] as string[],
+  errorMessages: [] as string[],
 }));
+
+/** A connection the test hands to `connectionForPod` (add project); unset means the real one. */
+const connectionHook = vi.hoisted(() => ({ override: undefined as undefined | (() => Promise<unknown>) }));
 
 function disposable(): { dispose(): void } {
   return { dispose() {} };
@@ -78,7 +89,10 @@ vi.mock('vscode', () => {
     },
     window: {
       createStatusBarItem: () => ({ text: '', tooltip: '', command: '', show() {}, hide() {}, dispose() {} }),
-      registerWebviewViewProvider: () => disposable(),
+      registerWebviewViewProvider: (_id: string, provider: { resolveWebviewView(view: unknown): void }) => {
+        state.sidebarProvider = provider;
+        return disposable();
+      },
       createOutputChannel: (name: string) => {
         const chan = {
           name,
@@ -98,8 +112,15 @@ vi.mock('vscode', () => {
         state.infoMessageItems = items;
         return state.infoMessageImpl(msg, ...items);
       },
-      showErrorMessage: async () => undefined,
-      showWarningMessage: async () => undefined,
+      showErrorMessage: async (msg: string) => { state.errorMessages.push(String(msg)); return undefined; },
+      showWarningMessage: async (msg: string) => { state.warningMessages.push(String(msg)); return undefined; },
+      showInputBox: (...args: unknown[]) => state.inputBoxImpl(...args),
+      withProgress: (options: Record<string, unknown>, task: (progress: { report(value: unknown): void }, token: { isCancellationRequested: boolean }) => Promise<unknown>) => {
+        state.progress.calls.push({ options });
+        state.progress.open += 1;
+        return Promise.resolve(task({ report(value: unknown) { state.progress.reports.push(value); } }, { isCancellationRequested: state.progress.cancelRequested }))
+          .finally(() => { state.progress.open -= 1; });
+      },
       showQuickPick: (...args: unknown[]) => { state.quickPickCalls += 1; return state.quickPickImpl(...args); },
       showSaveDialog: async () => undefined,
       onDidChangeActiveTextEditor: () => disposable(),
@@ -172,6 +193,7 @@ vi.mock('vscode', () => {
     MarkdownString: class { value: string; constructor(v?: string) { this.value = v ?? ''; } appendMarkdown() { return this; } },
     Range: class {}, Position: class {}, Selection: class {},
     CancellationTokenSource: class { token = { isCancellationRequested: false, onCancellationRequested: () => disposable() }; cancel() {} dispose() {} },
+    ProgressLocation: { SourceControl: 1, Window: 10, Notification: 15 },
     ExtensionMode: { Production: 1, Development: 2, Test: 3 },
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
     ViewColumn: { One: 1, Active: -1, Beside: -2 },
@@ -192,6 +214,16 @@ vi.mock('vscode', () => {
   // probe verbatim. Missing top-level members surface as an explicit error instead — add them here
   // if one shows up, never re-introduce the blanket catch-all.
   return vscodeStub;
+});
+
+// Passes through to the real module unless a test hands in a connection (add project, C68).
+vi.mock('./app/connections', async (importOriginal) => {
+  const real = await importOriginal<typeof ConnectionsModule>();
+  return {
+    ...real,
+    connectionForPod: (...args: Parameters<typeof real.connectionForPod>) =>
+      connectionHook.override ? connectionHook.override() : real.connectionForPod(...args),
+  };
 });
 
 // ---- fixtures: real lineages through the real store, never hand-typed JSON -----------------
@@ -380,6 +412,12 @@ beforeEach(() => {
   state.settings = {};
   state.settingsUpdates = [];
   state.settingsUpdateThrows = false;
+  state.progress = { calls: [], open: 0, cancelRequested: false, reports: [] };
+  state.sidebarProvider = undefined;
+  state.inputBoxImpl = async () => undefined;
+  state.warningMessages = [];
+  state.errorMessages = [];
+  connectionHook.override = undefined;
 });
 
 /** The one file `writeDiagnosticsReportToDisk` wrote for the invocation under test — throws if none did, since every invocation must write exactly one. */
@@ -948,5 +986,227 @@ describe('activation reconnects to the debug instance only when the emulator pod
     await new Promise((resolve) => setImmediate(resolve));
 
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes(DEBUG_INSTANCE_URL))).toBe(true);
+  });
+
+  it('runs the debug bootstrap under a notification that ends when it settles (C68)', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: unknown) => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({ username: 'you' }),
+      text: async () => '',
+    }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const store = memoryStore();
+    await seedPod(store, { providerId: 'gitlab', instanceUrl: DEBUG_INSTANCE_URL });
+    await activateWith(store);
+    await vi.waitFor(() => expect(state.progress.calls.length).toBeGreaterThan(0));
+
+    expect(state.progress.calls[0]?.options).toEqual({ location: 15, title: 'Verdict: Setting up the pod…', cancellable: false });
+    await vi.waitFor(() => expect(state.progress.open).toBe(0));
+  });
+});
+
+/**
+ * Clicks outside the panel (C68): a palette command, key chord or status-bar
+ * segment has no page to mark, so VS Code's own progress answers. The platform
+ * reply is held open with a deferred promise; the progress must be up before it
+ * lands and gone after, also when the lookup fails or the user cancels.
+ */
+describe('click feedback outside the panel (C68)', () => {
+  const GITHUB = { providerId: 'github', instanceUrl: 'https://github.example' };
+
+  async function addProjectWith(resolveSource: () => Promise<unknown>, input = 'acme/repo'): Promise<{ run: Promise<unknown>; store: KeyValueStore }> {
+    const store = memoryStore();
+    await seedPod(store, GITHUB);
+    connectionHook.override = async () => ({ resolveSource });
+    state.inputBoxImpl = async () => input;
+    await activateWith(store);
+    const handler = state.handlers.get('codeVerdict.addProject');
+    if (!handler) throw new Error('codeVerdict.addProject was never registered');
+    return { run: Promise.resolve(handler()), store };
+  }
+
+  it('Add project: a cancellable "Looking up" notification is up while the lookup runs and gone when it lands', async () => {
+    let land!: (result: unknown) => void;
+    const { run } = await addProjectWith(() => new Promise((resolve) => { land = resolve; }));
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+
+    expect(state.progress.open).toBe(1);
+    expect(state.progress.calls[0]?.options).toEqual({ location: 15, title: 'Verdict: Looking up…', cancellable: true });
+
+    land({ kind: 'noMatch' });
+    await run;
+    expect(state.progress.open).toBe(0);
+    expect(state.warningMessages).toEqual(['Verdict: nothing matched "acme/repo".']);
+  });
+
+  it('Add project: a lookup that fails ends the notification and shows the error', async () => {
+    let fail!: (error: Error) => void;
+    const { run } = await addProjectWith(() => new Promise((_resolve, reject) => { fail = reject; }));
+    await vi.waitFor(() => expect(fail).toBeTypeOf('function'));
+    expect(state.progress.open).toBe(1);
+
+    fail(new Error('The platform could not be reached'));
+    await run;
+    expect(state.progress.open).toBe(0);
+    expect(state.errorMessages).toEqual(['Verdict: The platform could not be reached']);
+  });
+
+  it('Add project: cancelling in the notification leaves the pod as it was', async () => {
+    state.progress.cancelRequested = true;
+    let land!: (result: unknown) => void;
+    const { run, store } = await addProjectWith(() => new Promise((resolve) => { land = resolve; }));
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+
+    land({ kind: 'repository', repo: { id: 'acme/new', path: 'acme/new', name: 'new' } });
+    await run;
+
+    const pods = store.get<Array<{ sources: unknown[] }>>('codeVerdict.pods') ?? [];
+    expect(pods[0]?.sources).toHaveLength(1);
+    expect(state.progress.open).toBe(0);
+    expect(state.messages.filter(([, text]) => text.includes('added'))).toEqual([]);
+  });
+});
+
+/**
+ * The palette's Refresh (C68): window progress while it works, and "Up to date"
+ * for a moment when nothing changed. It makes no extra platform call of its own.
+ * The pod fetch is held open with a deferred promise.
+ */
+describe('palette Refresh shows progress and answers when nothing changed (C68)', () => {
+  const GITHUB = { providerId: 'github', instanceUrl: 'https://github.example' };
+  const WINDOW = 10;
+
+  function fakeSidebarView(): unknown {
+    return {
+      webview: {
+        html: '',
+        options: undefined,
+        postMessage: async () => true,
+        onDidReceiveMessage: () => disposable(),
+        cspSource: 'test:',
+        asWebviewUri: undefined,
+      },
+      onDidDispose: () => disposable(),
+    };
+  }
+
+  async function activateWithSidebar(listGate?: Promise<void>): Promise<{ calls: { lists: number; hold?: Promise<void>; crs: unknown[] } }> {
+    const calls: { lists: number; hold?: Promise<void>; crs: unknown[] } = { lists: 0, hold: listGate, crs: [] };
+    const store = memoryStore();
+    await seedPod(store, GITHUB);
+    connectionHook.override = async () => ({
+      listOpenChangeRequests: async () => { calls.lists += 1; if (calls.hold) await calls.hold; return calls.crs as never; },
+      listWorkItems: async () => [],
+      listCiRuns: async () => [],
+    });
+    await activateWith(store);
+    state.sidebarProvider?.resolveWebviewView(fakeSidebarView());
+    return { calls };
+  }
+
+  /** Starts the command and hands back its promise unawaited, so a test can look while it works. */
+  function runRefresh(): Promise<unknown> {
+    const handler = state.handlers.get('codeVerdict.refresh');
+    if (!handler) throw new Error('codeVerdict.refresh was never registered');
+    return Promise.resolve(handler());
+  }
+
+  it('is under window progress while the sidebar waits for its data, and ends when it lands', async () => {
+    let open!: () => void;
+    await activateWithSidebar(new Promise<void>((resolve) => { open = resolve; }));
+
+    const run = runRefresh();
+    expect(state.progress.calls.at(-1)?.options).toEqual({ location: WINDOW, title: 'Verdict: Checking for updates…' });
+    expect(state.progress.open).toBe(1);
+
+    open();
+    await run;
+    expect(state.progress.open).toBe(0);
+    // The data landed, so there was something new to say nothing about.
+    expect(state.progress.reports).not.toContainEqual({ message: 'Up to date' });
+  });
+
+  it('says "Up to date" for a moment when nothing changed, and makes no extra platform call', async () => {
+    const { calls } = await activateWithSidebar();
+    await vi.waitFor(() => expect(calls.lists).toBeGreaterThan(0));
+    await flushMicrotasks();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const listsBefore = calls.lists;
+
+    const run = runRefresh();
+    await vi.waitFor(() => expect(state.progress.reports).toContainEqual({ message: 'Up to date' }));
+    expect(state.progress.open).toBe(1);
+
+    await run;
+    expect(state.progress.open).toBe(0);
+    expect(calls.lists).toBe(listsBefore);
+  });
+
+  describe('over a stale copy, with the background fetch still running', () => {
+    let nowSpy: { mockRestore(): void } | undefined;
+    afterEach(() => { nowSpy?.mockRestore(); nowSpy = undefined; });
+
+    /** Lets the first fetch land, moves the clock past the freshness window, holds the revalidation open, starts Refresh. */
+    async function staleRefresh() {
+      const { calls } = await activateWithSidebar();
+      await vi.waitFor(() => expect(calls.lists).toBeGreaterThan(0));
+      await flushMicrotasks();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const realNow = Date.now.bind(Date);
+      nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 86_400_000);
+      let land!: () => void;
+      let fail!: (error: Error) => void;
+      calls.hold = new Promise<void>((resolve, reject) => { land = resolve; fail = reject; });
+      const run = runRefresh();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      return { calls, run, land, fail };
+    }
+
+    it('does not say "Up to date" before the background fetch lands', async () => {
+      const { run, land } = await staleRefresh();
+      expect(state.progress.reports).not.toContainEqual({ message: 'Up to date' });
+      expect(state.progress.open).toBe(1);
+      land();
+      await run;
+    });
+
+    it('says "Up to date" after it lands with the same data', async () => {
+      const { run, land } = await staleRefresh();
+      land();
+      await vi.waitFor(() => expect(state.progress.reports).toContainEqual({ message: 'Up to date' }));
+      await run;
+      expect(state.progress.open).toBe(0);
+    });
+
+    it('does not say "Up to date" after it lands with changed data', async () => {
+      const { calls, run, land } = await staleRefresh();
+      calls.crs = [{
+        ref: { repoId: 'acme/repo', number: '7' },
+        title: 'Rename the tenant header',
+        state: 'open',
+        sourceBranch: 'feat/rate-limit',
+        targetBranch: 'main',
+        author: { username: 'author' },
+        reviewers: [],
+        webUrl: 'https://example.test/pr/7',
+        updatedAt: '2026-08-20T09:00:00Z',
+        headSha: 'aaaa',
+      }];
+      land();
+      await run;
+      expect(state.progress.reports).not.toContainEqual({ message: 'Up to date' });
+      expect(state.progress.open).toBe(0);
+    });
+
+    it('a failed background fetch ends the refresh without "Up to date" and without throwing', async () => {
+      const { run, fail } = await staleRefresh();
+      fail(new Error('offline'));
+      await expect(run).resolves.toBeUndefined();
+      expect(state.progress.reports).not.toContainEqual({ message: 'Up to date' });
+      expect(state.progress.open).toBe(0);
+    });
   });
 });
