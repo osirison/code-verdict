@@ -53,7 +53,9 @@ const state = vi.hoisted(() => ({
   /** Makes every settings write throw — a read-only settings file, or a VS Code that refuses an undeclared key. */
   settingsUpdateThrows: false,
   /** C68: every `withProgress` call (its options), how many are still open, and whether the user pressed cancel. */
-  progress: { calls: [] as Array<{ options: Record<string, unknown> }>, open: 0, cancelRequested: false },
+  progress: { calls: [] as Array<{ options: Record<string, unknown> }>, open: 0, cancelRequested: false, reports: [] as unknown[] },
+  /** The sidebar provider the extension registered, so a test can resolve a view for it. */
+  sidebarProvider: undefined as undefined | { resolveWebviewView(view: unknown): void },
   inputBoxImpl: (async () => undefined) as (...args: unknown[]) => Promise<unknown>,
   warningMessages: [] as string[],
   errorMessages: [] as string[],
@@ -87,7 +89,10 @@ vi.mock('vscode', () => {
     },
     window: {
       createStatusBarItem: () => ({ text: '', tooltip: '', command: '', show() {}, hide() {}, dispose() {} }),
-      registerWebviewViewProvider: () => disposable(),
+      registerWebviewViewProvider: (_id: string, provider: { resolveWebviewView(view: unknown): void }) => {
+        state.sidebarProvider = provider;
+        return disposable();
+      },
       createOutputChannel: (name: string) => {
         const chan = {
           name,
@@ -113,7 +118,7 @@ vi.mock('vscode', () => {
       withProgress: (options: Record<string, unknown>, task: (progress: { report(value: unknown): void }, token: { isCancellationRequested: boolean }) => Promise<unknown>) => {
         state.progress.calls.push({ options });
         state.progress.open += 1;
-        return Promise.resolve(task({ report() {} }, { isCancellationRequested: state.progress.cancelRequested }))
+        return Promise.resolve(task({ report(value: unknown) { state.progress.reports.push(value); } }, { isCancellationRequested: state.progress.cancelRequested }))
           .finally(() => { state.progress.open -= 1; });
       },
       showQuickPick: (...args: unknown[]) => { state.quickPickCalls += 1; return state.quickPickImpl(...args); },
@@ -407,7 +412,8 @@ beforeEach(() => {
   state.settings = {};
   state.settingsUpdates = [];
   state.settingsUpdateThrows = false;
-  state.progress = { calls: [], open: 0, cancelRequested: false };
+  state.progress = { calls: [], open: 0, cancelRequested: false, reports: [] };
+  state.sidebarProvider = undefined;
   state.inputBoxImpl = async () => undefined;
   state.warningMessages = [];
   state.errorMessages = [];
@@ -1061,5 +1067,80 @@ describe('click feedback outside the panel (C68)', () => {
     expect(pods[0]?.sources).toHaveLength(1);
     expect(state.progress.open).toBe(0);
     expect(state.messages.filter(([, text]) => text.includes('added'))).toEqual([]);
+  });
+});
+
+/**
+ * The palette's Refresh (C68): window progress while it works, and "Up to date"
+ * for a moment when nothing changed. It makes no extra platform call of its own.
+ * The pod fetch is held open with a deferred promise.
+ */
+describe('palette Refresh shows progress and answers when nothing changed (C68)', () => {
+  const GITHUB = { providerId: 'github', instanceUrl: 'https://github.example' };
+  const WINDOW = 10;
+
+  function fakeSidebarView(): unknown {
+    return {
+      webview: {
+        html: '',
+        options: undefined,
+        postMessage: async () => true,
+        onDidReceiveMessage: () => disposable(),
+        cspSource: 'test:',
+        asWebviewUri: undefined,
+      },
+      onDidDispose: () => disposable(),
+    };
+  }
+
+  async function activateWithSidebar(listGate?: Promise<void>): Promise<{ calls: { lists: number } }> {
+    const calls = { lists: 0 };
+    const store = memoryStore();
+    await seedPod(store, GITHUB);
+    connectionHook.override = async () => ({
+      listOpenChangeRequests: async () => { calls.lists += 1; if (listGate) await listGate; return []; },
+      listWorkItems: async () => [],
+      listCiRuns: async () => [],
+    });
+    await activateWith(store);
+    state.sidebarProvider?.resolveWebviewView(fakeSidebarView());
+    return { calls };
+  }
+
+  async function runRefresh(): Promise<Promise<unknown>> {
+    const handler = state.handlers.get('codeVerdict.refresh');
+    if (!handler) throw new Error('codeVerdict.refresh was never registered');
+    return Promise.resolve(handler());
+  }
+
+  it('is under window progress while the sidebar waits for its data, and ends when it lands', async () => {
+    let open!: () => void;
+    await activateWithSidebar(new Promise<void>((resolve) => { open = resolve; }));
+
+    const run = await runRefresh();
+    expect(state.progress.calls.at(-1)?.options).toEqual({ location: WINDOW, title: 'Verdict: Checking for updates…' });
+    expect(state.progress.open).toBe(1);
+
+    open();
+    await run;
+    expect(state.progress.open).toBe(0);
+    // The data landed, so there was something new to say nothing about.
+    expect(state.progress.reports).not.toContainEqual({ message: 'Up to date' });
+  });
+
+  it('says "Up to date" for a moment when nothing changed, and makes no extra platform call', async () => {
+    const { calls } = await activateWithSidebar();
+    await vi.waitFor(() => expect(calls.lists).toBeGreaterThan(0));
+    await flushMicrotasks();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const listsBefore = calls.lists;
+
+    const run = await runRefresh();
+    await vi.waitFor(() => expect(state.progress.reports).toContainEqual({ message: 'Up to date' }));
+    expect(state.progress.open).toBe(1);
+
+    await run;
+    expect(state.progress.open).toBe(0);
+    expect(calls.lists).toBe(listsBefore);
   });
 });
