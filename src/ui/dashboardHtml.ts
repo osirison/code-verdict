@@ -280,7 +280,7 @@ export function renderDashboardBody(state: DashboardViewState): string {
   const empty = state.rows.length === 0;
 
   const podOptions = (state.podOptions ?? []).map((pod) => `
-      <button class="pod-option ${pod.active ? 'active' : ''}" type="button" data-pod-id="${e(pod.id)}">
+      <button class="pod-option ${pod.active ? 'active' : ''}" type="button" data-pod-id="${e(pod.id)}" data-busy-key="${e(`pod:${pod.id}`)}">
         <span>${e(pod.name)}</span>
         <span class="meta">${e(pod.meta)}</span>
         <span class="check">${pod.active ? '✓' : ''}</span>
