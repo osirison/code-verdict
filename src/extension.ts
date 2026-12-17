@@ -638,6 +638,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const flowDeps = {
     podStore,
+    appStore,
     secrets,
     workspaceState: context.workspaceState,
     globalState: context.globalState,
