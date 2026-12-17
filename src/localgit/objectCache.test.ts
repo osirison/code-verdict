@@ -444,7 +444,7 @@ describe('the cache on disk', () => {
     });
   });
 
-  describe('clearing the cache on request (C69)', () => {
+  describe('clearing the cache on request', () => {
     const OTHER: RepositoryIdentity = { ...IDENTITY, repoId: 'osirison/other' };
     const policy = policyWith({});
 

@@ -195,7 +195,7 @@ describe('no-reconnect wording on the settings screen (D13, task 14.6)', () => {
   });
 });
 
-describe('the Local cache section (C69)', () => {
+describe('the Local cache section', () => {
   it('is the last region, after settings.json, because its button writes no setting', () => {
     const ids = Object.keys(renderSettingsRegions(state));
     expect(ids.at(-1)).toBe('set-storage');

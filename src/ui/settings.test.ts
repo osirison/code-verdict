@@ -477,7 +477,7 @@ describe('the settings panel renders the notification preferences the notifier r
   });
 });
 
-describe('Clear cache (C69)', () => {
+describe('Clear cache', () => {
   async function open(deps: SettingsPanelDeps): Promise<void> {
     const { SettingsPanel } = await import('./settings.js');
     await SettingsPanel.show(deps);

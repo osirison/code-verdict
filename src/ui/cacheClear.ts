@@ -1,5 +1,6 @@
 /**
- * "Clear cache" in Settings (C69): the confirm, the words, and the call.
+ * "Clear cache" in Settings (OpenSpec change add-clear-object-cache): the
+ * confirm, the words, and the call.
  *
  * What is cleared is the downloaded repository history the reviews read from,
  * and nothing else. Settings live in settings.json, pods in the editor's own

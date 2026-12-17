@@ -1,5 +1,5 @@
 /**
- * Clearing the local cache from Settings (C69): the confirm, the wording, and
+ * Clearing the local cache from Settings: the confirm, the wording, and
  * the size shown afterwards.
  *
  * The host module is driven with a mocked `vscode` (only the modal) and a

@@ -396,7 +396,7 @@ describe.skipIf(gitVersion === undefined || backend === undefined)('obtaining th
     });
   });
 
-  describe('clearing the cache on request (C69)', () => {
+  describe('clearing the cache on request', () => {
     it('lets the next acquisition fetch again after a clear', async () => {
       const server = await source();
       const cache = createObjectCache({ root });

@@ -415,7 +415,7 @@ function jsonPreviewRegion(state: SettingsViewState): string {
 }
 
 /**
- * The Local cache region (C69). Last on the page, after settings.json: the
+ * The Local cache region. Last on the page, after settings.json: the
  * hint there says every control above writes a setting, and this button does
  * not. Only its own host handler repaints it, so a settings change never
  * touches the line shown here.

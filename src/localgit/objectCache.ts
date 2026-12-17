@@ -747,7 +747,7 @@ export async function evictObjectCache(
   return { scanned: candidates.length, evicted, kept, bytesBefore, bytesAfter: total };
 }
 
-// ---- Clearing on request (C69) ---------------------------------------------------
+// ---- Clearing on request (add-clear-object-cache) --------------------------------
 
 export interface ObjectCacheClearOutcome {
   /** Set when nothing was attempted: the cache folder is itself a link, or cannot be read. */
