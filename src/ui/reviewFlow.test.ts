@@ -1995,6 +1995,35 @@ describe('click feedback on the review screen (C68)', () => {
     expect(log.events).toEqual(['stage:Loading the diff…', 'done']);
   });
 
+  it('openMr: done waits for openExternal, and a page that could not open is said so on the stage line', async () => {
+    const h = await harness();
+    await h.open();
+    const log = record();
+    const vscode = await import('vscode');
+    let settle!: (opened: boolean) => void;
+    vi.mocked(vscode.env.openExternal).mockImplementationOnce(() => new Promise<boolean>((resolve) => { settle = resolve; }));
+
+    const dispatched = handlers.message?.({ type: 'openMr', clickId: 'c20' }) as Promise<void>;
+    await vi.waitFor(() => expect(settle).toBeTypeOf('function'));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(log.sent('verdict:done')).toEqual([]);
+
+    settle(false);
+    await dispatched;
+    expect(log.sent('verdict:done')).toEqual([{ type: 'verdict:done', clickId: 'c20', ok: false, error: 'Could not open the page' }]);
+  });
+
+  it('openMr that opens is done with ok', async () => {
+    const h = await harness();
+    await h.open();
+    const log = record();
+    const vscode = await import('vscode');
+    vi.mocked(vscode.env.openExternal).mockImplementationOnce(() => Promise.resolve(true));
+
+    await (handlers.message?.({ type: 'openMr', clickId: 'c21' }) as Promise<void>);
+    expect(log.sent('verdict:done')).toEqual([{ type: 'verdict:done', clickId: 'c21', ok: true }]);
+  });
+
   it('a click that arrives as typed text (setInstructions) is not a click: no stage, no done', async () => {
     const h = await harness();
     await h.open();

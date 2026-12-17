@@ -903,6 +903,41 @@ describe('click feedback on the changeset review (C68)', () => {
     },
   );
 
+  it('openMr: done waits for openExternal, and a page that could not open is said so on the stage line', async () => {
+    await openPanel();
+    const { env } = await import('vscode');
+    let settle!: (opened: boolean) => void;
+    vi.mocked(env.openExternal).mockImplementationOnce(() => new Promise<boolean>((resolve) => { settle = resolve; }));
+    const sent: Array<Record<string, unknown>> = [];
+    panel.webview.postMessage.mockImplementation((m: Record<string, unknown>) => {
+      if (m.type === 'verdict:done') sent.push(m);
+      return Promise.resolve(true);
+    });
+
+    const dispatched = send({ type: 'openMr', clickId: 'c20' });
+    await vi.waitFor(() => expect(settle).toBeTypeOf('function'));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(sent).toEqual([]);
+
+    settle(false);
+    await dispatched;
+    expect(sent).toEqual([{ type: 'verdict:done', clickId: 'c20', ok: false, error: 'Could not open the page' }]);
+  });
+
+  it('openMr that opens is done with ok', async () => {
+    await openPanel();
+    const { env } = await import('vscode');
+    vi.mocked(env.openExternal).mockImplementationOnce(() => Promise.resolve(true));
+    const sent: Array<Record<string, unknown>> = [];
+    panel.webview.postMessage.mockImplementation((m: Record<string, unknown>) => {
+      if (m.type === 'verdict:done') sent.push(m);
+      return Promise.resolve(true);
+    });
+
+    await send({ type: 'openMr', clickId: 'c21' });
+    expect(sent).toEqual([{ type: 'verdict:done', clickId: 'c21', ok: true }]);
+  });
+
   it('a load error shows in place with the error panel and Retry: no pop-up, no jump to the dashboard', async () => {
     world.connectionError = new Error('The platform could not be reached');
     const openDashboard = vi.fn();
