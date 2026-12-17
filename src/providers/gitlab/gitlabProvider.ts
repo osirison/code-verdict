@@ -339,31 +339,37 @@ export class GitLabConnection implements Connection {
   async listOpenChangeRequests(repoIds: readonly string[]): Promise<ChangeRequest[]> {
     const perRepo = await Promise.all(
       repoIds.map(async (repoId) => {
+        // The list endpoint omits head_pipeline (single-MR only), so CI
+        // status is joined from one per-project pipelines query by SHA —
+        // still never one request per MR. It starts together with the MR
+        // list (it does not depend on it); the catch inside makes the promise
+        // never reject, so an MR-list failure cannot leave it unhandled.
+        const bySha = (async () => {
+          const map = new Map<string, GlPipelineRef>();
+          try {
+            const pipelines = await this.http.get<GlPipelineRef[]>(
+              `/projects/${encodeRepoId(repoId)}/pipelines`,
+              { per_page: 100 },
+            );
+            // Newest first — keep the first (latest) pipeline per SHA.
+            for (const p of pipelines) {
+              if (p.sha && !map.has(p.sha)) map.set(p.sha, p);
+            }
+          } catch {
+            // CI status stays unknown; the rest of the row is unaffected.
+          }
+          return map;
+        })();
         const mrs = await this.http.getAll<GlMergeRequest>(
           `/projects/${encodeRepoId(repoId)}/merge_requests`,
           { state: 'opened', scope: 'all' },
         );
         if (mrs.length === 0) return [];
-        // The list endpoint omits head_pipeline (single-MR only), so CI
-        // status is joined from one per-project pipelines query by SHA —
-        // still never one request per MR.
-        const bySha = new Map<string, GlPipelineRef>();
-        try {
-          const pipelines = await this.http.get<GlPipelineRef[]>(
-            `/projects/${encodeRepoId(repoId)}/pipelines`,
-            { per_page: 100 },
-          );
-          // Newest first — keep the first (latest) pipeline per SHA.
-          for (const p of pipelines) {
-            if (p.sha && !bySha.has(p.sha)) bySha.set(p.sha, p);
-          }
-        } catch {
-          // CI status stays unknown; the rest of the row is unaffected.
-        }
+        const shaMap = await bySha;
         return mrs.map((mr) => {
           const cr = toChangeRequest(mr);
           if (!cr.ci) {
-            const pipeline = bySha.get(cr.headSha);
+            const pipeline = shaMap.get(cr.headSha);
             if (pipeline) {
               cr.ci = {
                 runId: String(pipeline.id),

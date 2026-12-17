@@ -783,8 +783,15 @@ export class GitHubConnection implements Connection {
    * a new name — a target-branch tip reported as a merge base, undetectably.
    */
   async getChangeRequestDiff(ref: ChangeRequestRef): Promise<ChangeRequestDiff> {
-    const pull = await this.http.get<GhPull>(this.prPath(ref));
-    const files = await this.http.getAll<GhFile>(`${this.prPath(ref)}/files`);
+    // The files call needs only the ref, so it starts with the pull rather
+    // than after it. The no-op catch keeps it from becoming an unhandled
+    // rejection when the pull fails first and the files promise is never read;
+    // the real error still surfaces from the await below.
+    const pullPromise = this.http.get<GhPull>(this.prPath(ref));
+    const filesPromise = this.http.getAll<GhFile>(`${this.prPath(ref)}/files`);
+    filesPromise.catch(() => undefined);
+    const pull = await pullPromise;
+    const files = await filesPromise;
     const compared = await this.compare(ref.repoId, pull.base.sha, pull.head.sha);
     if (!compared) {
       throw new ScmError('notFound', `Cannot determine the base revision: comparing ${pull.base.sha}...${pull.head.sha} in ${ref.repoId} resolved to nothing.`);

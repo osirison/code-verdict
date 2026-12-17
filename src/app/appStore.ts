@@ -106,6 +106,20 @@ export class AppStore {
   }
 
   /**
+   * Held data, only while it is inside the pod's freshness window; otherwise
+   * nothing. Unlike `read()` it never starts a fetch or a revalidation, so a
+   * screen that can do without the store (it fetches its own copy when this
+   * answers nothing) can skip a platform call without ever adding one.
+   */
+  peekFresh(pod: Pod): PodData | undefined {
+    this.prune();
+    const entry = this.entries.get(pod.id);
+    if (entry?.data === undefined || entry.fetchedAt === undefined) return undefined;
+    if (this.now() - entry.fetchedAt >= this.freshnessMs(pod, entry.data)) return undefined;
+    return this.withCurrentPod(entry.data, pod);
+  }
+
+  /**
    * The read path (D3), for a caller with a screen behind it. Synchronous on
    * purpose: held data is returned without a microtask so a paint from it can
    * never lose a race with the fetch running behind it.
