@@ -16,7 +16,7 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openCacheRepository } from './cacheRepository';
@@ -26,6 +26,7 @@ import {
   acquireCacheLock,
   cacheEntryName,
   cacheEntryPaths,
+  clearObjectCache,
   directorySizeBytes,
   evictObjectCache,
   liveLeaseCount,
@@ -440,6 +441,209 @@ describe('the cache on disk', () => {
       } finally {
         chmodSync(readOnly, 0o700);
       }
+    });
+  });
+
+  describe('clearing the cache on request', () => {
+    const OTHER: RepositoryIdentity = { ...IDENTITY, repoId: 'osirison/other' };
+    const policy = policyWith({});
+
+    /** A real entry in a different cache root, to stand in for a place a link points at. */
+    function plantElsewhere(): { readonly otherRoot: string; readonly paths: ReturnType<typeof plantEntry> } {
+      const otherRoot = mkdtempSync(join(tmpdir(), 'code-verdict-not-ours-'));
+      const prepared = prepareCacheEntry(otherRoot, IDENTITY);
+      if (!prepared.ok) throw new Error('could not prepare an entry');
+      mkdirSync(prepared.paths.leaseDirectory, { recursive: true });
+      writeFileSync(join(prepared.paths.leaseDirectory, 'decoy.json'), 'not a lease');
+      writeCacheEntryMetadata(prepared.paths, { identity: IDENTITY, lastUsedAtMs: 1_000, sizeBytes: 16, commits: [] });
+      return { otherRoot, paths: prepared.paths };
+    }
+
+    it('removes every entry of ours and reports the bytes it freed', async () => {
+      const first = plantEntry(IDENTITY, { lastUsedAtMs: 1_000, bytes: 4096 });
+      const second = plantEntry(OTHER, { lastUsedAtMs: 2_000, bytes: 2048 });
+      const expected = directorySizeBytes(first.directory) + directorySizeBytes(second.directory);
+
+      const outcome = await clearObjectCache(root, policy);
+      expect(outcome).toEqual({ removed: 2, inUse: 0, failed: 0, leftAlone: 0, bytesFreed: expected });
+      expect(expected).toBeGreaterThanOrEqual(6144);
+      expect(existsSync(first.directory)).toBe(false);
+      expect(existsSync(second.directory)).toBe(false);
+    });
+
+    it('keeps an entry an attempt holds a lease on, and says so', async () => {
+      const leased = plantEntry(IDENTITY, { lastUsedAtMs: 1_000, bytes: 4096 });
+      const free = plantEntry(OTHER, { lastUsedAtMs: 2_000, bytes: 2048 });
+      const lease = takeCacheLease(leased, 'attempt-in-flight');
+      expect(lease).toBeDefined();
+      const freeSize = directorySizeBytes(free.directory);
+
+      const outcome = await clearObjectCache(root, policy);
+      expect(outcome.inUse).toBe(1);
+      expect(outcome.removed).toBe(1);
+      expect(outcome.failed).toBe(0);
+      expect(outcome.bytesFreed).toBe(freeSize);
+      expect(existsSync(leased.gitDir)).toBe(true);
+      expect(existsSync(free.directory)).toBe(false);
+      lease?.release();
+    });
+
+    it('keeps an entry another process is acquiring into', async () => {
+      const busy = plantEntry(IDENTITY, { lastUsedAtMs: 1_000, bytes: 4096 });
+      const held = await acquireCacheLock(busy, policyWith({ lockWaitMs: 0 }));
+      expect(held.ok).toBe(true);
+
+      const outcome = await clearObjectCache(root, policy);
+      expect(outcome).toMatchObject({ removed: 0, inUse: 1, failed: 0, bytesFreed: 0 });
+      expect(existsSync(busy.gitDir)).toBe(true);
+      if (held.ok) held.lock.release();
+    });
+
+    it('leaves what is not ours exactly as it is, and counts only the hex-named folder it could not identify', async () => {
+      const foreign = join(root, 'someone-elses-directory');
+      mkdirSync(foreign, { recursive: true });
+      writeFileSync(join(foreign, 'important.txt'), 'not ours');
+      const hexButNotOurs = join(root, 'b'.repeat(64));
+      mkdirSync(hexButNotOurs, { recursive: true });
+      writeFileSync(join(hexButNotOurs, 'important.txt'), 'also not ours');
+      writeFileSync(join(root, 'loose-file.txt'), 'a loose file');
+
+      const outcome = await clearObjectCache(root, policy);
+      expect(outcome).toEqual({ removed: 0, inUse: 0, failed: 0, leftAlone: 1, bytesFreed: 0 });
+      expect(existsSync(join(foreign, 'important.txt'))).toBe(true);
+      expect(existsSync(join(hexButNotOurs, 'important.txt'))).toBe(true);
+      expect(existsSync(join(root, 'loose-file.txt'))).toBe(true);
+    });
+
+    it('gives an empty result for a cache that does not exist, and creates nothing', async () => {
+      const missing = join(root, 'never-made');
+      const outcome = await clearObjectCache(missing, policy);
+      expect(outcome).toEqual({ removed: 0, inUse: 0, failed: 0, leftAlone: 0, bytesFreed: 0 });
+      expect(existsSync(missing)).toBe(false);
+    });
+
+    it('touches nothing beside the cache folder in the storage it lives in', async () => {
+      const cacheRoot = objectCacheRoot(root);
+      const prepared = prepareCacheEntry(cacheRoot, IDENTITY);
+      if (!prepared.ok) throw new Error('could not prepare an entry');
+      writeCacheEntryMetadata(prepared.paths, { identity: IDENTITY, lastUsedAtMs: 1, sizeBytes: 1, commits: [] });
+      writeFileSync(join(root, 'state.vscdb'), 'the editor’s own state');
+
+      const outcome = await clearObjectCache(cacheRoot, policy);
+      expect(outcome.removed).toBe(1);
+      expect(existsSync(prepared.paths.directory)).toBe(false);
+      expect(readFileSync(join(root, 'state.vscdb'), 'utf8')).toBe('the editor’s own state');
+    });
+
+    describe.skipIf(process.platform === 'win32')('links (a clear and an eviction alike)', () => {
+      const cleanups: string[] = [];
+
+      afterEach(() => {
+        for (const path of cleanups.splice(0)) rmSync(path, { recursive: true, force: true });
+      });
+
+      async function act(kind: 'clear' | 'evict') {
+        if (kind === 'clear') return clearObjectCache(root, policy);
+        return evictObjectCache(root, policyWith({ cacheMaxBytes: 1, entryIdleLifetimeMs: 1 }), { now: () => 9_000_000 });
+      }
+
+      it.each(['clear', 'evict'] as const)('does not follow a linked entry folder (%s)', async (kind) => {
+        const { otherRoot, paths } = plantElsewhere();
+        cleanups.push(otherRoot);
+        const link = join(root, cacheEntryName(IDENTITY));
+        symlinkSync(paths.directory, link);
+
+        const outcome = await act(kind);
+        expect(readCacheEntryMetadata(paths)).toBeDefined();
+        expect(existsSync(join(paths.leaseDirectory, 'decoy.json'))).toBe(true);
+        expect(existsSync(paths.lockPath)).toBe(false);
+        expect(lstatSync(link).isSymbolicLink()).toBe(true);
+        if ('removed' in outcome) {
+          expect(outcome.removed).toBe(0);
+          expect(outcome.leftAlone).toBe(1);
+        } else {
+          expect(outcome.evicted).toEqual([]);
+        }
+      });
+
+      it('refuses a cache folder that is itself a link, and removes nothing', async () => {
+        const { otherRoot, paths } = plantElsewhere();
+        cleanups.push(otherRoot);
+        const linkedRoot = join(root, 'linked-cache');
+        symlinkSync(otherRoot, linkedRoot);
+
+        const outcome = await clearObjectCache(linkedRoot, policy);
+        expect(outcome.refused).toBe('rootIsLink');
+        expect(outcome.removed).toBe(0);
+        expect(readCacheEntryMetadata(paths)).toBeDefined();
+        expect(existsSync(join(paths.leaseDirectory, 'decoy.json'))).toBe(true);
+      });
+
+      it('refuses a cache path that is a plain file', async () => {
+        const file = join(root, 'a-file');
+        writeFileSync(file, 'x');
+        const outcome = await clearObjectCache(file, policy);
+        expect(outcome.refused).toBe('unreadable');
+        expect(existsSync(file)).toBe(true);
+      });
+
+      it.each(['clear', 'evict'] as const)('does not sweep a leases folder that is a link (%s)', async (kind) => {
+        const decoys = mkdtempSync(join(tmpdir(), 'code-verdict-not-ours-'));
+        cleanups.push(decoys);
+        writeFileSync(join(decoys, 'decoy.json'), 'not a lease');
+        const entry = plantEntry(IDENTITY, { lastUsedAtMs: 1_000, bytes: 64 });
+        rmSync(entry.leaseDirectory, { recursive: true, force: true });
+        symlinkSync(decoys, entry.leaseDirectory);
+
+        await act(kind);
+        expect(existsSync(join(decoys, 'decoy.json'))).toBe(true);
+        expect(readCacheEntryMetadata(entry)).toBeDefined();
+      });
+    });
+
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('counts a delete that failed as failed, not as in use', async () => {
+      const entry = plantEntry(IDENTITY, { lastUsedAtMs: 1_000, bytes: 64 });
+      chmodSync(root, 0o500);
+      try {
+        const outcome = await clearObjectCache(root, policy);
+        expect(outcome).toMatchObject({ removed: 0, inUse: 0, failed: 1, bytesFreed: 0 });
+      } finally {
+        chmodSync(root, 0o700);
+      }
+      expect(existsSync(entry.directory)).toBe(true);
+    });
+
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('writes the record back when the folder could not be deleted, so a later clear still finds it', async () => {
+      const entry = plantEntry(IDENTITY, { lastUsedAtMs: 1_234, bytes: 64, commits: ['a'.repeat(40)] });
+      chmodSync(root, 0o500);
+      try {
+        await clearObjectCache(root, policy);
+      } finally {
+        chmodSync(root, 0o700);
+      }
+      const record = readCacheEntryMetadata(entry);
+      expect(record).toBeDefined();
+      expect(record?.identity).toEqual(IDENTITY);
+      expect(record?.lastUsedAtMs).toBe(1_234);
+      expect(record?.commits).toEqual([]);
+
+      const second = await clearObjectCache(root, policy);
+      expect(second).toMatchObject({ removed: 1, failed: 0, leftAlone: 0 });
+      expect(existsSync(entry.directory)).toBe(false);
+    });
+
+    it('does not call an entry that vanished before its lock a failure', async () => {
+      const entry = plantEntry(IDENTITY, { lastUsedAtMs: 1_000, bytes: 64 });
+      let calls = 0;
+      // The clock is first read inside the lock attempt, after the scan: the
+      // folder disappears there, as it does when another window removes it.
+      const now = () => {
+        calls += 1;
+        if (calls === 1) rmSync(entry.directory, { recursive: true, force: true });
+        return 2_000;
+      };
+      const outcome = await clearObjectCache(root, policy, { now });
+      expect(outcome).toEqual({ removed: 0, inUse: 0, failed: 0, leftAlone: 0, bytesFreed: 0 });
     });
   });
 });

@@ -1182,7 +1182,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     [COMMANDS.newPod]: signIn,
     [COMMANDS.switchPod]: switchPod,
     [COMMANDS.deletePod]: deletePod,
-    [COMMANDS.editCriteria]: () => SettingsPanel.show({ podStore, secrets }),
+    [COMMANDS.editCriteria]: () => SettingsPanel.show({ podStore, secrets, objectCache }),
     [COMMANDS.selectAgent]: () => TuningPanel.show({ podStore, globalState: context.globalState }),
     [COMMANDS.showApiTrace]: () => {
       // `true` keeps focus where it was: this is a diagnostic to glance at,

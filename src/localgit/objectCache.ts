@@ -36,7 +36,7 @@
  * shape of failure this change exists to remove.
  */
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync, type Dirent } from 'node:fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync, type Dirent } from 'node:fs';
 import { join } from 'node:path';
 import type { LocalGitPolicy } from './localGitPolicy';
 
@@ -558,29 +558,80 @@ export interface EvictionOutcome {
 /** A directory in the cache root that this extension wrote: a digest-shaped name and a metadata record of ours. */
 const ENTRY_NAME = /^[0-9a-f]{64}$/;
 
-function listEntries(root: string): EvictionCandidate[] {
+interface EntryListing {
+  readonly candidates: EvictionCandidate[];
+  /** Digest-named folders that were looked at and not taken: a link, a folder somewhere else, or one with no record of ours. */
+  readonly leftAlone: number;
+}
+
+function errorCode(error: unknown): string | undefined {
+  return typeof error === 'object' && error !== null && 'code' in error ? String((error as { code: unknown }).code) : undefined;
+}
+
+function listEntries(root: string): EntryListing {
   let names: string[];
+  let realRoot: string;
   try {
     names = readdirSync(root);
+    realRoot = realpathSync(root);
   } catch {
-    return [];
+    return { candidates: [], leftAlone: 0 };
   }
   const candidates: EvictionCandidate[] = [];
+  let leftAlone = 0;
   for (const name of names) {
-    // Two independent facts before anything here will delete a directory: its
-    // name is one this module could have produced, and it carries a metadata
-    // record in our format. A directory that fails either is somebody else's
+    // Facts before anything here will delete a directory: its name is one this
+    // module could have produced, it is a real folder that really sits in this
+    // cache (not a link to one somewhere else), its `leases` is a real folder
+    // too, and it carries a metadata record in our format. A directory that
+    // fails any of them is somebody else's, or is not where it claims to be,
     // and is left exactly as it is — the same rule `cacheRepository.ts` applies
     // with its marker file, and for the same reason: eviction's primitive is a
-    // recursive delete.
+    // recursive delete, and the lease sweep deletes files.
     if (!ENTRY_NAME.test(name)) continue;
     const paths = entryPathsAt(join(root, name));
+    let stats;
+    try {
+      stats = lstatSync(paths.directory);
+    } catch {
+      continue;
+    }
+    if (!stats.isDirectory()) {
+      // A link counts as a folder we could not identify; a loose file is not a folder at all.
+      if (stats.isSymbolicLink()) leftAlone += 1;
+      continue;
+    }
+    try {
+      if (realpathSync(paths.directory) !== join(realRoot, name)) {
+        leftAlone += 1;
+        continue;
+      }
+    } catch {
+      leftAlone += 1;
+      continue;
+    }
+    try {
+      if (!lstatSync(paths.leaseDirectory).isDirectory()) {
+        leftAlone += 1;
+        continue;
+      }
+    } catch (error) {
+      if (errorCode(error) !== 'ENOENT') {
+        leftAlone += 1;
+        continue;
+      }
+    }
     const metadata = readCacheEntryMetadata(paths);
-    if (!metadata) continue;
+    if (!metadata) {
+      leftAlone += 1;
+      continue;
+    }
     candidates.push({ paths, metadata, sizeBytes: directorySizeBytes(paths.directory) });
   }
-  return candidates;
+  return { candidates, leftAlone };
 }
+
+type EntryRemoval = 'removed' | 'locked' | 'leased' | 'failed' | 'gone';
 
 /**
  * Delete one whole entry, if nothing is using it.
@@ -598,18 +649,48 @@ function listEntries(root: string): EvictionCandidate[] {
  * used, and `openCacheRepository` rebuilds whatever is left of the store. The
  * cost is a refetch, and never a store answering for some of its pinned commits
  * and not the others.
+ *
+ * That leftover has to be findable, though: the scan only takes a directory with
+ * a record, so one that failed to delete (a permission error, a file another
+ * program holds open) would be invisible to every later clear and eviction, and
+ * would never be freed. So when the directory delete throws and the directory is
+ * still there and has lost its record, a fresh record is written back while the
+ * lock is still held. It names no commits: whatever the failed delete left of
+ * the store is not to be trusted to answer for any of them. A later clear or
+ * eviction frees it; the next acquisition rebuilds the store if it still carries
+ * its marker, and otherwise refuses it as not ours until it is freed. A record
+ * that survived (the first delete was the one that failed) is left as it is.
+ *
+ * `gone` is an entry that vanished between the scan and the lock (another
+ * window, or the eviction after a fetch): nothing to remove and nothing failed.
  */
-async function evictEntry(candidate: EvictionCandidate, policy: LocalGitPolicy, now: () => number): Promise<boolean> {
+async function evictEntry(candidate: EvictionCandidate, policy: LocalGitPolicy, now: () => number): Promise<EntryRemoval> {
   const locked = await acquireCacheLock(candidate.paths, { lockWaitMs: 0, lockStaleMs: policy.lockStaleMs }, { now });
-  if (!locked.ok) return false;
+  if (!locked.ok) {
+    if (locked.reason === 'busy') return 'locked';
+    try {
+      lstatSync(candidate.paths.directory);
+    } catch (error) {
+      if (errorCode(error) === 'ENOENT') return 'gone';
+    }
+    return 'failed';
+  }
   try {
-    if (liveLeaseCount(candidate.paths, policy, { now }) > 0) return false;
+    if (liveLeaseCount(candidate.paths, policy, { now }) > 0) return 'leased';
     try {
       rmSync(candidate.paths.metadataPath, { force: true });
       rmSync(candidate.paths.directory, { recursive: true, force: true });
-      return true;
+      return 'removed';
     } catch {
-      return false;
+      if (existsSync(candidate.paths.directory) && readCacheEntryMetadata(candidate.paths) === undefined) {
+        writeCacheEntryMetadata(candidate.paths, {
+          identity: candidate.metadata.identity,
+          lastUsedAtMs: candidate.metadata.lastUsedAtMs,
+          sizeBytes: directorySizeBytes(candidate.paths.directory),
+          commits: [],
+        });
+      }
+      return 'failed';
     }
   } finally {
     locked.lock.release();
@@ -636,14 +717,14 @@ export async function evictObjectCache(
   options: { readonly now?: () => number } = {},
 ): Promise<EvictionOutcome> {
   const now = options.now ?? Date.now;
-  const candidates = listEntries(root);
+  const { candidates } = listEntries(root);
   const bytesBefore = candidates.reduce((total, entry) => total + entry.sizeBytes, 0);
   const evicted: string[] = [];
   let kept = 0;
   let total = bytesBefore;
 
   const remove = async (candidate: EvictionCandidate): Promise<void> => {
-    if (await evictEntry(candidate, policy, now)) {
+    if ((await evictEntry(candidate, policy, now)) === 'removed') {
       evicted.push(candidate.paths.directory);
       total -= candidate.sizeBytes;
       return;
@@ -667,6 +748,72 @@ export async function evictObjectCache(
   }
 
   return { scanned: candidates.length, evicted, kept, bytesBefore, bytesAfter: total };
+}
+
+// ---- Clearing on request (add-clear-object-cache) --------------------------------
+
+export interface ObjectCacheClearOutcome {
+  /** Set when nothing was attempted: the cache folder is itself a link, or cannot be read. */
+  readonly refused?: 'rootIsLink' | 'unreadable';
+  readonly removed: number;
+  /** Entries kept because a running review holds a lease on them, or another process is acquiring into them. */
+  readonly inUse: number;
+  /** Entries whose lock file could not be made, or whose delete threw. */
+  readonly failed: number;
+  /** Digest-named folders that are links, sit somewhere else, or carry no record of ours. */
+  readonly leftAlone: number;
+  /** The scan-time apparent size of the removed entries — not disk blocks. */
+  readonly bytesFreed: number;
+}
+
+/**
+ * Remove every cached repository nothing is using, because the person asked.
+ *
+ * Eviction's own per-entry delete, entry by entry: the lock without waiting,
+ * leases re-read under the lock, the record first and the folder second. An
+ * entry a running review holds is kept and counted — its objects stay readable
+ * for that review. It is not `evictObjectCache` with an extreme policy: a zero
+ * there is normalized back to the default, and its result cannot tell an entry
+ * in use from one that failed to delete.
+ *
+ * The cache folder itself is checked on its own last path part and nowhere
+ * above it: a linked parent folder is an ordinary arrangement, a linked cache
+ * folder is not something to delete the inside of. A folder that does not exist
+ * is an empty cache, and is not created.
+ */
+export async function clearObjectCache(
+  root: string,
+  policy: LocalGitPolicy,
+  options: { readonly now?: () => number } = {},
+): Promise<ObjectCacheClearOutcome> {
+  const now = options.now ?? Date.now;
+  const none = { removed: 0, inUse: 0, failed: 0, leftAlone: 0, bytesFreed: 0 };
+  try {
+    const stats = lstatSync(root);
+    if (stats.isSymbolicLink()) return { ...none, refused: 'rootIsLink' };
+    if (!stats.isDirectory()) return { ...none, refused: 'unreadable' };
+    readdirSync(root);
+  } catch (error) {
+    return errorCode(error) === 'ENOENT' ? none : { ...none, refused: 'unreadable' };
+  }
+
+  const { candidates, leftAlone } = listEntries(root);
+  let removed = 0;
+  let inUse = 0;
+  let failed = 0;
+  let bytesFreed = 0;
+  for (const candidate of candidates) {
+    const result = await evictEntry(candidate, policy, now);
+    if (result === 'removed') {
+      removed += 1;
+      bytesFreed += candidate.sizeBytes;
+    } else if (result === 'failed') {
+      failed += 1;
+    } else if (result !== 'gone') {
+      inUse += 1;
+    }
+  }
+  return { removed, inUse, failed, leftAlone, bytesFreed };
 }
 
 /**
