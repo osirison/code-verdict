@@ -34,6 +34,12 @@ The Settings screen SHALL offer a "Clear cache" action that removes every cached
 - **WHEN** a review is started on a repository whose cache entry was cleared
 - **THEN** the pinned commits are fetched again through the normal path and the review proceeds
 
+#### Scenario: A delete fails partway
+
+- **WHEN** removing a cached repository's folder fails and the folder is still there
+- **THEN** the result counts it as not removed
+- **AND** the folder keeps a record of this extension that names no commits, so a later clear or eviction can still find and remove it
+
 #### Scenario: Nothing to clear, or a second request while one runs
 
 - **WHEN** the cache folder does not exist or holds no entries

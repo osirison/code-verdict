@@ -29,15 +29,23 @@ eviction that runs at every start and after every fetch.
   digest-named folders are counted as left alone. This deliberately changes automatic eviction
   too. The clear also refuses a cache folder that is itself a link, and treats a missing one as
   empty without creating it.
-- A second clear while one runs is ignored; an error shows a plain message and re-enables the
-  button; if the panel closes mid-clear the result is shown in a message box.
+- A folder delete that fails partway (a permission error, a file another program holds open)
+  writes the entry's record back while the lock is still held, naming no commits, so a later
+  clear or eviction can still find and free it. Before, the record went first and the folder was
+  left with none, invisible to every later pass. This changes automatic eviction too.
+- An entry that vanishes between the scan and the lock (another window, or the eviction after a
+  fetch) is not counted as a failed delete.
+- A second clear in the same window is ignored while one runs, its confirm included; an error
+  shows a plain message and re-enables the button; if the panel closes mid-clear the result is
+  shown in a message box.
 - No palette command is added.
 
 ## Impact
 
-- `src/localgit/objectCache.ts` — `listEntries` hardened, `evictEntry` returns a reason,
-  new `clearObjectCache` and `ObjectCacheClearOutcome`. `evictObjectCache` keeps its behaviour
-  apart from no longer acting on links.
+- `src/localgit/objectCache.ts` — `listEntries` hardened, `evictEntry` returns a reason and
+  writes the record back after a failed folder delete, new `clearObjectCache` and
+  `ObjectCacheClearOutcome`. `evictObjectCache` keeps its behaviour apart from no longer acting
+  on links and finding a failed delete again on a later pass.
 - `src/ui/cacheClear.ts` (new) — confirm, wording, `formatSize`.
 - `src/ui/settingsHtml.ts`, `src/ui/settings.ts`, `src/extension.ts` — message, region, handler,
   lazy cache getter.
