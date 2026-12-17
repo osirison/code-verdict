@@ -1693,6 +1693,11 @@ export class ReviewFlowPanel {
    * showed reaches the reviewer the way `onMessage` reports one.
    */
   private async submitShown(): Promise<void> {
+    // A submit is already running (a second click during the draft flush, or
+    // after the screen showed): `submit()` would refuse it anyway, and taking
+    // the hook here would leave the first click's done waiting for the whole
+    // posting, because the Submitting screen would announce itself to this one.
+    if (this.submitting) return;
     let shown!: () => void;
     const reached = new Promise<void>((resolve) => { shown = resolve; });
     this.submitShownHook = shown;
