@@ -27,6 +27,7 @@ import type { ReviewRunSnapshot } from './domain/reviewRunSnapshot';
 // `consistent-type-imports` forbids the inline form, and both eviction mocks
 // need the real module's type to spread its real exports.
 import type * as ObjectAcquisitionModule from './localgit/objectAcquisition';
+import type * as ConnectionsModule from './app/connections';
 
 // ---- vscode mock: the headless probe's own stub, moved into vi.mock ------------------------
 
@@ -51,7 +52,15 @@ const state = vi.hoisted(() => ({
   settingsUpdates: [] as Array<{ key: string; value: unknown }>,
   /** Makes every settings write throw — a read-only settings file, or a VS Code that refuses an undeclared key. */
   settingsUpdateThrows: false,
+  /** C68: every `withProgress` call (its options), how many are still open, and whether the user pressed cancel. */
+  progress: { calls: [] as Array<{ options: Record<string, unknown> }>, open: 0, cancelRequested: false },
+  inputBoxImpl: (async () => undefined) as (...args: unknown[]) => Promise<unknown>,
+  warningMessages: [] as string[],
+  errorMessages: [] as string[],
 }));
+
+/** A connection the test hands to `connectionForPod` (add project); unset means the real one. */
+const connectionHook = vi.hoisted(() => ({ override: undefined as undefined | (() => Promise<unknown>) }));
 
 function disposable(): { dispose(): void } {
   return { dispose() {} };
@@ -98,8 +107,15 @@ vi.mock('vscode', () => {
         state.infoMessageItems = items;
         return state.infoMessageImpl(msg, ...items);
       },
-      showErrorMessage: async () => undefined,
-      showWarningMessage: async () => undefined,
+      showErrorMessage: async (msg: string) => { state.errorMessages.push(String(msg)); return undefined; },
+      showWarningMessage: async (msg: string) => { state.warningMessages.push(String(msg)); return undefined; },
+      showInputBox: (...args: unknown[]) => state.inputBoxImpl(...args),
+      withProgress: (options: Record<string, unknown>, task: (progress: { report(value: unknown): void }, token: { isCancellationRequested: boolean }) => Promise<unknown>) => {
+        state.progress.calls.push({ options });
+        state.progress.open += 1;
+        return Promise.resolve(task({ report() {} }, { isCancellationRequested: state.progress.cancelRequested }))
+          .finally(() => { state.progress.open -= 1; });
+      },
       showQuickPick: (...args: unknown[]) => { state.quickPickCalls += 1; return state.quickPickImpl(...args); },
       showSaveDialog: async () => undefined,
       onDidChangeActiveTextEditor: () => disposable(),
@@ -172,6 +188,7 @@ vi.mock('vscode', () => {
     MarkdownString: class { value: string; constructor(v?: string) { this.value = v ?? ''; } appendMarkdown() { return this; } },
     Range: class {}, Position: class {}, Selection: class {},
     CancellationTokenSource: class { token = { isCancellationRequested: false, onCancellationRequested: () => disposable() }; cancel() {} dispose() {} },
+    ProgressLocation: { SourceControl: 1, Window: 10, Notification: 15 },
     ExtensionMode: { Production: 1, Development: 2, Test: 3 },
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
     ViewColumn: { One: 1, Active: -1, Beside: -2 },
@@ -192,6 +209,16 @@ vi.mock('vscode', () => {
   // probe verbatim. Missing top-level members surface as an explicit error instead — add them here
   // if one shows up, never re-introduce the blanket catch-all.
   return vscodeStub;
+});
+
+// Passes through to the real module unless a test hands in a connection (add project, C68).
+vi.mock('./app/connections', async (importOriginal) => {
+  const real = await importOriginal<typeof ConnectionsModule>();
+  return {
+    ...real,
+    connectionForPod: (...args: Parameters<typeof real.connectionForPod>) =>
+      connectionHook.override ? connectionHook.override() : real.connectionForPod(...args),
+  };
 });
 
 // ---- fixtures: real lineages through the real store, never hand-typed JSON -----------------
@@ -380,6 +407,11 @@ beforeEach(() => {
   state.settings = {};
   state.settingsUpdates = [];
   state.settingsUpdateThrows = false;
+  state.progress = { calls: [], open: 0, cancelRequested: false };
+  state.inputBoxImpl = async () => undefined;
+  state.warningMessages = [];
+  state.errorMessages = [];
+  connectionHook.override = undefined;
 });
 
 /** The one file `writeDiagnosticsReportToDisk` wrote for the invocation under test — throws if none did, since every invocation must write exactly one. */
@@ -948,5 +980,86 @@ describe('activation reconnects to the debug instance only when the emulator pod
     await new Promise((resolve) => setImmediate(resolve));
 
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes(DEBUG_INSTANCE_URL))).toBe(true);
+  });
+
+  it('runs the debug bootstrap under a notification that ends when it settles (C68)', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: unknown) => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({ username: 'you' }),
+      text: async () => '',
+    }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const store = memoryStore();
+    await seedPod(store, { providerId: 'gitlab', instanceUrl: DEBUG_INSTANCE_URL });
+    await activateWith(store);
+    await vi.waitFor(() => expect(state.progress.calls.length).toBeGreaterThan(0));
+
+    expect(state.progress.calls[0]?.options).toEqual({ location: 15, title: 'Verdict: Setting up the pod…', cancellable: false });
+    await vi.waitFor(() => expect(state.progress.open).toBe(0));
+  });
+});
+
+/**
+ * Clicks outside the panel (C68): a palette command, key chord or status-bar
+ * segment has no page to mark, so VS Code's own progress answers. The platform
+ * reply is held open with a deferred promise; the progress must be up before it
+ * lands and gone after, also when the lookup fails or the user cancels.
+ */
+describe('click feedback outside the panel (C68)', () => {
+  const GITHUB = { providerId: 'github', instanceUrl: 'https://github.example' };
+
+  async function addProjectWith(resolveSource: () => Promise<unknown>, input = 'acme/repo'): Promise<{ run: Promise<unknown>; store: KeyValueStore }> {
+    const store = memoryStore();
+    await seedPod(store, GITHUB);
+    connectionHook.override = async () => ({ resolveSource });
+    state.inputBoxImpl = async () => input;
+    await activateWith(store);
+    const handler = state.handlers.get('codeVerdict.addProject');
+    if (!handler) throw new Error('codeVerdict.addProject was never registered');
+    return { run: Promise.resolve(handler()), store };
+  }
+
+  it('Add project: a cancellable "Looking up" notification is up while the lookup runs and gone when it lands', async () => {
+    let land!: (result: unknown) => void;
+    const { run } = await addProjectWith(() => new Promise((resolve) => { land = resolve; }));
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+
+    expect(state.progress.open).toBe(1);
+    expect(state.progress.calls[0]?.options).toEqual({ location: 15, title: 'Verdict: Looking up…', cancellable: true });
+
+    land({ kind: 'noMatch' });
+    await run;
+    expect(state.progress.open).toBe(0);
+    expect(state.warningMessages).toEqual(['Verdict: nothing matched "acme/repo".']);
+  });
+
+  it('Add project: a lookup that fails ends the notification and shows the error', async () => {
+    let fail!: (error: Error) => void;
+    const { run } = await addProjectWith(() => new Promise((_resolve, reject) => { fail = reject; }));
+    await vi.waitFor(() => expect(fail).toBeTypeOf('function'));
+    expect(state.progress.open).toBe(1);
+
+    fail(new Error('The platform could not be reached'));
+    await run;
+    expect(state.progress.open).toBe(0);
+    expect(state.errorMessages).toEqual(['Verdict: The platform could not be reached']);
+  });
+
+  it('Add project: cancelling in the notification leaves the pod as it was', async () => {
+    state.progress.cancelRequested = true;
+    let land!: (result: unknown) => void;
+    const { run, store } = await addProjectWith(() => new Promise((resolve) => { land = resolve; }));
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+
+    land({ kind: 'repository', repo: { id: 'acme/new', path: 'acme/new', name: 'new' } });
+    await run;
+
+    const pods = store.get<Array<{ sources: unknown[] }>>('codeVerdict.pods') ?? [];
+    expect(pods[0]?.sources).toHaveLength(1);
+    expect(state.progress.open).toBe(0);
+    expect(state.messages.filter(([, text]) => text.includes('added'))).toEqual([]);
   });
 });
