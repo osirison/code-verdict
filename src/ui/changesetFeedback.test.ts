@@ -95,7 +95,10 @@ describe('changeset load error', () => {
     openDashboard.mockReset();
     ui.error.mockClear();
     read.mockReset();
-    read.mockReturnValue({ fetch: Promise.reject(new Error('the platform is down')) });
+    // Made on each read, not here: a rejection created before the panel
+    // awaits it sits unhandled across the dynamic import, and Vitest fails
+    // the run for it.
+    read.mockImplementation(() => ({ fetch: Promise.reject(new Error('the platform is down')) }));
   });
 
   afterEach(() => {
@@ -115,7 +118,7 @@ describe('changeset load error', () => {
   it('Retry loads again: a stage, then done', async () => {
     await open();
     panel.webview.postMessage.mockClear();
-    read.mockReturnValue({ fetch: Promise.reject(new Error('still down')) });
+    read.mockImplementation(() => ({ fetch: Promise.reject(new Error('still down')) }));
     await handlers.message!({ type: 'retry', clickId: 'cs1' });
     expect(read).toHaveBeenCalledTimes(2);
     expect(ofType('verdict:stage', 'cs1').map((m) => m.stage)).toContain('Loading the diff…');
