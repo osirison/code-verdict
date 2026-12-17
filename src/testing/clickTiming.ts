@@ -119,7 +119,10 @@ function createFakeWebview(surface: Surface, handlers: WebviewHandlers) {
       shownRegions.clear(); // a new document: nothing is known about its regions
       log.events.push({ t: Date.now(), surface, kind: 'html', detail: 'document', bytes: value.length, changed });
       // The loaded page arms itself and says so; one timer tick later, as a real load would.
-      setTimeout(() => handlers.message?.({ type: 'verdictReady' }), 0);
+      // Only a document that carries the script can: the sidebar's script-free first
+      // placeholder says nothing, and pretending it did made the host read the next
+      // document's arrival as a reload and paint it twice.
+      if (value.includes('verdictReady')) setTimeout(() => handlers.message?.({ type: 'verdictReady' }), 0);
     },
     options: {},
     cspSource: 'test-csp',
