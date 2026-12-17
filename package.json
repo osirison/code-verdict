@@ -202,23 +202,90 @@
           "scope": "window",
           "description": "Show the selected model's estimated context-window usage before a review. Context and attachment budgets still apply when this indicator is hidden."
         },
+        "codeVerdict.profile": {
+          "type": "string",
+          "enum": [
+            "quick",
+            "standard",
+            "thorough"
+          ],
+          "enumDescriptions": [
+            "Quicker, shallower reviews: less time, fewer turns and tool calls, only high-risk files must be read, and the investigation stays within the changed files.",
+            "Today's behaviour: every setting at its default.",
+            "Slower, deeper reviews: more time, turns and tool calls, every changed file must be read, and the investigation may read the whole repository."
+          ],
+          "default": "standard",
+          "scope": "application",
+          "markdownDescription": "How much a review reads before it reports. A profile sets seven harness settings at once; a setting you change yourself still overrides it, and a repository listed in `codeVerdict.projects` overrides both for that repository.\n\n| Setting | Quick | Standard | Thorough |\n| --- | --- | --- | --- |\n| `harness.maxElapsedSecondsPerAttempt` | 900 | 1800 | 3600 |\n| `harness.maxModelTurnsPerAttempt` | 32 | 64 | 128 |\n| `harness.maxToolRequestsPerAttempt` | 128 | 256 | 512 |\n| `harness.maxEvidenceMegabytesPerAttempt` | 4 | 8 | 16 |\n| `harness.maxActivityEventsPerAttempt` | 1000 | 1000 | 2000 |\n| `harness.requireInspectionMinRisk` | high | medium | low |\n| `harness.scopeInvestigationToChangedFiles` | true | false | false |\n\nStandard is exactly the default of every one of these. A profile never sets the severity floor, categories, confidence, extra instructions or thinking effort. A change request that spans several repositories uses the most thorough value of its repositories. This setting is read from your user settings only."
+        },
+        "codeVerdict.projects": {
+          "type": "object",
+          "default": {},
+          "scope": "application",
+          "markdownDescription": "Review settings for individual repositories, read from your user settings only. Each key is `<host>/<repository path>`, for example `gitlab.com/group/app` or `github.com/owner/repo` (the host keeps a port; matching ignores case). A value is `{ \"profile\": \"quick\" | \"standard\" | \"thorough\" }`, any of the seven `harness.<name>` settings the profiles set, or both; a single setting beats the repository's profile. A repository renamed on the server stops matching until you rename its key here.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "profile": {
+                "type": "string",
+                "enum": [
+                  "quick",
+                  "standard",
+                  "thorough"
+                ]
+              },
+              "harness.maxElapsedSecondsPerAttempt": {
+                "type": "number",
+                "minimum": 1
+              },
+              "harness.maxModelTurnsPerAttempt": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "harness.maxToolRequestsPerAttempt": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "harness.maxEvidenceMegabytesPerAttempt": {
+                "type": "number",
+                "minimum": 1
+              },
+              "harness.maxActivityEventsPerAttempt": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "harness.requireInspectionMinRisk": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              "harness.scopeInvestigationToChangedFiles": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
         "codeVerdict.harness.maxElapsedSecondsPerAttempt": {
           "type": "number",
           "minimum": 1,
           "default": 1800,
-          "description": "Maximum time one review attempt may spend investigating before it must stop and report what it has. Raise it for a large changeset that needs more time; lower it to fail fast on a slow or unresponsive model. Missing or unusable values fall back to 1,800 seconds (30 minutes)."
+          "description": "Maximum time one review attempt may spend investigating before it must stop and report what it has. Raise it for a large changeset that needs more time; lower it to fail fast on a slow or unresponsive model. Missing or unusable values fall back to 1,800 seconds (30 minutes). The default shown is the Standard profile; a profile may set another value."
         },
         "codeVerdict.harness.maxModelTurnsPerAttempt": {
           "type": "integer",
           "minimum": 1,
           "default": 64,
-          "description": "Maximum back-and-forth turns with the model one review attempt may use. Raise it for a large or unusually complex changeset that needs more investigation before the model can finish. Missing or unusable values fall back to 64 turns."
+          "description": "Maximum back-and-forth turns with the model one review attempt may use. Raise it for a large or unusually complex changeset that needs more investigation before the model can finish. Missing or unusable values fall back to 64 turns. The default shown is the Standard profile; a profile may set another value."
         },
         "codeVerdict.harness.maxToolRequestsPerAttempt": {
           "type": "integer",
           "minimum": 1,
           "default": 256,
-          "description": "Maximum tool calls — reads, diffs, searches — one review attempt may issue in total. Raise it for a large changeset with many files to inspect. Missing or unusable values fall back to 256 requests."
+          "description": "Maximum tool calls — reads, diffs, searches — one review attempt may issue in total. Raise it for a large changeset with many files to inspect. Missing or unusable values fall back to 256 requests. The default shown is the Standard profile; a profile may set another value."
         },
         "codeVerdict.harness.maxPromptKilobytesPerTurn": {
           "type": "number",
@@ -230,7 +297,7 @@
           "type": "number",
           "minimum": 1,
           "default": 8,
-          "description": "Maximum cited evidence content — diff hunks, file excerpts, search results — one review attempt holds at once, in megabytes. Raise it if a large changeset's review is losing citations to evidence it read earlier in the attempt. Missing or unusable values fall back to 8 MB."
+          "description": "Maximum cited evidence content — diff hunks, file excerpts, search results — one review attempt holds at once, in megabytes. Raise it if a large changeset's review is losing citations to evidence it read earlier in the attempt. Missing or unusable values fall back to 8 MB. The default shown is the Standard profile; a profile may set another value."
         },
         "codeVerdict.harness.highRiskReservePercent": {
           "type": "number",
@@ -268,7 +335,7 @@
           "type": "integer",
           "minimum": 1,
           "default": 1000,
-          "description": "How many activity-log entries (plan updates, coverage progress, checkpoints) one review attempt keeps before the oldest are dropped. Raise it to see the full narrative of a long-running review instead of a truncated one. Missing or unusable values fall back to 1,000 events."
+          "description": "How many activity-log entries (plan updates, coverage progress, checkpoints) one review attempt keeps before the oldest are dropped. Raise it to see the full narrative of a long-running review instead of a truncated one. Missing or unusable values fall back to 1,000 events. The default shown is the Standard profile; a profile may set another value."
         },
         "codeVerdict.harness.terminalAttemptHistoryCount": {
           "type": "integer",
@@ -290,12 +357,12 @@
             "high"
           ],
           "default": "medium",
-          "description": "The lowest risk level that must actually be read, not just classified, before a review can be marked complete. The default (medium) requires every changed file classified medium or high to be read; low-risk files — for example, documentation, specifications, and generated output — count as covered without being opened, and real source code is never classified low regardless of what the reviewing model proposes. Lowering this to low requires every changed file, regardless of risk, to be read; raising it to high lets medium-risk files count as covered without being opened too. Missing or unusable values fall back to medium."
+          "description": "The lowest risk level that must actually be read, not just classified, before a review can be marked complete. The default (medium) requires every changed file classified medium or high to be read; low-risk files — for example, documentation, specifications, and generated output — count as covered without being opened, and real source code is never classified low regardless of what the reviewing model proposes. Lowering this to low requires every changed file, regardless of risk, to be read; raising it to high lets medium-risk files count as covered without being opened too. Missing or unusable values fall back to medium. The default shown is the Standard profile; a profile may set another value."
         },
         "codeVerdict.harness.scopeInvestigationToChangedFiles": {
           "type": "boolean",
           "default": false,
-          "description": "Keep a review's investigation to the files actually changed in its change request. Off by default: a review reads from a local copy of the repository, so reading an unchanged file to corroborate a finding costs a local file read and nothing else. Turn this on to withhold readFile, searchRepository and the AGENTS.md policy lookup that rides on the same capability, leaving the model only the change's own diffs and details — a smaller prompt and a review that cannot wander outside the change request."
+          "description": "Keep a review's investigation to the files actually changed in its change request. Off by default: a review reads from a local copy of the repository, so reading an unchanged file to corroborate a finding costs a local file read and nothing else. Turn this on to withhold readFile, searchRepository and the AGENTS.md policy lookup that rides on the same capability, leaving the model only the change's own diffs and details — a smaller prompt and a review that cannot wander outside the change request. The default shown is the Standard profile; a profile may set another value."
         },
         "codeVerdict.agentVoice": {
           "type": "string",
