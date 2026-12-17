@@ -6,7 +6,7 @@
 - [x] 1.4 Shared pressed style and `.is-busy` style in `VERDICT_BASE_CSS` (class-based, no inline style).
 - [x] 1.5 `AppSurface` dispatcher: widen the message handler type, send the first stage, wait for all handlers to settle, send `verdict:done` (also on failure, also for `appBack`), tolerate a closed panel, ignore `verdict:clickTiming`.
 - [x] 1.6 Action table (`src/ui/clickFeedback.ts`): one entry per `<screen>:<message type>` with the page flags, the first stage and whether it is retryable; stage wording in `src/ui/vocab.ts`. Entries exist for the review and changeset review screens, `dashboard:refresh` and `app:appBack`; every other message type gets the default (local, no stage).
-- [ ] 1.7 Test that fails when a message type has no table entry (completed with the remaining screens).
+- [x] 1.7 Test that fails when a message type has no table entry (completed with the remaining screens).
 
 ## 2. Timing log
 
@@ -21,11 +21,11 @@
 
 ## 4. Remaining screens and clicks outside the panel
 
-- [ ] 4.1 Settings, dashboard and sidebar pod switch, posted reviews, setup, tuning and changeset placeholders, stages and errors in place.
+- [ ] 4.1 Settings, dashboard and sidebar pod switch, posted reviews, setup, tuning and changeset placeholders, stages and errors in place. (Main panel screens done; the sidebar pod switch is left.)
 - [ ] 4.2 Window, notification and sidebar progress for clicks outside the panel; busy pickers.
-- [ ] 4.3 A refresh that finds nothing new answers "Up to date".
+- [x] 4.3 A refresh that finds nothing new answers "Up to date".
 - [ ] 4.4 Review and changeset review click failures reach the stage-line error (today both screens catch, show a pop-up and answer done with success).
 
 ## 5. Docs
 
-- [ ] 5.1 Document the feedback rule and the wire protocol in `docs/ARCHITECTURE.md`.
+- [x] 5.1 Document the feedback rule and the wire protocol in `docs/ARCHITECTURE.md`.

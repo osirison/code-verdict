@@ -528,6 +528,35 @@ state is per route: the page keeps a bounded, route-keyed snapshot (saved when a
 leaves a route, reapplied on return), so one screen's scroll and open sections never land on
 another's.
 
+## Every click answers: the click feedback protocol
+
+A click on the main panel must show that it was pressed, say what it waits for, and always end.
+Three pieces cooperate, and none of them knows what a click opens.
+
+- **The table** (`CLICK_ACTIONS`, `src/ui/clickFeedback.ts`), one entry per `<screen>:<message type>`
+  (the screen is the route id up to the first colon). `kind` says what the page does with the
+  control (`none`, `local`, `work`, `navigate`, `external`), `stage` is the first stage line,
+  `retryable` offers Retry on a failure. It is serialized into the shell's script, so page and host
+  agree by construction. Typed text (draft saves, debounced commits) must be `none`. A row that is
+  redrawn needs an id or a `data-busy-key`, or it loses its busy mark. A new message type needs an
+  entry: `src/ui/clickActionCoverage.test.ts` reads each screen's page script and fails when one is
+  missing.
+- **Stage and done.** The page stamps `clickId` on a message posted during a click, keydown or
+  change, and marks the control busy before it posts. `AppSurface.dispatch` answers with
+  `verdict:stage` (the table's first stage, words from `stageText` in `src/ui/vocab.ts`), then
+  `verdict:done` with `ok` (and a plain-words `error`) once every handler has settled. A handler
+  that `void`s its work is answered at once, so handlers return or await the real work, and
+  `AppRoute.stage` posts later stages. A handler that catches its own error and shows it in place
+  answers `ok: true`; one that throws is shown on the stage line, with Retry when the table says so.
+  A message without a `clickId` is never answered.
+- **Placeholders and errors in place.** A screen paints a placeholder that names what it waits for
+  before its first wait, and a load error is the screen's own error panel with Retry, never the
+  bare fallback page or a pop-up that leaves the screen.
+- **The timing log.** With `codeVerdict.trace.timing` on, the page sends its own durations (click
+  to first response, click to done) as `verdict:clickTiming`, and the host times its own stages;
+  both go to the "Verdict: Timing" output channel (`src/ui/clickTiming.ts`). The two clocks are
+  never mixed, because under remote editing they run on different machines.
+
 ## The status bar shows only what is Verdict's
 
 Spec §14 is drawn from a prototype that mocks the whole VS Code window, so its `⎇ branch` and
