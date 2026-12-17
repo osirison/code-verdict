@@ -14,7 +14,9 @@
  */
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { describe, expect, it } from 'vitest';
+import { NEUTRAL_VOCABULARY } from '../platform/provider';
 import { renderShellDocument } from './appShell';
+import { renderDashboardBody } from './dashboardHtml';
 import { renderPage } from './theme';
 
 interface Posted {
@@ -241,7 +243,21 @@ describe('the pressed mark', () => {
  * (a patch of the same route) while the pick is still pending.
  */
 describe('a control with neither an id nor a busy key, redrawn while its click is pending', () => {
-  const POD_MENU = '<div class="route-dashboard"><div id="pod-menu"><button class="pod-option" type="button" data-pod-id="pod-2">Payments squad</button></div></div>';
+  const podMenu = (name: string): string => `<div class="route-dashboard">${renderDashboardBody({
+    vocabulary: NEUTRAL_VOCABULARY,
+    podName: 'Platform squad',
+    meta: '1 repository',
+    scopeCounts: { you: 0, them: 0 },
+    stats: { waitingOnYou: 0, aiCoverage: { reviewed: 0, total: 0 }, pipelinesFailing: 0, projectsInPod: 1 },
+    fetchedLabel: '14:32',
+    projects: [],
+    rows: [],
+    issues: [],
+    activity: [],
+    pipelines: [],
+    podOptions: [{ id: 'pod-2', name, active: false, meta: '1 repository' }],
+  })}</div>`;
+  const POD_MENU = podMenu('Payments squad');
   // No listener of the test's own: the resident shell already carries the dashboard's real one.
   const POD_LISTENERS = '';
 
@@ -254,9 +270,9 @@ describe('a control with neither an id nor a busy key, redrawn while its click i
     press();
     expect(posted).toHaveLength(1);
 
-    host(dom, { type: 'verdict:regions', routeKey: 'dashboard', regions: { 'app-route': POD_MENU.replace('Payments squad', 'Payments squad (loading)') } });
+    host(dom, { type: 'verdict:regions', routeKey: 'dashboard', regions: { 'app-route': podMenu('Payments squad (loading)') } });
     const redrawn = dom.window.document.querySelector('[data-pod-id="pod-2"]')!;
-    expect(redrawn.textContent).toBe('Payments squad (loading)');
+    expect(redrawn.textContent).toContain('Payments squad (loading)');
     expect(redrawn.getAttribute('aria-busy')).toBe('true');
 
     press();
