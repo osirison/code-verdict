@@ -367,6 +367,70 @@ describe('the timing report', () => {
   });
 });
 
+/**
+ * A click the host makes itself (palette, key chord, status bar; C68): the page
+ * never posted anything, so it learns of the click from the first stage, whose
+ * id is host-made (`h:` prefix). No control is marked, and no timing is reported
+ * (there is no page click to time).
+ */
+describe('a click the host made (palette, key chord, status bar)', () => {
+  it('shows the stage line from 100 ms on, with no control marked busy', () => {
+    const { dom, clock } = load();
+    host(dom, { type: 'verdict:stage', clickId: 'h:1', stage: 'Preparing the review…' });
+    clock.advance(99);
+    expect(stage(dom).active).toBe(false);
+    clock.advance(1);
+    expect(stage(dom).active).toBe(true);
+    expect(stage(dom).text).toContain('Preparing the review…');
+    expect(dom.window.document.querySelectorAll('[aria-busy]')).toHaveLength(0);
+  });
+
+  it('done clears it, and the page reports no timing for it', () => {
+    const { dom, clock, raw } = load();
+    host(dom, { type: 'verdict:stage', clickId: 'h:2', stage: 'Working…' });
+    clock.advance(300);
+    expect(stage(dom).active).toBe(true);
+    host(dom, { type: 'verdict:done', clickId: 'h:2', ok: true });
+    expect(stage(dom).active).toBe(false);
+    clock.advance(20_000);
+    expect(stage(dom).active).toBe(false);
+    expect(raw.filter((m) => m.type === 'verdict:clickTiming')).toEqual([]);
+  });
+
+  it('never appears when done lands before 100 ms', () => {
+    const { dom, clock } = load();
+    host(dom, { type: 'verdict:stage', clickId: 'h:3', stage: 'Working…' });
+    clock.advance(50);
+    host(dom, { type: 'verdict:done', clickId: 'h:3', ok: true });
+    clock.advance(500);
+    expect(stage(dom).active).toBe(false);
+  });
+
+  it('a later stage for the same host click replaces the line', () => {
+    const { dom, clock } = load();
+    host(dom, { type: 'verdict:stage', clickId: 'h:4', stage: 'Preparing the review…' });
+    clock.advance(200);
+    host(dom, { type: 'verdict:stage', clickId: 'h:4', stage: 'Checking the model…' });
+    expect(stage(dom).text).toContain('Checking the model…');
+  });
+
+  it('a failed done shows the error', () => {
+    const { dom, clock } = load();
+    host(dom, { type: 'verdict:stage', clickId: 'h:5', stage: 'Working…' });
+    clock.advance(200);
+    host(dom, { type: 'verdict:done', clickId: 'h:5', ok: false, error: 'The model refused' });
+    expect(stage(dom).active).toBe(true);
+    expect(stage(dom).text).toContain('The model refused');
+  });
+
+  it('a stage for an id the page never made and the host did not mark is still ignored', () => {
+    const { dom, clock } = load();
+    host(dom, { type: 'verdict:stage', clickId: 'stale-9', stage: 'Working…' });
+    clock.advance(500);
+    expect(stage(dom).active).toBe(false);
+  });
+});
+
 describe('the shell carries the stage line, pages without a host do not', () => {
   it('puts #app-stage outside the swapped regions', () => {
     const { dom } = load();

@@ -903,6 +903,30 @@ describe('click feedback on the changeset review (C68)', () => {
     },
   );
 
+  it('a palette command on the open changeset review (Run review) shows the stage line like a click: host-made id, stage first, done when the Running screen shows', async () => {
+    const runs = runsThatStart();
+    const opened = await openPanel(undefined as unknown as ChangesetDraft, runs as unknown as ReviewRunManager);
+    const log = record();
+    const stages: Array<Record<string, unknown>> = [];
+    const inner = panel.webview.postMessage.getMockImplementation()!;
+    panel.webview.postMessage.mockImplementation((m: Record<string, unknown>) => {
+      if (m.type === 'verdict:stage') stages.push(m);
+      return inner(m);
+    });
+    let releaseUpsert!: () => void;
+    opened.podStore.upsert.mockImplementationOnce(() => new Promise<void>((resolve) => { releaseUpsert = resolve; }));
+    const { ChangesetReviewPanel } = await import('./changesetReview.js');
+
+    expect(ChangesetReviewPanel.handleCommand('codeVerdict.runReview')).toBe(true);
+    await vi.waitFor(() => expect(releaseUpsert).toBeTypeOf('function'));
+    expect(log.events).toEqual(['stage:Preparing the review…']);
+    expect(stages.every((m) => String(m.clickId).startsWith('h:'))).toBe(true);
+
+    releaseUpsert();
+    await vi.waitFor(() => expect(log.events.at(-1)).toBe('done'));
+    expect(log.htmlAtDone[0]).toContain('data-flow-screen="running"');
+  });
+
   it('openMr: done waits for openExternal, and a page that could not open is said so on the stage line', async () => {
     await openPanel();
     const { env } = await import('vscode');

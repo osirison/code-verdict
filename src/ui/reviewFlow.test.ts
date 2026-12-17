@@ -1995,6 +1995,36 @@ describe('click feedback on the review screen (C68)', () => {
     expect(log.events).toEqual(['stage:Loading the diff…', 'done']);
   });
 
+  it('a palette command on the open review (Run review) shows the stage line like a click: host-made id, stages first, done when the Running screen shows', async () => {
+    const h = await harness();
+    await h.open();
+    const log = record();
+    h.runs.trigger.mockReturnValue(runRecord());
+    let releaseModels!: (models: Array<{ id: string; label: string }>) => void;
+    world.discoverModels.mockImplementationOnce(() => new Promise((resolve) => { releaseModels = resolve; }));
+    const { ReviewFlowPanel } = await import('./reviewFlow.js');
+
+    expect(ReviewFlowPanel.handleCommand('codeVerdict.runReview')).toBe(true);
+    await vi.waitFor(() => expect(releaseModels).toBeTypeOf('function'));
+    expect(log.events).toEqual(['stage:Preparing the review…', 'stage:Checking the model…']);
+    expect(log.sent('verdict:stage').every((m) => String(m.clickId).startsWith('h:'))).toBe(true);
+
+    releaseModels([{ id: 'lm:acme/turbo', label: 'Turbo' }]);
+    await vi.waitFor(() => expect(log.events.at(-1)).toBe('done'));
+    expect(log.htmlAtDone[0]).toContain('data-flow-screen="running"');
+  });
+
+  it('a palette command with no stage of its own (Next item) still gets a click id and a done', async () => {
+    const h = await harness(retainedRecord(['i1', 'i2']));
+    await h.open();
+    const log = record();
+    const { ReviewFlowPanel } = await import('./reviewFlow.js');
+
+    expect(ReviewFlowPanel.handleCommand('codeVerdict.nextItem')).toBe(true);
+    await vi.waitFor(() => expect(log.events.at(-1)).toBe('done'));
+    expect(log.events[0]).toBe('stage:Working…');
+  });
+
   it('openMr: done waits for openExternal, and a page that could not open is said so on the stage line', async () => {
     const h = await harness();
     await h.open();
