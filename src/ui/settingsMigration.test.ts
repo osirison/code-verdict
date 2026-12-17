@@ -219,14 +219,14 @@ describe('a settings cleanup that cannot fail activation', () => {
 });
 
 describe('the review profile settings are live settings, not stale ones (C74)', () => {
-  it('names neither codeVerdict.profile nor codeVerdict.projects as removable', () => {
+  it('names neither codeVerdict.profile nor codeVerdict.repositories as removable', () => {
     expect(REMOVED_SETTING_KEYS).not.toContain('profile');
-    expect(REMOVED_SETTING_KEYS).not.toContain('projects');
+    expect(REMOVED_SETTING_KEYS).not.toContain('repositories');
   });
 
   it('a sweep over a configuration that holds both writes nothing and says nothing', async () => {
     seed('profile', 'global', 'thorough');
-    seed('projects', 'global', { 'gitlab.com/group/app': { profile: 'quick' } });
+    seed('repositories', 'global', { 'gitlab.com/group/app': { profile: 'quick' } });
     seed('profile', 'workspace', 'quick');
     const { removed, notify, trace } = await sweep();
     expect(removed).toEqual([]);

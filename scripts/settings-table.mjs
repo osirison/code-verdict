@@ -27,7 +27,7 @@ const docsFlag = args.indexOf('--docs');
 const docsPath = docsFlag >= 0 && args[docsFlag + 1] ? resolve(args[docsFlag + 1]) : join(root, 'docs', 'SETTINGS.md');
 
 /** The two settings that choose profiles. They are not profiled themselves. */
-const PROFILE_SETTINGS = ['codeVerdict.profile', 'codeVerdict.projects'];
+const PROFILE_SETTINGS = ['codeVerdict.profile', 'codeVerdict.repositories'];
 
 /** Plain names and how to show each profiled value. A new row in PROFILE_TABLE must be added here, or the script stops. */
 const ROWS = {

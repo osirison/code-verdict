@@ -13,11 +13,11 @@ value came from once more than one layer could supply it.
 ## What Changes
 
 - Two new settings, both read from the user's own settings only. `codeVerdict.profile` is `quick`,
-  `standard` or `thorough`. `codeVerdict.projects` maps `<host>/<repository path>` to a profile
+  `standard` or `thorough`. `codeVerdict.repositories` maps `<host>/<repository path>` to a profile
   and/or any of the seven profiled settings.
 - A profile sets seven keys from one table (`PROFILE_TABLE`). Standard equals today's defaults, so
-  with no profile, or Standard, a review runs on the same values and, while `codeVerdict.projects`
-  is empty, writes the same trace lines as before. Once `projects` has entries, the trace also
+  with no profile, or Standard, a review runs on the same values and, while `codeVerdict.repositories`
+  is empty, writes the same trace lines as before. Once `repositories` has entries, the trace also
   names the repository key each review looked up.
 - The value of each key is chosen by nearest layer, lowest first: built-in default, your profile,
   your own change (workspace value, else user value, as today), the repository's profile, the
@@ -46,14 +46,14 @@ value came from once more than one layer could supply it.
 ## Impact
 
 - `src/domain/settingsProfiles.ts` (new) — `PROFILE_TABLE`, layer resolution, most-thorough merge.
-- `src/ui/harnessPolicyOptions.ts` — `resolveAttemptSettings`; the profile and projects readers;
+- `src/ui/harnessPolicyOptions.ts` — `resolveAttemptSettings`; the profile and repositories readers;
   `readResolvedHarnessPolicy` and `readHarnessCoverageRules` removed.
 - `src/app/harnessPolicyTrace.ts`, `src/app/harnessRuntime.ts`, `src/extension.ts` — layer and
   note in the trace; the runtime makes one settings read per attempt and passes the attempt's time
   limit to acquisition.
 - `src/localgit/objectCache.ts`, `objectAcquisition.ts`, `src/app/investigationSourceSelection.ts` —
   the lease's own stale time.
-- `package.json` — `codeVerdict.profile`, `codeVerdict.projects`, the `settings:table` script; the
+- `package.json` — `codeVerdict.profile`, `codeVerdict.repositories`, the `settings:table` script; the
   declared descriptions of the seven keys say a profile may set another value.
 - `scripts/settings-table.mjs` (new), `docs/SETTINGS.md`.
 - Not in this change: the Settings screen for profiles, the three context budget settings (the

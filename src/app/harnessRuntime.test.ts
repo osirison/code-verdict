@@ -884,7 +884,7 @@ describe('one resolveAttemptSettings read per attempt carries the policy and the
           policy: tightPolicy,
           riskCoverageRules: lowRisk,
           settings: [{ settingKey: 'maxModelTurnsPerAttempt', value: 200, origin: 'setting', layer: 'repository h/r profile thorough' }],
-          notes: ['repository h/r: entry found in codeVerdict.projects'],
+          notes: ['repository h/r: entry found in codeVerdict.repositories'],
         };
         return settings;
       },
@@ -908,7 +908,7 @@ describe('one resolveAttemptSettings read per attempt carries the policy and the
     expect(scopes).toEqual([{ podId: POD_ID, repoIds: [REPO_ID] }]);
     const text = lines.join('\n');
     expect(text).toContain('policy maxModelTurnsPerAttempt=200 (repository h/r profile thorough)');
-    expect(text).toContain('policy note: repository h/r: entry found in codeVerdict.projects');
+    expect(text).toContain('policy note: repository h/r: entry found in codeVerdict.repositories');
   });
 
   it('a changeset passes every member repository', async () => {

@@ -176,12 +176,12 @@ export function mergeMostThorough(
   return { ...winner, rejected };
 }
 
-/** `<host>/<repository path>`, lower-case: the key a repository is listed under in `codeVerdict.projects`. `host` keeps a port. */
+/** `<host>/<repository path>`, lower-case: the key a repository is listed under in `codeVerdict.repositories`. `host` keeps a port. */
 export function repositoryKey(host: string, path: string): string {
   return `${host}/${path}`.toLowerCase();
 }
 
-/** What one `codeVerdict.projects` entry sets, after dropping everything this module does not read. */
+/** What one `codeVerdict.repositories` entry sets, after dropping everything this module does not read. */
 export interface RepositoryEntry {
   readonly profile?: ProfileName;
   /** Keyed by the name after `codeVerdict.harness.`; values are as typed and judged usable at resolve time. */
@@ -193,12 +193,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Reads the raw `codeVerdict.projects` value (the user's own, never merged across scopes) into a map
+ * Reads the raw `codeVerdict.repositories` value (the user's own, never merged across scopes) into a map
  * keyed by lower-case repository key. An entry that is not an object, a profile name that is not
  * one of ours, and any key beyond `profile` and the seven profiled keys are dropped. Keys that
  * differ only by case collapse to the first in sorted order.
  */
-export function parseProjects(raw: unknown): ReadonlyMap<string, RepositoryEntry> {
+export function parseRepositories(raw: unknown): ReadonlyMap<string, RepositoryEntry> {
   const entries = new Map<string, RepositoryEntry>();
   if (!isPlainObject(raw)) return entries;
   for (const name of Object.keys(raw).sort()) {

@@ -1,8 +1,8 @@
 ## 1. Profiles and layers
 
-- [x] 1.1 `src/domain/settingsProfiles.ts`: `PROFILE_TABLE` (Quick, Standard, Thorough for the seven keys), layer kinds, `resolveProfiledSetting` (nearest usable layer wins, unusable values passed over and reported), `mergeMostThorough` for a changeset, `repositoryKey` (`<host>/<path>`, lower case), `parseProjects`. Standard equals the declared defaults; a test asserts it.
-- [x] 1.2 `package.json`: `codeVerdict.profile` and `codeVerdict.projects` (application scope, schema for entries); descriptions of the seven keys say a profile may set another value.
-- [x] 1.3 Tests: the table and its ordering, the chain and nearest-wins, unusable values, most-thorough merge independent of member order, key matching ignoring case, malformed `projects` entries.
+- [x] 1.1 `src/domain/settingsProfiles.ts`: `PROFILE_TABLE` (Quick, Standard, Thorough for the seven keys), layer kinds, `resolveProfiledSetting` (nearest usable layer wins, unusable values passed over and reported), `mergeMostThorough` for a changeset, `repositoryKey` (`<host>/<path>`, lower case), `parseRepositories`. Standard equals the declared defaults; a test asserts it.
+- [x] 1.2 `package.json`: `codeVerdict.profile` and `codeVerdict.repositories` (application scope, schema for entries); descriptions of the seven keys say a profile may set another value.
+- [x] 1.3 Tests: the table and its ordering, the chain and nearest-wins, unusable values, most-thorough merge independent of member order, key matching ignoring case, malformed `repositories` entries.
 
 ## 2. Reading settings once per attempt
 
@@ -30,7 +30,7 @@
 
 ## 6. Later changes (not in this one)
 
-- [ ] 6.1 The Settings screen: choose a profile, edit `codeVerdict.projects` entries, show what a repository will use.
+- [ ] 6.1 The Settings screen: choose a profile, edit `codeVerdict.repositories` entries, show what a repository will use.
 - [ ] 6.2 Wire the three context budget settings (`context.sectionBudget`, `context.totalBudget`, `context.maxLinkedItems`) into the review, then into profiles.
 - [ ] 6.3 Per-ticket settings, as extra layers above the repository layers (`resolveAttemptSettings` already accepts them).
 - [ ] 6.4 Run `openspec validate add-settings-profiles` (not run when this change was written).

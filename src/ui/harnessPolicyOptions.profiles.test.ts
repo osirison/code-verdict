@@ -63,7 +63,7 @@ function resetConfiguration(): void {
   cfg.def = {};
   for (const key of HARNESS_SETTING_KEYS) cfg.def[`harness.${key}`] = properties[`codeVerdict.harness.${key}`]?.default;
   cfg.def.profile = 'standard';
-  cfg.def.projects = {};
+  cfg.def.repositories = {};
   cfg.global = {};
   cfg.workspace = {};
   cfg.updates = [];
@@ -198,7 +198,7 @@ describe('repositories', () => {
   beforeEach(() => {
     cfg.global.profile = 'quick';
     cfg.global[TURNS] = 40;
-    cfg.global.projects = {
+    cfg.global.repositories = {
       'GitLab.com/Group/App': { profile: 'thorough' },
       'gitlab.com/group/lib': { profile: 'quick', 'harness.maxModelTurnsPerAttempt': 77 },
     };
@@ -208,7 +208,7 @@ describe('repositories', () => {
     const resolved = resolve(['r-app']);
     expect(resolved.policy.maxModelTurnsPerAttempt).toBe(128);
     expect(settingOf(resolved, 'maxModelTurnsPerAttempt').layer).toBe('repository gitlab.com/group/app profile thorough');
-    cfg.global.projects = { 'gitlab.com/other/repo': { profile: 'thorough' } };
+    cfg.global.repositories = { 'gitlab.com/other/repo': { profile: 'thorough' } };
     expect(resolve(['r-app']).policy.maxModelTurnsPerAttempt).toBe(40);
   });
 
@@ -218,14 +218,14 @@ describe('repositories', () => {
     expect(settingOf(resolved, 'maxModelTurnsPerAttempt').layer).toBe('repository gitlab.com/group/lib');
   });
 
-  it('never merges projects across scopes: a workspace value of projects is ignored', () => {
-    cfg.global.projects = {};
-    cfg.workspace.projects = { 'gitlab.com/group/app': { profile: 'thorough' } };
+  it('never merges repositories across scopes: a workspace value of repositories is ignored', () => {
+    cfg.global.repositories = {};
+    cfg.workspace.repositories = { 'gitlab.com/group/app': { profile: 'thorough' } };
     expect(resolve(['r-app']).policy.maxModelTurnsPerAttempt).toBe(40);
   });
 
   it('an unusable repository value falls through to your change and is reported with its layer', () => {
-    cfg.global.projects = { 'gitlab.com/group/app': { 'harness.maxModelTurnsPerAttempt': 'lots' } };
+    cfg.global.repositories = { 'gitlab.com/group/app': { 'harness.maxModelTurnsPerAttempt': 'lots' } };
     const resolved = resolve(['r-app']);
     const entry = settingOf(resolved, 'maxModelTurnsPerAttempt');
     expect(entry.value).toBe(40);
@@ -248,20 +248,20 @@ describe('repositories', () => {
   });
 
   it('says nothing about a missing path when no repository is configured at all', () => {
-    cfg.global.projects = {};
+    cfg.global.repositories = {};
     cfg.global.profile = undefined as never;
     expect(resolve(['r-app'], 'noRepos').notes).toBeUndefined();
   });
 
   it('names the key it looked up, so a renamed repository is visible', () => {
-    cfg.global.projects = { 'gitlab.com/group/old-name': { profile: 'thorough' } };
+    cfg.global.repositories = { 'gitlab.com/group/old-name': { profile: 'thorough' } };
     const resolved = resolve(['r-app']);
     expect(resolved.policy.maxModelTurnsPerAttempt).toBe(40);
     expect(resolved.notes?.join('\n')).toContain('gitlab.com/group/app: no entry');
   });
 
   it('a changeset takes the most thorough settings of its repositories, whatever the member order', () => {
-    cfg.global.projects = {
+    cfg.global.repositories = {
       'gitlab.com/group/app': { profile: 'quick' },
       'gitlab.com/group/lib': { profile: 'thorough' },
     };
@@ -285,7 +285,7 @@ describe('repositories', () => {
 describe('one read, no writes', () => {
   it('returns the policy, the risk rules and the provenance from one configuration read', () => {
     cfg.global.profile = 'thorough';
-    cfg.global.projects = { 'gitlab.com/group/app': { profile: 'quick' } };
+    cfg.global.repositories = { 'gitlab.com/group/app': { profile: 'quick' } };
     cfg.reads = 0;
     const resolved = resolve(['r-app', 'r-lib']);
     expect(cfg.reads).toBe(1);
@@ -295,7 +295,7 @@ describe('one read, no writes', () => {
   it('writes nothing to any settings file, with or without a profile', () => {
     resolve(['r-app']);
     cfg.global.profile = 'quick';
-    cfg.global.projects = { 'gitlab.com/group/app': { profile: 'thorough' } };
+    cfg.global.repositories = { 'gitlab.com/group/app': { profile: 'thorough' } };
     resolve(['r-app']);
     readHarnessPolicy();
     readRequireInspectionMinRisk();

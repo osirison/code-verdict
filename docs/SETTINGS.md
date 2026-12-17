@@ -58,7 +58,7 @@ Pick the numbers before you start: [REVIEW-BUDGETS.md](REVIEW-BUDGETS.md).
 | settings | takes effect |
 | --- | --- |
 | `notifications.*`, `trace.api`, `trace.rawPayloads`, `agentLocations`, `showDemoAgent`, `contextUsage.enabled`, `autoAdvance`, `agentVoice`, `changesets.*` | immediately — no reload, no new run |
-| all `harness.*`, all `agentRun.*`, `profile`, `projects` | on the next review you start; a review already running keeps the limits it started with |
+| all `harness.*`, all `agentRun.*`, `profile`, `repositories` | on the next review you start; a review already running keeps the limits it started with |
 | all `context.*` (the six budget and include settings) | the next time you **open** a review screen — an already-open screen keeps the values it read when it opened |
 | `instanceUrl` | only when you create a new pod |
 
@@ -240,24 +240,25 @@ furthest to nearest:
 2. your profile, `codeVerdict.profile`;
 3. a setting you changed yourself in `settings.json` (the workspace value if there is one, else
    your user value — as it is today);
-4. the repository's profile, from `codeVerdict.projects`;
-5. a single setting listed for that repository in `codeVerdict.projects`.
+4. the repository's profile, from `codeVerdict.repositories`;
+5. a single setting listed for that repository in `codeVerdict.repositories`.
 
 Example: you set `codeVerdict.harness.maxModelTurnsPerAttempt` to 40, and one repository is on
-Thorough in `codeVerdict.projects`. Reviews of that repository use 128 turns — the repository's
+Thorough in `codeVerdict.repositories`. Reviews of that repository use 128 turns — the repository's
 profile is nearer than your own change. Reviews of every other repository use your 40.
 
 A value a layer holds that cannot be used (a negative number, a word that is not a profile) is
 skipped, the next nearer layer down is used instead, and the agent trace says the value was
 passed over.
 
-### Settings for one repository: `codeVerdict.projects`
+### Settings for one repository: `codeVerdict.repositories`
 
+GitLab calls a repository a "project" and GitHub calls it a repository; this setting covers both.
 Add the repository's key, written `<host>/<repository path>`, and what you want for it. In your
 **user** `settings.json`:
 
 ```json
-"codeVerdict.projects": {
+"codeVerdict.repositories": {
   "gitlab.com/group/app": { "profile": "thorough" },
   "github.com/owner/repo": {
     "profile": "quick",
@@ -270,7 +271,7 @@ Add the repository's key, written `<host>/<repository path>`, and what you want 
   it. Matching ignores upper and lower case.
 - A value may hold a `profile`, any of the seven settings in the table above (written as
   `harness.<name>`), or both. A single setting listed here beats the repository's own profile.
-- Both `codeVerdict.profile` and `codeVerdict.projects` are read from your user settings only. A
+- Both `codeVerdict.profile` and `codeVerdict.repositories` are read from your user settings only. A
   workspace or folder value is ignored, so a repository you open cannot make its own reviews
   more or less thorough.
 - A change request that spans several repositories uses, for each setting, the most thorough
@@ -283,8 +284,8 @@ Add the repository's key, written `<host>/<repository path>`, and what you want 
 ### What this does not change
 
 - **Standard is today's behaviour.** With no profile set, or with Standard, a review runs on the
-  same values and writes the same trace lines it always did, as long as `codeVerdict.projects` is
-  empty or not set. Once `projects` has entries, each review's trace also names the repository key it
+  same values and writes the same trace lines it always did, as long as `codeVerdict.repositories` is
+  empty or not set. Once `repositories` has entries, each review's trace also names the repository key it
   looked up and whether an entry was found.
 - **Nothing in your `settings.json` is changed.** A profile is read when a review starts; its
   values are never copied into your settings.
@@ -311,7 +312,7 @@ Add the repository's key, written `<host>/<repository path>`, and what you want 
 **Profile settings (2)**
 
 - `codeVerdict.profile`
-- `codeVerdict.projects`
+- `codeVerdict.repositories`
 
 **Not profiled (38)**
 
@@ -751,7 +752,7 @@ It asks first, in a dialog, and clears only when you press "Clear cache" there.
 | settings | module |
 | --- | --- |
 | `harness.*` | `src/ui/harnessPolicyOptions.ts` (`resolveAttemptSettings`, once per attempt), normalized in `src/domain/harnessPolicy.ts` |
-| `profile`, `projects` | `src/ui/harnessPolicyOptions.ts`; the profile table and the layer rules are in `src/domain/settingsProfiles.ts` |
+| `profile`, `repositories` | `src/ui/harnessPolicyOptions.ts`; the profile table and the layer rules are in `src/domain/settingsProfiles.ts` |
 | `context.*`, `contextUsage.enabled` | `src/ui/contextOptions.ts` |
 | `agentRun.*` | `src/ui/agentRunOptions.ts` |
 | `notifications.*` | `src/ui/notifier.ts`, routed in `src/domain/notifications.ts`, digest flush in `src/app/notificationCenter.ts`, poll gap in `src/app/pollSchedule.ts` |

@@ -60,7 +60,7 @@ import {
   PROFILED_SETTING_KEYS,
   isProfileName,
   mergeMostThorough,
-  parseProjects,
+  parseRepositories,
   repositoryKey,
   repositoryLayers,
   profileLayer,
@@ -307,7 +307,7 @@ export function resolveHarnessPolicySettings(
 /**
  * ## Profiles: the layers, read from `inspect`
  *
- * `codeVerdict.profile` and `codeVerdict.projects` are application-scoped, so only the user's own
+ * `codeVerdict.profile` and `codeVerdict.repositories` are application-scoped, so only the user's own
  * `globalValue` is read, and never merged with another scope: VS Code does not merge objects across
  * scopes for us and a workspace file must not be able to change how thorough a review is.
  *
@@ -317,7 +317,7 @@ export function resolveHarnessPolicySettings(
  * takes that path outright when nothing profile-related applies.
  */
 const PROFILE_SETTING = 'profile';
-const PROJECTS_SETTING = 'projects';
+const REPOSITORIES_SETTING = 'repositories';
 
 /** The code default of a profiled key, in setting units: what `normalizeHarnessPolicy` falls back to. */
 function codeDefaultOf(settingKey: ProfiledSettingKey): unknown {
@@ -421,7 +421,7 @@ export function resolveAttemptSettings(
   }
 
   const profile = chosenProfile(config);
-  const projects = parseProjects(config.inspect<unknown>(PROJECTS_SETTING)?.globalValue);
+  const repositories = parseRepositories(config.inspect<unknown>(REPOSITORIES_SETTING)?.globalValue);
   const notes: string[] = [];
   if (profile.unknown) notes.push(`codeVerdict.profile ${profile.typed ?? ''} is not one of quick, standard, thorough; ignored`);
 
@@ -431,18 +431,18 @@ export function resolveAttemptSettings(
     const key = repoId === undefined ? undefined : repositoryKeyFor(pod, repoId);
     memberKeys.set(key, [...(memberKeys.get(key) ?? []), ...(repoId === undefined ? [] : [repoId])]);
   }
-  if (projects.size > 0) {
+  if (repositories.size > 0) {
     for (const [key, repoIds] of [...memberKeys.entries()].sort(([a], [b]) => (a ?? '').localeCompare(b ?? ''))) {
       notes.push(
         key === undefined
           ? `repository settings not looked up: path unknown (${repoIds.join(', ') || 'no repository'})`
-          : `repository ${key}: ${projects.has(key) ? 'entry found' : 'no entry'} in codeVerdict.projects`,
+          : `repository ${key}: ${repositories.has(key) ? 'entry found' : 'no entry'} in codeVerdict.repositories`,
       );
     }
   }
   const lookupNotes = notes.length > 0 ? notes : undefined;
 
-  const matched = [...memberKeys.keys()].some((key) => key !== undefined && projects.has(key));
+  const matched = [...memberKeys.keys()].some((key) => key !== undefined && repositories.has(key));
   if (!profile.name && !matched && extraLayers.length === 0) {
     const today = resolveHarnessPolicySettings(effective, supplied);
     return {
@@ -455,7 +455,7 @@ export function resolveAttemptSettings(
   // Each member resolves its own chain; per key the most thorough value wins.
   const base = youLayers(config, profile.name);
   const perMember = [...memberKeys.keys()].map((key) => {
-    const entry = key === undefined ? undefined : projects.get(key);
+    const entry = key === undefined ? undefined : repositories.get(key);
     const layers = [...base, ...(key !== undefined && entry ? repositoryLayers(key, entry) : []), ...extraLayers];
     return { repoKey: key ?? '', layers };
   });

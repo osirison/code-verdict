@@ -8,7 +8,7 @@ import {
   PROFILED_SETTING_KEYS,
   isUsableProfiledValue,
   mergeMostThorough,
-  parseProjects,
+  parseRepositories,
   profileLayer,
   profileValues,
   repositoryKey,
@@ -69,22 +69,22 @@ describe('the profile table', () => {
     expect(typeof profile?.markdownDescription).toBe('string');
   });
 
-  it('the codeVerdict.projects schema in package.json allows exactly profile plus the profiled keys, and nothing else', () => {
-    const projects = properties['codeVerdict.projects'] as {
+  it('the codeVerdict.repositories schema in package.json allows exactly profile plus the profiled keys, and nothing else', () => {
+    const repositories = properties['codeVerdict.repositories'] as {
       type: string;
       default: unknown;
       scope: string;
       additionalProperties: { type: string; additionalProperties: boolean; properties: Record<string, { enum?: unknown[] }> };
     };
-    expect(projects.type).toBe('object');
-    expect(projects.default).toEqual({});
-    expect(projects.scope).toBe('application');
-    expect(projects.additionalProperties.type).toBe('object');
-    expect(projects.additionalProperties.additionalProperties).toBe(false);
-    expect(Object.keys(projects.additionalProperties.properties).sort()).toEqual(
+    expect(repositories.type).toBe('object');
+    expect(repositories.default).toEqual({});
+    expect(repositories.scope).toBe('application');
+    expect(repositories.additionalProperties.type).toBe('object');
+    expect(repositories.additionalProperties.additionalProperties).toBe(false);
+    expect(Object.keys(repositories.additionalProperties.properties).sort()).toEqual(
       ['profile', ...PROFILED_SETTING_KEYS.map((key) => `harness.${key}`)].sort(),
     );
-    expect(projects.additionalProperties.properties.profile?.enum).toEqual([...PROFILE_NAMES]);
+    expect(repositories.additionalProperties.properties.profile?.enum).toEqual([...PROFILE_NAMES]);
   });
 
   it('each profiled key description says the default shown is Standard and a profile may set another value', () => {
@@ -141,12 +141,12 @@ describe('the layer chain', () => {
   const key = 'maxModelTurnsPerAttempt';
   const base = builtIn({ [key]: 64 });
   const myProfile = profileLayer('your profile', 'quick');
-  const projects = parseProjects({
+  const repositories = parseRepositories({
     'GitLab.com/Group/App': { profile: 'thorough' },
     'gitlab.com/group/tuned': { profile: 'quick', 'harness.maxModelTurnsPerAttempt': 77 },
     'gitlab.com/group/bad': { 'harness.maxModelTurnsPerAttempt': 'lots' },
   });
-  const repo = (name: string) => repositoryLayers(name, projects.get(name)!);
+  const repo = (name: string) => repositoryLayers(name, repositories.get(name)!);
 
   it('your profile beats the built-in value', () => {
     const resolved = resolveProfiledSetting(key, [base, myProfile], 64);
@@ -193,18 +193,18 @@ describe('the layer chain', () => {
 
   it('repository keys are lower-case host/path and match case-insensitively', () => {
     expect(repositoryKey('GitLab.com:8443', 'Group/App')).toBe('gitlab.com:8443/group/app');
-    expect([...projects.keys()]).toContain('gitlab.com/group/app');
+    expect([...repositories.keys()]).toContain('gitlab.com/group/app');
   });
 
-  it('ignores unknown keys, wrong-typed entries and unknown profile names inside a projects value', () => {
-    const parsed = parseProjects({
+  it('ignores unknown keys, wrong-typed entries and unknown profile names inside a repositories value', () => {
+    const parsed = parseRepositories({
       'a/b': { profile: 'extreme', 'harness.maxPromptKilobytesPerTurn': 1, 'harness.maxModelTurnsPerAttempt': 5 },
       'c/d': 'thorough',
     });
     expect(repositoryLayers('a/b', parsed.get('a/b')!).map((layer) => layer.values)).toEqual([{ maxModelTurnsPerAttempt: 5 }]);
     expect(parsed.has('c/d')).toBe(false);
-    expect(parseProjects(undefined).size).toBe(0);
-    expect(parseProjects([1, 2]).size).toBe(0);
+    expect(parseRepositories(undefined).size).toBe(0);
+    expect(parseRepositories([1, 2]).size).toBe(0);
   });
 });
 
@@ -213,7 +213,7 @@ describe('a changeset takes the most thorough value of its repositories', () => 
     repoKey,
     resolved: resolveProfiledSetting(
       'maxModelTurnsPerAttempt',
-      [builtIn({ maxModelTurnsPerAttempt: 64 }), ...repositoryLayers(repoKey, parseProjects({ [repoKey]: overrides }).get(repoKey)!)],
+      [builtIn({ maxModelTurnsPerAttempt: 64 }), ...repositoryLayers(repoKey, parseRepositories({ [repoKey]: overrides }).get(repoKey)!)],
       64,
     ),
   });

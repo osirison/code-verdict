@@ -277,7 +277,7 @@ describe('package.json cannot drift from DEFAULT_HARNESS_POLICY', () => {
  * without someone deciding whether a review profile should set it. 7 + 2 + 38 = 47.
  */
 describe('every contributed setting is in exactly one profile bucket (C74)', () => {
-  const PROFILE_KEYS = ['codeVerdict.profile', 'codeVerdict.projects'];
+  const PROFILE_KEYS = ['codeVerdict.profile', 'codeVerdict.repositories'];
   const PROFILED = PROFILED_SETTING_KEYS.map((key) => `codeVerdict.harness.${key}`);
   // Not profiled, and why: a profile sets only the seven harness limits that decide how much a
   // review reads. The three `context.*` budgets are not applied by the harness review path today
