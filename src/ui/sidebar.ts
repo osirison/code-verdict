@@ -452,7 +452,12 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
     try {
       const before = JSON.stringify(this.podState);
       await this.render();
-      if (JSON.stringify(this.podState) === before && this.view) {
+      // A stale copy paints at once and revalidates behind the paint: judge
+      // only after that fetch lands (its notification repaints a change), and
+      // say nothing when it failed.
+      const pod = this.podStore.activePod;
+      const landed = pod ? await this.deps.appStore.settled(pod.id) : true;
+      if (landed && JSON.stringify(this.podState) === before && this.view) {
         this.setNotice({ text: stageText('upToDate'), error: false });
         await new Promise((resolve) => setTimeout(resolve, this.deps.upToDateMs ?? UP_TO_DATE_MS));
       }

@@ -1173,6 +1173,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     // it says "Up to date" for a moment. It makes no platform call of its own.
     [COMMANDS.refresh]: () => withWindowProgress(`Verdict: ${stageText('checkingForUpdates')}`, async (progress) => {
       let landed = 0;
+      let fetchEnded = true;
       const watch = appStore.subscribe(() => { landed += 1; });
       try {
         const sidebarDone = sidebar.reload();
@@ -1180,10 +1181,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         ChangesetPanel.refreshIfOpen();
         TuningPanel.refreshIfOpen();
         await sidebarDone;
+        // A stale held copy paints at once and revalidates behind the paint:
+        // wait for that fetch before judging, and say nothing if it failed.
+        const pod = podStore.activePod;
+        if (pod) fetchEnded = await appStore.settled(pod.id);
       } finally {
         watch.dispose();
       }
-      if (landed === 0) {
+      if (landed === 0 && fetchEnded) {
         progress.report({ message: stageText('upToDate') });
         await new Promise((resolve) => setTimeout(resolve, UP_TO_DATE_MS));
       }

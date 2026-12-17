@@ -666,7 +666,9 @@ describe('sidebar clicks answer at once and always end (C68)', () => {
       expect(view.html).toContain('Checking for updates…');
       expect(host.progress.open).toBe(1);
       land();
-      await flush();
+      // Let the "Up to date" moment that follows end inside this test.
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      expect(host.progress.open).toBe(0);
     });
 
     it('says "Up to date" once it lands with the same data', async () => {
