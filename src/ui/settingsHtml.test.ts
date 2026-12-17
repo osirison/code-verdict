@@ -36,6 +36,7 @@ const state: SettingsViewState = {
     requireInspectionMinRisk: 'low',
   },
   agentLocations: [{ label: '.github/agents', configured: false, status: 'ok', agentCount: 2 }],
+  cache: { busy: false },
   notifications: [
     { key: 'agentFinished', label: 'Agent finished a review', hint: 'Review results are ready to triage.', mode: 'Interrupt' },
     { key: 'replyPosted', label: 'Reply on a comment you posted', hint: 'An author replied to your review.', mode: 'Interrupt' },
@@ -191,6 +192,44 @@ describe('no-reconnect wording on the settings screen (D13, task 14.6)', () => {
     const harness = renderSettingsRegions(state)['set-harness'];
     expect(harness).toContain('Retained checkpoints');
     expect(harness).toContain('a new attempt can be started from one an earlier attempt left');
+  });
+});
+
+describe('the Local cache section (C69)', () => {
+  it('is the last region, after settings.json, because its button writes no setting', () => {
+    const ids = Object.keys(renderSettingsRegions(state));
+    expect(ids.at(-1)).toBe('set-storage');
+    expect(ids.indexOf('set-storage')).toBeGreaterThan(ids.indexOf('set-json'));
+  });
+
+  it('renders the button and a note that says settings and pods are kept', () => {
+    const region = renderSettingsRegions(state)['set-storage'];
+    expect(region).toContain('Local cache');
+    expect(region).toContain('id="clear-cache"');
+    expect(region).toContain('Clear cache');
+    expect(region).toContain('Your settings and pods are kept.');
+    expect(region).not.toMatch(/id="clear-cache" disabled/);
+    expect(region).not.toContain('style="');
+  });
+
+  it('wires the button to one typed message that carries nothing else', () => {
+    const html = renderSettingsHtml(state, 'nonce123');
+    expect(html).toContain("on('clear-cache', 'clearCache')");
+    expect(html).not.toContain('confirmed');
+  });
+
+  it('shows the working line with the button disabled, and a result line when there is one', () => {
+    const busy = renderSettingsRegions({ ...state, cache: { busy: true, line: 'Clearing the cache…' } })['set-storage'];
+    expect(busy).toMatch(/id="clear-cache" disabled/);
+    expect(busy).toContain('Clearing the cache…');
+    const done = renderSettingsRegions({ ...state, cache: { busy: false, line: 'Freed about 1.0 KB. Removed 1 repository.' } })['set-storage'];
+    expect(done).toContain('Freed about 1.0 KB. Removed 1 repository.');
+  });
+
+  it('escapes the result line', () => {
+    const region = renderSettingsRegions({ ...state, cache: { busy: false, line: '<b>x</b>' } })['set-storage'];
+    expect(region).not.toContain('<b>x</b>');
+    expect(region).toContain('&lt;b&gt;x&lt;/b&gt;');
   });
 });
 

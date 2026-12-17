@@ -569,6 +569,29 @@ Read at the moment you record a verdict, so a change applies to the very next on
 
 ---
 
+## Clearing the local cache
+
+Not a setting: the "Local cache" section at the bottom of the settings panel has a "Clear cache"
+button. Reviews read from copies of repository history downloaded to the extension's own storage;
+the cache keeps them so the next review of the same repository downloads less, and it trims itself
+by size and by age. The button frees that space now.
+
+It asks first, in a dialog, and clears only when you press "Clear cache" there.
+
+- **Removed:** the downloaded copies of repository history, and nothing else.
+- **Kept, exactly as they were:** your VS Code settings, your pods and the active pod, and your
+  sign-in. None of them is stored in the cache.
+- **A review that is running keeps its copy.** That repository is left in place and counted in the
+  message ("Kept 1 repository that a running review is using"), and the review carries on reading
+  from it. Clear again once it ends to free that space too.
+- **The size is approximate.** It adds up the sizes of the files removed, which is not the same as
+  the disk blocks they occupied, so the message says "Freed about".
+- **After a clear,** the next review of a repository downloads what it needs again.
+- Anything in the cache folder that is a link, or that the extension did not create, is left alone
+  and mentioned in the message, and a cache folder that is itself a link is not cleared at all.
+
+---
+
 ## Appendix — where each group is read (maintainers)
 
 | settings | module |

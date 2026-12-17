@@ -33,6 +33,8 @@ import {
   readRequireInspectionMinRisk,
 } from './harnessPolicyOptions';
 import { readNotificationPrefs } from './notifier';
+import type { ObjectCache } from '../localgit/objectAcquisition';
+import { CLEAR_FAILED_TEXT, CLEARING_TEXT, clearCacheAfterConfirm } from './cacheClear';
 
 const CONTEXT_BUDGET_KEYS = {
   sectionBudget: 'context.sectionBudget',
@@ -53,6 +55,8 @@ const HARNESS_NUMBER_SETTING_KEYS = new Set(HARNESS_POLICY_SETTINGS.map((mapping
 export interface SettingsPanelDeps {
   podStore: PodStore;
   secrets: SecretStore;
+  /** Lazy, like the shared cache itself: it is built on first use, and Settings must not be the thing that builds it. */
+  objectCache: () => ObjectCache;
 }
 
 export class SettingsPanel {
@@ -81,6 +85,13 @@ export class SettingsPanel {
   private connected = false;
   private hasToken = false;
   private agentLocations: AgentLocationView[] = [];
+
+  // The Local cache region's own state. `clearRunning` is the guard (it is set
+  // from the click, so a second click while the confirm is open is ignored too);
+  // `cacheBusy` is only what the page shows, and turns on once the work starts.
+  private clearRunning = false;
+  private cacheBusy = false;
+  private cacheLine: string | undefined;
 
   private constructor(
     private readonly route: AppRoute,
@@ -178,6 +189,7 @@ export class SettingsPanel {
         requireInspectionMinRisk: readRequireInspectionMinRisk(),
       },
       agentLocations: this.agentLocations,
+      cache: this.cacheLine === undefined ? { busy: this.cacheBusy } : { busy: this.cacheBusy, line: this.cacheLine },
       notifications: NOTIFICATION_EVENTS.map((event) => ({
         key: event.key,
         // The static table stays neutral ("CI run"); the settings list can name
@@ -307,6 +319,47 @@ export class SettingsPanel {
       case 'openSettingsJson':
         await vscode.commands.executeCommand('workbench.action.openSettingsJson');
         return;
+      case 'clearCache':
+        // Nothing on the message is read: the confirm below decides.
+        await this.clearCache();
+        return;
     }
+  }
+
+  /**
+   * The message handler is fire-and-forget (`route.onMessage`), so an error
+   * here would be unhandled and leave the button disabled: everything that can
+   * throw is inside the try, and the flags are reset in `finally`. Only the
+   * Local cache region is painted, at working and at done.
+   */
+  private async clearCache(): Promise<void> {
+    if (this.clearRunning) return;
+    this.clearRunning = true;
+    let line: string | undefined;
+    try {
+      const result = await clearCacheAfterConfirm(
+        () => this.deps.objectCache(),
+        () => {
+          this.cacheBusy = true;
+          this.cacheLine = CLEARING_TEXT;
+          this.paint(['set-storage']);
+        },
+      );
+      if (result.confirmed) line = result.line;
+    } catch {
+      line = CLEAR_FAILED_TEXT;
+    } finally {
+      this.clearRunning = false;
+      this.cacheBusy = false;
+    }
+    // Dismissed: nothing was painted and nothing changed.
+    if (line === undefined) return;
+    this.cacheLine = line;
+    if (this.disposed) {
+      // The page is gone; the result still has to reach the person.
+      void vscode.window.showInformationMessage(line);
+      return;
+    }
+    this.paint(['set-storage']);
   }
 }
