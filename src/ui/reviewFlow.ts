@@ -119,6 +119,13 @@ import { modelVisibleRootLabelForProject, providerRelativePath } from '../app/mo
  */
 const HEAD_POLL_MS = 45_000;
 
+/** The three commands the in-diff comment thread's title menu carries (package.json `comments/commentThread/title`). */
+const THREAD_BUTTON_COMMANDS: ReadonlySet<string> = new Set([
+  'codeVerdict.acceptItem',
+  'codeVerdict.rejectItem',
+  'codeVerdict.skipItem',
+]);
+
 export interface ReviewFlowDeps {
   podStore: PodStore;
   /**
@@ -176,7 +183,16 @@ export class ReviewFlowPanel {
 
   static handleCommand(command: string, arg?: unknown): boolean {
     const panel = ReviewFlowPanel.current;
-    if (!panel || panel.disposed || !ReviewFlowPanel.isCommandTargetActive()) return false;
+    if (!panel || panel.disposed) return false;
+    // The Accept / Reject / Skip buttons on the in-diff comment thread are clicked in
+    // the file beside the review, so this tab is not the active one — the thread this
+    // panel's own editor is showing is the proof the click is meant for it, and the
+    // verdict goes to the finding that thread shows, not to `selectedId`.
+    if (THREAD_BUTTON_COMMANDS.has(command)) {
+      const threadItemId = panel.inDiff.itemIdForThread(arg);
+      if (threadItemId !== undefined) return panel.dispatchCommand(command, arg, threadItemId);
+    }
+    if (!ReviewFlowPanel.isCommandTargetActive()) return false;
     return panel.dispatchCommand(command, arg);
   }
 
@@ -1929,8 +1945,8 @@ export class ReviewFlowPanel {
 
   // ---- commands from the palette / keybindings -------------------------------------
 
-  dispatchCommand(command: string, arg?: unknown): boolean {
-    const message = flowCommandMessage(command, arg, this.selectedId);
+  dispatchCommand(command: string, arg?: unknown, itemId: string | undefined = this.selectedId): boolean {
+    const message = flowCommandMessage(command, arg, itemId);
     if (!message) return false;
     // Answered like a click the page made (C68): the stage line shows what it is doing and done ends it.
     void this.route.command(message);

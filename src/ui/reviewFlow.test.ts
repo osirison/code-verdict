@@ -150,12 +150,18 @@ vi.mock('./inDiffEditor', () => ({
     show(): Promise<boolean> {
       return Promise.resolve(false);
     }
+    /** Same contract as the real one: only the thread on screen maps to its finding. */
+    itemIdForThread(thread: unknown): string | undefined {
+      return thread !== undefined && thread === world.shownThread?.thread ? world.shownThread.itemId : undefined;
+    }
     dispose(): void {}
   },
   locateInWorkspace: () => Promise.resolve(undefined),
 }));
 
 const world = vi.hoisted(() => ({
+  /** The comment thread the in-diff editor is showing, and the finding it shows. */
+  shownThread: undefined as { thread: object; itemId: string } | undefined,
   submitReview: undefined as ((submission: { comments: Array<{ key: string }>; requestChanges: boolean }) => Promise<unknown>) | undefined,
   submitCalls: [] as Array<{ storedAtCall: unknown }>,
   approve: undefined as ((ref: ChangeRequestRef) => Promise<void>) | undefined,
@@ -422,7 +428,9 @@ beforeEach(() => {
   world.submitCalls = [];
   world.approve = undefined;
   world.diffGate = undefined;
-  world.calls = { changeRequests: 0, diffs: 0, workItems: 0, submits: 0 };
+  world.shownThread = undefined;
+  panel.active = true;
+  world.calls = {changeRequests: 0, diffs: 0, workItems: 0, submits: 0 };
   statusBarItems.length = 0;
   executeCommand.mockClear();
   world.changeRequests = [changeRequest(), changeRequest(REF_B, 'Change B')];
@@ -1646,6 +1654,87 @@ describe('triage-only messages are refused off the triage screen (this.review ou
     // selected) — but it never reached the switch: still rejected.
     expect(h.stored()?.review.verdicts['i2']?.verdict).toBe('rejected');
     expect(panel.webview.html).toContain('1 accepted, 1 rejected, 0 skipped');
+  });
+});
+
+// ---- the buttons on the in-diff comment thread --------------------------------
+
+describe('the in-diff thread buttons act while the review tab is not focused', () => {
+  // The reviewer clicked in the file beside the review: the tab is no longer active.
+  const unfocusTab = (): void => {
+    panel.active = false;
+    handlers.viewState?.({ webviewPanel: { active: false, visible: true } });
+  };
+
+  it('records the verdict on the finding the thread shows, not the selected one', async () => {
+    const h = await harness(retainedRecord(['i1', 'i2']));
+    await h.open();
+    // i1 is selected; the thread (the file beside the review) shows i2.
+    const thread = {};
+    world.shownThread = { thread, itemId: 'i2' };
+    unfocusTab();
+
+    const { ReviewFlowPanel } = await import('./reviewFlow.js');
+    expect(ReviewFlowPanel.handleCommand('codeVerdict.rejectItem', thread)).toBe(true);
+
+    handlers.windowState?.({ focused: false });
+    expect(h.stored()?.review.verdicts['i2']?.verdict).toBe('rejected');
+    expect(h.stored()?.review.verdicts['i1']).toBeUndefined();
+  });
+
+  it('refuses a thread that is not the one on screen', async () => {
+    const h = await harness(retainedRecord(['i1', 'i2']));
+    await h.open();
+    world.shownThread = { thread: {}, itemId: 'i2' };
+    unfocusTab();
+
+    const { ReviewFlowPanel } = await import('./reviewFlow.js');
+    expect(ReviewFlowPanel.handleCommand('codeVerdict.acceptItem', {})).toBe(false);
+
+    handlers.windowState?.({ focused: false });
+    expect(h.stored()?.review.verdicts['i1']).toBeUndefined();
+    expect(h.stored()?.review.verdicts['i2']).toBeUndefined();
+  });
+
+  it('still refuses the palette path (no thread) while the tab is not focused', async () => {
+    const h = await harness(retainedRecord(['i1', 'i2']));
+    await h.open();
+    world.shownThread = { thread: {}, itemId: 'i2' };
+    unfocusTab();
+
+    const { ReviewFlowPanel } = await import('./reviewFlow.js');
+    expect(ReviewFlowPanel.handleCommand('codeVerdict.acceptItem')).toBe(false);
+
+    handlers.windowState?.({ focused: false });
+    expect(h.stored()?.review.verdicts['i1']).toBeUndefined();
+  });
+
+  it('takes the thread route for the three verdict buttons only', async () => {
+    const h = await harness(retainedRecord(['i1', 'i2']));
+    await h.open();
+    const thread = {};
+    world.shownThread = { thread, itemId: 'i2' };
+    unfocusTab();
+
+    const { ReviewFlowPanel } = await import('./reviewFlow.js');
+    expect(ReviewFlowPanel.handleCommand('codeVerdict.nextItem', thread)).toBe(false);
+  });
+
+  it('changes nothing when the triage screen is not showing', async () => {
+    const h = await harness(retainedRecord(['i1', 'i2']));
+    await h.open();
+    await h.post({ type: 'verdict', itemId: 'i1', verdict: 'accepted' });
+    await h.post({ type: 'verdict', itemId: 'i2', verdict: 'rejected' });
+    await h.post({ type: 'generateSummary' });
+    const thread = {};
+    world.shownThread = { thread, itemId: 'i2' };
+    unfocusTab();
+
+    const { ReviewFlowPanel } = await import('./reviewFlow.js');
+    ReviewFlowPanel.handleCommand('codeVerdict.acceptItem', thread);
+
+    handlers.windowState?.({ focused: false });
+    expect(h.stored()?.review.verdicts['i2']?.verdict).toBe('rejected');
   });
 });
 

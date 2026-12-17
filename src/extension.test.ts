@@ -1247,3 +1247,29 @@ describe('palette Refresh shows progress and answers when nothing changed (C68)'
     });
   });
 });
+
+/**
+ * The Accept / Reject / Skip buttons on the in-diff comment thread reach the extension as the
+ * command with the thread as its first argument. The fallback handler used to take no arguments,
+ * so the review panel never saw the thread and refused the click as "tab not focused".
+ */
+describe('commands without their own handler pass VS Code\'s first argument on to the review panels', () => {
+  it('hands the comment thread to both review panels, and does not show the not-implemented toast when one takes it', async () => {
+    await activateWith(memoryStore());
+    const { ReviewFlowPanel } = await import('./ui/reviewFlow.js');
+    const { ChangesetReviewPanel } = await import('./ui/changesetReview.js');
+    const flow = vi.spyOn(ReviewFlowPanel, 'handleCommand').mockReturnValue(true);
+    const changeset = vi.spyOn(ChangesetReviewPanel, 'handleCommand').mockReturnValue(false);
+    const thread = {};
+
+    await state.handlers.get('codeVerdict.rejectItem')?.(thread);
+
+    expect(flow).toHaveBeenCalledWith('codeVerdict.rejectItem', thread);
+    expect(changeset).not.toHaveBeenCalled();
+    expect(state.messages.filter(([, text]) => text.includes('not implemented'))).toEqual([]);
+
+    flow.mockReturnValue(false);
+    await state.handlers.get('codeVerdict.skipItem')?.(thread);
+    expect(changeset).toHaveBeenCalledWith('codeVerdict.skipItem', thread);
+  });
+});

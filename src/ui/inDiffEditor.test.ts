@@ -130,6 +130,24 @@ describe('InDiffEditor', () => {
     inDiff.dispose();
   });
 
+  it('maps only the thread it is showing back to its finding', async () => {
+    const { InDiffEditor } = await import('./inDiffEditor.js');
+    const inDiff = new InDiffEditor();
+    expect(inDiff.itemIdForThread(thread)).toBeUndefined();
+
+    await inDiff.show({ item: ITEM, agentLabel: 'agent' });
+
+    expect(inDiff.itemIdForThread(thread)).toBe('f1');
+    expect(inDiff.itemIdForThread({})).toBeUndefined();
+    expect(inDiff.itemIdForThread(undefined)).toBeUndefined();
+
+    // Once cleared, the old thread is stale — and `undefined` must not match the empty slot.
+    inDiff.clear();
+    expect(inDiff.itemIdForThread(thread)).toBeUndefined();
+    expect(inDiff.itemIdForThread(undefined)).toBeUndefined();
+    inDiff.dispose();
+  });
+
   it('follows the code when commits pushed it down the file', async () => {
     state.files.set('/repo/src/auth/token.ts', ['// new header', ...FILE_TEXT.split('\n')].join('\n'));
     const { InDiffEditor } = await import('./inDiffEditor.js');

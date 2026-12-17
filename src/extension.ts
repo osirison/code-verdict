@@ -1384,12 +1384,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   for (const id of ALL_COMMAND_IDS) {
     const handler =
       handlers[id] ??
-      (() => {
+      ((arg?: unknown) => {
         // Review-tab commands (A/R/S, J/K, generate, submit …) route to the
         // active review panel first — single-CR or changeset, whichever holds
-        // the surface.
-        if (ReviewFlowPanel.handleCommand(id)) return;
-        if (ChangesetReviewPanel.handleCommand(id)) return;
+        // the surface. VS Code's first argument rides along: the in-diff
+        // comment thread's Accept / Reject / Skip buttons pass the thread.
+        if (ReviewFlowPanel.handleCommand(id, arg)) return;
+        if (ChangesetReviewPanel.handleCommand(id, arg)) return;
         void vscode.window.showInformationMessage(
           `Verdict: "${id}" is not implemented yet — the extension is under construction.`,
         );
