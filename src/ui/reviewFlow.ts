@@ -349,7 +349,7 @@ export class ReviewFlowPanel {
     // memory, so a plain re-render (falling back to setHtml since readiness
     // was just reset) is enough — no need to reload() from the network.
     route.onReload(() => this.render());
-    route.onMessage((message) => void this.onMessage(message as FlowMessage));
+    route.onMessage((message) => this.onMessage(message as FlowMessage));
     this.contextUsageWatch = vscode.workspace.onDidChangeConfiguration((event) => {
       if (!event.affectsConfiguration('codeVerdict.contextUsage.enabled')) return;
       this.contextUsageEnabled = readContextUsageEnabled();

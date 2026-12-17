@@ -105,7 +105,7 @@ export class OnboardingPanel {
     // rather than losing it: render()'s own postRegions call falls back to
     // setHtml on its own once `ready` is reset, so no separate path needed.
     route.onReload(() => this.render());
-    route.onMessage((message) => void this.onMessage(message as OnboardingMessage));
+    route.onMessage((message) => this.onMessage(message as OnboardingMessage));
   }
 
   private render(): void {

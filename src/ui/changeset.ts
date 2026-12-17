@@ -85,7 +85,7 @@ export class ChangesetPanel {
     // needed here, and no need to re-fetch since the member diffs are
     // already held.
     route.onReload(() => void this.load());
-    route.onMessage((message) => void this.onMessage(message as ChangesetMessage));
+    route.onMessage((message) => this.onMessage(message as ChangesetMessage));
   }
 
   private async load(): Promise<void> {

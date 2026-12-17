@@ -94,7 +94,7 @@ export class SettingsPanel {
     // repaint from the fields already held rather than re-testing the
     // connection or re-scanning agent locations a second time.
     route.onReload(() => this.paint(SETTINGS_REGION_IDS));
-    route.onMessage((message) => void this.onMessage(message as SettingsMessage));
+    route.onMessage((message) => this.onMessage(message as SettingsMessage));
   }
 
   /**

@@ -290,7 +290,7 @@ export class ChangesetReviewPanel {
     // load() has set `changeset`, render() declines and the stored loading
     // page (task 7.6) is the right thing to leave on screen.
     route.onReload(() => this.render());
-    route.onMessage((message) => void this.onMessage(message as FlowMessage));
+    route.onMessage((message) => this.onMessage(message as FlowMessage));
     this.contextUsageWatch = vscode.workspace.onDidChangeConfiguration((event) => {
       if (!event.affectsConfiguration('codeVerdict.contextUsage.enabled')) return;
       this.contextUsageEnabled = readContextUsageEnabled();

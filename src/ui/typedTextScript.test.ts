@@ -15,6 +15,7 @@
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { describe, expect, it } from 'vitest';
 import { GITLAB_VOCABULARY } from '../testing/specFixtures';
+import { stripClickId } from '../testing/stripClickId';
 import { renderShellDocument } from './appShell';
 import { extractRouteRegions } from './theme';
 import type { FlowViewState } from './reviewFlowHtml';
@@ -150,7 +151,7 @@ function loadShell(routeHtml: string, routeKey: string): { dom: JSDOM; posted: u
       virtualConsole,
       beforeParse(window) {
         (window as unknown as { acquireVsCodeApi: () => unknown }).acquireVsCodeApi = () => ({
-          postMessage: (message: unknown) => posted.push(message),
+          postMessage: (message: unknown) => posted.push(stripClickId(message)),
         });
         // jsdom leaves window.scrollTo unimplemented and REGIONS_SCRIPT ends
         // by restoring scroll — a no-op double keeps that off the console.

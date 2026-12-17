@@ -96,8 +96,7 @@ function load(routeKey = 'review'): { dom: JSDOM; posted: Posted[]; clock: FakeC
   const posted: Posted[] = [];
   const raw: Record<string, unknown>[] = [];
   let clock!: FakeClock;
-  let dom!: JSDOM;
-  dom = new JSDOM(
+  const dom: JSDOM = new JSDOM(
     renderShellDocument({ title: 'Verdict', nonce: 'nonce123', regions: { crumb: '', route: ROUTE }, routeKey }),
     {
       runScripts: 'dangerously',
@@ -107,9 +106,11 @@ function load(routeKey = 'review'): { dom: JSDOM; posted: Posted[]; clock: FakeC
         (window as unknown as { acquireVsCodeApi: () => unknown }).acquireVsCodeApi = () => Object.freeze({
           postMessage: (message: Record<string, unknown>) => {
             raw.push(message);
+            // The timing report is not a click; keep it out of the click log.
+            if (message.type === 'verdict:clickTiming') return;
             posted.push({
               message,
-              busyAtPost: dom?.window.document.getElementById('go')?.getAttribute('aria-busy') ?? null,
+              busyAtPost: window.document.getElementById('go')?.getAttribute('aria-busy') ?? null,
             });
           },
           getState: () => undefined,
@@ -354,14 +355,14 @@ describe('the stage line', () => {
 
 describe('the timing report', () => {
   it('sends durations only, from the page clock, after done', () => {
-    const { dom, posted, clock } = load();
+    const { dom, posted, clock, raw } = load();
     clock.advance(1000);
     click(dom, 'go');
     clock.advance(40);
     host(dom, { type: 'verdict:stage', clickId: clickIdOf(posted[0]), stage: 'Preparing the review…' });
     clock.advance(210);
     host(dom, { type: 'verdict:done', clickId: clickIdOf(posted[0]), ok: true });
-    const report = posted.at(-1)!.message;
+    const report = raw.at(-1)!;
     expect(report).toEqual({ type: 'verdict:clickTiming', action: 'review:run', firstFeedbackMs: 40, doneMs: 250 });
   });
 });
@@ -376,7 +377,7 @@ describe('the shell carries the stage line, pages without a host do not', () => 
 
   it('an embedded page (the sidebar) gets no click script and no stage line', () => {
     const html = renderPage({ title: 'x', nonce: 'n', css: '', body: '<p>side</p>', script: 'const a = 1;', embedded: true });
-    expect(html).not.toContain('app-stage');
+    expect(html).not.toContain('id="app-stage"');
     expect(html).not.toContain('verdict:done');
   });
 });

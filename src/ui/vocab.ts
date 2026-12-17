@@ -55,6 +55,55 @@ export function elapsedClock(ms: number): string {
 }
 
 /**
+ * The stage line's wording (C68): what a click is waiting for, in one place so
+ * every screen and the action table in `clickFeedback.ts` say the same thing.
+ * Keys, not strings, in the table — and the platform noun, where a stage has
+ * one, comes from the active `Vocabulary` (the vocabulary test bans literals).
+ * With no vocabulary at hand (the dispatcher has none) the neutral contract's
+ * own words are used.
+ */
+export type StageKey =
+  | 'working'
+  | 'preparingReview'
+  | 'checkingModel'
+  | 'loadingChangeRequests'
+  | 'loadingDiff'
+  | 'loadingNewDiff'
+  | 'savingDecisions'
+  | 'approving'
+  | 'thinking'
+  | 'checkingForUpdates';
+
+export function stageText(key: StageKey, vocabulary?: Vocabulary): string {
+  switch (key) {
+    case 'working':
+      return 'Working…';
+    case 'preparingReview':
+      return 'Preparing the review…';
+    case 'checkingModel':
+      return 'Checking the model…';
+    case 'loadingChangeRequests':
+      return `Loading ${vocabulary?.changeRequestNounPlural ?? 'change requests'}…`;
+    case 'loadingDiff':
+      return 'Loading the diff…';
+    case 'loadingNewDiff':
+      return 'Loading the new diff…';
+    case 'savingDecisions':
+      return 'Saving your decisions…';
+    case 'approving':
+      return 'Approving…';
+    case 'thinking':
+      return 'Thinking…';
+    case 'checkingForUpdates':
+      return 'Checking for updates…';
+    default: {
+      const exhaustive: never = key;
+      return exhaustive;
+    }
+  }
+}
+
+/**
  * The compact, public label for a `RunProjection.lifecycle` value (task
  * 14.1/14.3, design.md D14). One spelling shared by the active review
  * screen and the sidebar's active-run list — two label maps over the same

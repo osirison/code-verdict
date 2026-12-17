@@ -2,12 +2,28 @@ import * as crypto from 'node:crypto';
 import * as vscode from 'vscode';
 import { renderShellDocument } from './appShell';
 import { extractRouteRegions } from './theme';
+import { clickAction, clickActionKey, clickErrorText } from './clickFeedback';
+import { stageText } from './vocab';
 
-type MessageHandler = (message: unknown) => void;
+/**
+ * A screen's message handler. It may return its promise: the dispatcher waits
+ * for every handler to settle and then tells the page the click is done (C68),
+ * so a handler that returns `void` is answered as soon as it returns. Screens
+ * move over one by one by returning their promise instead of `void`ing it.
+ */
+type MessageHandler = (message: unknown) => void | Promise<unknown>;
 
 export interface AppRoute {
   readonly panel: vscode.WebviewPanel;
   onMessage(handler: MessageHandler): void;
+  /**
+   * Posts a later stage line for the click this route is handling right now
+   * ("Checking the model..." after the first stage the action table gave it).
+   * Text comes from `stageText` in `vocab.ts`. Goes to the newest click of
+   * this route that is not done; does nothing when there is none (a handler
+   * running for a palette command, a debounce, or after done).
+   */
+  stage(text: string): void;
   onLeave(handler: () => void): void;
   /**
    * Fires when this route's document reloads out from under it — "Developer:
@@ -65,6 +81,8 @@ interface ActiveRoute {
   /** The tab title from `AppSurface.show`, reused as the shell document's <title>. */
   title: string;
   handlers: MessageHandler[];
+  /** Click ids the page has sent for this route and not yet been answered, oldest first. */
+  pendingClicks: string[];
   leaveHandlers: Array<() => void>;
   /** Fired when a second `verdictReady` arrives while already `ready` (#39 follow-up). */
   reloadHandlers: Array<() => void>;
@@ -81,6 +99,10 @@ export class AppSurface {
     return {
       panel: surface.panel,
       onMessage: (handler) => surface.active?.handlers.push(handler),
+      stage: (text) => {
+        const clickId = route.pendingClicks.at(-1);
+        if (clickId !== undefined) surface.post({ type: 'verdict:stage', clickId, stage: text });
+      },
       onLeave: (handler) => surface.active?.leaveHandlers.push(handler),
       onReload: (handler) => surface.active?.reloadHandlers.push(handler),
       setHtml: (html) => {
@@ -184,38 +206,99 @@ export class AppSurface {
   private loadedRouteId?: string;
 
   private constructor() {
-    this.panel.webview.onDidReceiveMessage((message: unknown) => {
-      if (isReadyMessage(message)) {
-        // The armed signal from REGIONS_SCRIPT (#39). Return early like
-        // appBack below — never fall through to route handlers, or every
-        // page load would also dispatch as a message to whatever screen is
-        // active.
-        if (this.active) {
-          if (this.ready) {
-            // A second arrival while already ready is not a duplicate — the
-            // document was recreated out from under this route (see
-            // AppRoute.onReload above). Reset readiness first so a handler's
-            // own repaint falls back to setHtml rather than trusting this
-            // fresh, possibly-stale DOM to accept a patch.
-            this.ready = false;
-            for (const handler of this.active.reloadHandlers) handler();
-          } else {
-            this.ready = true;
-          }
-        }
-        return;
-      }
-      if (isBackMessage(message)) {
-        this.active?.back?.();
-        return;
-      }
-      for (const handler of this.active?.handlers ?? []) handler(message);
-    });
+    this.panel.webview.onDidReceiveMessage((message: unknown) => this.dispatch(message));
     this.panel.onDidDispose(() => {
       this.leaveActiveRoute();
       AppSurface.current = undefined;
       AppSurface.notifyRoute();
     });
+  }
+
+  /** Posts to the page; a panel that is already gone is not an error. */
+  private post(message: unknown): void {
+    try {
+      void Promise.resolve(this.panel.webview.postMessage(message)).catch(() => undefined);
+    } catch {
+      // Disposed webview: nobody is left to tell.
+    }
+  }
+
+  /**
+   * One message from the page. Synchronous for the ready handshake and back
+   * (tests and callers rely on their effect landing in the same tick); a click
+   * (a message carrying `clickId`) is answered with a first stage before any
+   * handler runs and a `verdict:done` once every handler has settled, success
+   * or failure (C68). A message without a clickId is never answered, and a
+   * failing handler for it rejects as it always did.
+   */
+  private async dispatch(message: unknown): Promise<void> {
+    if (isReadyMessage(message)) {
+      // The armed signal from REGIONS_SCRIPT (#39). Return early like
+      // appBack below — never fall through to route handlers, or every
+      // page load would also dispatch as a message to whatever screen is
+      // active. Never a click, so it gets no done.
+      if (this.active) {
+        if (this.ready) {
+          // A second arrival while already ready is not a duplicate — the
+          // document was recreated out from under this route (see
+          // AppRoute.onReload above). Reset readiness first so a handler's
+          // own repaint falls back to setHtml rather than trusting this
+          // fresh, possibly-stale DOM to accept a patch.
+          this.ready = false;
+          for (const handler of this.active.reloadHandlers) handler();
+        } else {
+          this.ready = true;
+        }
+      }
+      return;
+    }
+    // The page's own duration report: not a click, not for any screen.
+    if (isTimingMessage(message)) return;
+
+    const route = this.active;
+    const clickId = clickIdOf(message);
+    const body = clickId === undefined ? message : withoutClickId(message);
+    if (clickId !== undefined && route) {
+      route.pendingClicks.push(clickId);
+      // The first stage goes out before any handler runs, so the page has
+      // the words in hand if the click is still pending 100 ms later.
+      const first = clickAction(clickActionKey(route.id, typeOf(body))).stage;
+      if (first !== undefined) this.post({ type: 'verdict:stage', clickId, stage: stageText(first) });
+    }
+
+    let failure: { reason: unknown } | undefined;
+    try {
+      if (isBackMessage(body)) {
+        route?.back?.();
+      } else {
+        // Same tick, same order as before; a handler that throws
+        // synchronously becomes a rejection like any other.
+        const results = (route?.handlers ?? []).map((handler) => {
+          try {
+            return Promise.resolve(handler(body));
+          } catch (error) {
+            return Promise.reject(error);
+          }
+        });
+        const settled = await Promise.allSettled(results);
+        const rejected = settled.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+        if (rejected) failure = { reason: rejected.reason };
+      }
+    } catch (error) {
+      failure = { reason: error };
+    } finally {
+      if (clickId !== undefined) {
+        const pending = route?.pendingClicks;
+        const at = pending?.indexOf(clickId) ?? -1;
+        if (pending && at >= 0) pending.splice(at, 1);
+        this.post(failure
+          ? { type: 'verdict:done', clickId, ok: false, error: clickErrorText(failure.reason) }
+          : { type: 'verdict:done', clickId, ok: true });
+      }
+    }
+    // Without a clickId nobody is told, so the failure stays loud: it rejects
+    // out of the listener exactly as the handler's own rejection used to.
+    if (failure && clickId === undefined) throw failure.reason;
   }
 
   /**
@@ -230,7 +313,7 @@ export class AppSurface {
   private activate(id: string, title: string, back?: () => void): ActiveRoute {
     if (this.active?.id !== id) {
       this.leaveActiveRoute();
-      this.active = { id, title, handlers: [], leaveHandlers: [], reloadHandlers: [], back };
+      this.active = { id, title, handlers: [], pendingClicks: [], leaveHandlers: [], reloadHandlers: [], back };
     } else {
       this.active.back = back;
       this.active.title = title;
@@ -255,6 +338,28 @@ export class AppSurface {
 function isBackMessage(message: unknown): boolean {
   return typeof message === 'object' && message !== null && 'type' in message
     && (message as { type?: unknown }).type === 'appBack';
+}
+
+function isTimingMessage(message: unknown): boolean {
+  return typeOf(message) === 'verdict:clickTiming';
+}
+
+function typeOf(message: unknown): string {
+  const type = typeof message === 'object' && message !== null ? (message as { type?: unknown }).type : undefined;
+  return typeof type === 'string' ? type : '';
+}
+
+/** The page's click id, when it is a sane string; anything else is treated as no click. */
+function clickIdOf(message: unknown): string | undefined {
+  if (typeof message !== 'object' || message === null) return undefined;
+  const id = (message as { clickId?: unknown }).clickId;
+  return typeof id === 'string' && id.length > 0 && id.length <= 64 ? id : undefined;
+}
+
+function withoutClickId(message: unknown): unknown {
+  const rest = { ...(message as Record<string, unknown>) };
+  delete rest.clickId;
+  return rest;
 }
 
 function isReadyMessage(message: unknown): boolean {

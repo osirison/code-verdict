@@ -59,7 +59,7 @@ export class TuningPanel {
     // falls back to setHtml on its own once `ready` is reset, so no separate
     // path is needed).
     route.onReload(() => this.render());
-    route.onMessage((message) => void this.onMessage(message as TuningMessage));
+    route.onMessage((message) => this.onMessage(message as TuningMessage));
   }
 
   private state() {

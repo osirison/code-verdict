@@ -117,7 +117,7 @@ export class PostedReviewsPanel {
     // so a plain re-render (falling back to setHtml since readiness was
     // just reset) is enough — no need to hit the network again.
     route.onReload(() => this.render());
-    route.onMessage((message) => void this.onMessage(message as PostedMessage));
+    route.onMessage((message) => this.onMessage(message as PostedMessage));
   }
 
   private visibleRows(): PostedRow[] {
