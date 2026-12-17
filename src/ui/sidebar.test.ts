@@ -43,11 +43,25 @@ const view = vi.hoisted(() => ({
   messageHandler: undefined as ((message: unknown) => void) | undefined,
 }));
 
+/** C68: VS Code's own progress on the sidebar view, and the browser, as the tests below hold them open. */
+const host = vi.hoisted(() => ({
+  progress: { calls: [] as Array<Record<string, unknown>>, open: 0 },
+  openExternal: undefined as undefined | (() => Promise<boolean>),
+}));
+
 vi.mock('vscode', () => ({
   Uri: {
     // Only ever passed to `webview.asWebviewUri`, which the fake view below
     // leaves undefined — the return value here is never dereferenced.
     joinPath: (...segments: unknown[]) => segments,
+    parse: (value: string) => ({ toString: () => value }),
+  },
+  window: {
+    withProgress: (options: Record<string, unknown>, task: () => Promise<unknown>) => {
+      host.progress.calls.push(options);
+      host.progress.open += 1;
+      return Promise.resolve(task()).finally(() => { host.progress.open -= 1; });
+    },
   },
   // changesetDetectionOptions (changesetOptions.ts) reads settings through
   // this on every data-path render() — needed even though this file never
@@ -56,7 +70,7 @@ vi.mock('vscode', () => ({
     getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }),
   },
   commands: { executeCommand: vi.fn(() => Promise.resolve(undefined)) },
-  env: { openExternal: vi.fn() },
+  env: { openExternal: () => (host.openExternal ? host.openExternal() : Promise.resolve(true)) },
 }));
 
 vi.mock('../app/connections', () => ({
@@ -204,6 +218,8 @@ beforeEach(() => {
   view.assignedOptions = undefined;
   view.postMessage.mockClear();
   view.messageHandler = undefined;
+  host.progress = { calls: [], open: 0 };
+  host.openExternal = undefined;
 });
 
 afterEach(() => clearProviders());
@@ -475,5 +491,199 @@ describe('a stale result arriving late never overwrites a newer one', () => {
     // The late result is still held for pod A itself — discarded from the
     // screen, not from the store.
     expect(appStore.peek('platform')?.changeRequests[0]?.title).toBe('Add per-tenant rate limiting');
+  });
+});
+
+/**
+ * Sidebar clicks answer at once and always end (C68). The page marks the clicked
+ * control in the same frame; the host holds the busy keys and renders them into
+ * every document it assigns, because a data landing reassigns the whole page and
+ * wipes anything only the page knew. VS Code's progress bar on the view runs for
+ * the clicks that wait on something. The reply is held open with a deferred
+ * promise: the feedback must be up before it lands and gone after.
+ */
+describe('sidebar clicks answer at once and always end (C68)', () => {
+  const SIDEBAR_VIEW = { location: { viewId: 'codeVerdict.sidebar' } };
+
+  function gatewayPod(): Pod {
+    return { ...pod(), id: 'gateway', name: 'Gateway squad', sources: [{ kind: 'repository', repoId: 'acme/gateway' }], repos: [{ id: 'acme/gateway', path: 'acme/gateway', name: 'gateway' }] };
+  }
+
+  async function makeTwoPodSidebar(options: { setActive?: (podId: string) => Promise<void>; upToDateMs?: number } = {}) {
+    const { VerdictSidebarProvider } = await import('./sidebar.js');
+    const { AppStore } = await import('../app/appStore.js');
+    const podA = pod();
+    const podB = gatewayPod();
+    const pods = { active: podA, setActiveCalls: 0 };
+    const podStore = {
+      get activePod() { return pods.active; },
+      list: () => [podA, podB],
+      setActive: async (podId: string) => {
+        pods.setActiveCalls += 1;
+        await options.setActive?.(podId);
+        pods.active = podId === podB.id ? podB : podA;
+      },
+    } as unknown as PodStore;
+    const appStore = new AppStore({
+      podStore,
+      secrets: {} as never,
+      reviewHistory: { list: () => [] } as never,
+      baseSeconds: () => 60,
+      now: () => 1_000_000,
+    });
+    const sidebar = new VerdictSidebarProvider(podStore, {
+      appStore,
+      extensionUri: {} as never,
+      globalState: { get: () => undefined, update: () => Promise.resolve() } as never,
+      openCr: () => undefined,
+      upToDateMs: options.upToDateMs ?? 20,
+    } as never);
+    sidebar.resolveWebviewView(fakeWebviewView() as never);
+    return { sidebar, pods };
+  }
+
+  /** The page armed and idle: every test below starts from a painted, ready sidebar. */
+  async function readySidebar(options: Parameters<typeof makeTwoPodSidebar>[0] = {}) {
+    const made = await makeTwoPodSidebar(options);
+    await flush();
+    view.messageHandler?.({ type: 'verdictReady' });
+    view.postMessage.mockClear();
+    return made;
+  }
+
+  function posted(type: string): Array<Record<string, unknown>> {
+    return view.postMessage.mock.calls
+      .map((call) => call[0] as Record<string, unknown>)
+      .filter((message) => message.type === type);
+  }
+
+  it('a pod switch shows progress on the view, keeps its busy mark through a data landing, and ends with the switch', async () => {
+    let finish!: () => void;
+    const { sidebar } = await readySidebar({ setActive: () => new Promise<void>((resolve) => { finish = resolve; }) });
+
+    view.messageHandler?.({ type: 'selectPod', podId: 'gateway', busyKey: 'pod:gateway' });
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+    expect(host.progress.calls).toEqual([SIDEBAR_VIEW]);
+    expect(host.progress.open).toBe(1);
+
+    // A data landing assigns the whole document again: the mark must be in it.
+    sidebar.setSetup(undefined);
+    await flush();
+    expect(view.html).toMatch(/data-busy="[^"]*pod:gateway/);
+
+    finish();
+    await flush();
+    expect(host.progress.open).toBe(0);
+    expect(view.html).not.toContain('data-busy=');
+  });
+
+  it('a second click on a busy control is ignored', async () => {
+    let finish!: () => void;
+    const { pods } = await readySidebar({ setActive: () => new Promise<void>((resolve) => { finish = resolve; }) });
+
+    view.messageHandler?.({ type: 'selectPod', podId: 'gateway', busyKey: 'pod:gateway' });
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+    view.messageHandler?.({ type: 'selectPod', podId: 'gateway', busyKey: 'pod:gateway' });
+    await flush();
+    expect(pods.setActiveCalls).toBe(1);
+
+    finish();
+    await flush();
+  });
+
+  it('a pod switch names what it waits for before its fetch lands', async () => {
+    await readySidebar();
+    let open!: () => void;
+    world.gate = new Promise<void>((resolve) => { open = resolve; });
+    world.crs = [{ ...changeRequest(), ref: { repoId: 'acme/gateway', number: '9' }, title: 'Harden the gateway timeout' }];
+
+    view.messageHandler?.({ type: 'selectPod', podId: 'gateway', busyKey: 'pod:gateway' });
+    await flush();
+    // The old pod's rows are gone and the list says what it is waiting for.
+    expect(view.html).toContain('Loading pull requests…');
+    expect(view.html).not.toContain('Add per-tenant rate limiting');
+    expect(view.html).not.toContain('Harden the gateway timeout');
+
+    open();
+    await flush();
+    expect(view.html).not.toContain('Loading pull requests…');
+    expect(view.html).toContain('Harden the gateway timeout');
+  });
+
+  it('refresh shows progress and a stage line while it works, and ends without "Up to date" when it found something', async () => {
+    // The first fetch is still on its way when the refresh is clicked.
+    let open!: () => void;
+    world.gate = new Promise<void>((resolve) => { open = resolve; });
+    await makeTwoPodSidebar();
+    await flush();
+
+    view.messageHandler?.({ type: 'refresh', busyKey: 'refresh' });
+    await flush();
+    expect(host.progress.calls).toEqual([SIDEBAR_VIEW]);
+    expect(host.progress.open).toBe(1);
+    expect(view.html).toContain('Checking for updates…');
+
+    open();
+    await flush();
+    expect(host.progress.open).toBe(0);
+    expect(view.html).not.toContain('Checking for updates…');
+    expect(view.html).not.toContain('Up to date');
+  });
+
+  it('a refresh that finds nothing new answers "Up to date" for a moment, with no extra platform call', async () => {
+    await readySidebar({ upToDateMs: 40 });
+    const callsBefore = { ...world.calls };
+
+    view.messageHandler?.({ type: 'refresh', busyKey: 'refresh' });
+    await flush();
+    expect(view.html).toContain('Up to date');
+
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(view.html).not.toContain('Up to date');
+    expect(host.progress.open).toBe(0);
+    expect(world.calls).toEqual(callsBefore);
+  });
+
+  it('a click that fails shows the failure in the sidebar and ends: busy cleared, progress closed', async () => {
+    await readySidebar({ setActive: () => Promise.reject(new Error('Could not save the pod')) });
+
+    view.messageHandler?.({ type: 'selectPod', podId: 'gateway', busyKey: 'pod:gateway' });
+    await flush();
+
+    expect(view.html).toContain('Could not save the pod');
+    expect(view.html).not.toContain('data-busy=');
+    expect(host.progress.open).toBe(0);
+  });
+
+  it('opening an issue is pressed until the browser answers, and a page that did not open says so', async () => {
+    let land!: (opened: boolean) => void;
+    host.openExternal = () => new Promise<boolean>((resolve) => { land = resolve; });
+    await readySidebar();
+
+    view.messageHandler?.({ type: 'openIssue', webUrl: 'https://example.test/issues/1', busyKey: 'issue:acme/repo#1' });
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+    expect(host.progress.open).toBe(1);
+
+    land(false);
+    await flush();
+    expect(host.progress.open).toBe(0);
+    const regions = posted('verdict:regions').map((message) => (message.regions as Record<string, string>)['sidebar-notice'] ?? '');
+    expect(regions.join(' ')).toContain('Could not open the page');
+    expect(posted('verdict:busy').at(-1)).toEqual({ type: 'verdict:busy', keys: [] });
+  });
+
+  it('opening an issue that opens clears the pressed mark and shows no notice', async () => {
+    let land!: (opened: boolean) => void;
+    host.openExternal = () => new Promise<boolean>((resolve) => { land = resolve; });
+    await readySidebar();
+
+    view.messageHandler?.({ type: 'openIssue', webUrl: 'https://example.test/issues/1', busyKey: 'issue:acme/repo#1' });
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+    land(true);
+    await flush();
+
+    const regions = posted('verdict:regions').map((message) => (message.regions as Record<string, string>)['sidebar-notice'] ?? '');
+    expect(regions.join(' ')).not.toContain('Could not open the page');
+    expect(posted('verdict:busy').at(-1)).toEqual({ type: 'verdict:busy', keys: [] });
   });
 });
