@@ -1072,8 +1072,8 @@ describe('click feedback outside the panel (C68)', () => {
 
 /**
  * The palette's Refresh (C68): window progress while it works, and "Up to date"
- * for a moment when nothing changed. It makes no extra platform call of its own.
- * The pod fetch is held open with a deferred promise.
+ * for a moment when nothing changed. An explicit Refresh always fetches once (C75),
+ * shared by every open screen. The pod fetch is held open with a deferred promise.
  */
 describe('palette Refresh shows progress and answers when nothing changed (C68)', () => {
   const GITHUB = { providerId: 'github', instanceUrl: 'https://github.example' };
@@ -1129,7 +1129,7 @@ describe('palette Refresh shows progress and answers when nothing changed (C68)'
     expect(state.progress.reports).not.toContainEqual({ message: 'Up to date' });
   });
 
-  it('says "Up to date" for a moment when nothing changed, and makes no extra platform call', async () => {
+  it('over fresh held data it fetches once, and says "Up to date" for a moment when nothing changed', async () => {
     const { calls } = await activateWithSidebar();
     await vi.waitFor(() => expect(calls.lists).toBeGreaterThan(0));
     await flushMicrotasks();
@@ -1142,7 +1142,43 @@ describe('palette Refresh shows progress and answers when nothing changed (C68)'
 
     await run;
     expect(state.progress.open).toBe(0);
-    expect(calls.lists).toBe(listsBefore);
+    expect(calls.lists).toBe(listsBefore + 1);
+  });
+
+  it('two palette Refreshes during one fetch cost one fetch', async () => {
+    const { calls } = await activateWithSidebar();
+    await vi.waitFor(() => expect(calls.lists).toBeGreaterThan(0));
+    await flushMicrotasks();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const listsBefore = calls.lists;
+    let open!: () => void;
+    calls.hold = new Promise<void>((resolve) => { open = resolve; });
+
+    const first = runRefresh();
+    const second = runRefresh();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    open();
+    await Promise.all([first, second]);
+
+    expect(calls.lists).toBe(listsBefore + 1);
+  });
+
+  it('a fetch that fails is shown to the person, and the command still ends', async () => {
+    const { calls } = await activateWithSidebar();
+    await vi.waitFor(() => expect(calls.lists).toBeGreaterThan(0));
+    await flushMicrotasks();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    let fail!: (error: Error) => void;
+    calls.hold = new Promise<void>((_resolve, reject) => { fail = reject; });
+
+    const run = runRefresh();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    fail(new Error('offline'));
+    await expect(run).resolves.toBeUndefined();
+
+    expect(state.errorMessages).toEqual(['Verdict: offline']);
+    expect(state.progress.reports).not.toContainEqual({ message: 'Up to date' });
+    expect(state.progress.open).toBe(0);
   });
 
   describe('over a stale copy, with the background fetch still running', () => {
@@ -1201,10 +1237,11 @@ describe('palette Refresh shows progress and answers when nothing changed (C68)'
       expect(state.progress.open).toBe(0);
     });
 
-    it('a failed background fetch ends the refresh without "Up to date" and without throwing', async () => {
+    it('a failed fetch ends the refresh with the failure shown, without "Up to date" and without throwing', async () => {
       const { run, fail } = await staleRefresh();
       fail(new Error('offline'));
       await expect(run).resolves.toBeUndefined();
+      expect(state.errorMessages).toEqual(['Verdict: offline']);
       expect(state.progress.reports).not.toContainEqual({ message: 'Up to date' });
       expect(state.progress.open).toBe(0);
     });
