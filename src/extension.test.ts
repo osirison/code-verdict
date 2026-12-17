@@ -1107,7 +1107,8 @@ describe('palette Refresh shows progress and answers when nothing changed (C68)'
     return { calls };
   }
 
-  async function runRefresh(): Promise<Promise<unknown>> {
+  /** Starts the command and hands back its promise unawaited, so a test can look while it works. */
+  function runRefresh(): Promise<unknown> {
     const handler = state.handlers.get('codeVerdict.refresh');
     if (!handler) throw new Error('codeVerdict.refresh was never registered');
     return Promise.resolve(handler());
@@ -1117,7 +1118,7 @@ describe('palette Refresh shows progress and answers when nothing changed (C68)'
     let open!: () => void;
     await activateWithSidebar(new Promise<void>((resolve) => { open = resolve; }));
 
-    const run = await runRefresh();
+    const run = runRefresh();
     expect(state.progress.calls.at(-1)?.options).toEqual({ location: WINDOW, title: 'Verdict: Checking for updates…' });
     expect(state.progress.open).toBe(1);
 
@@ -1135,7 +1136,7 @@ describe('palette Refresh shows progress and answers when nothing changed (C68)'
     await new Promise((resolve) => setTimeout(resolve, 20));
     const listsBefore = calls.lists;
 
-    const run = await runRefresh();
+    const run = runRefresh();
     await vi.waitFor(() => expect(state.progress.reports).toContainEqual({ message: 'Up to date' }));
     expect(state.progress.open).toBe(1);
 

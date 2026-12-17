@@ -10,7 +10,7 @@ import { deleteTokenIfUnused } from './app/storage';
 import { repoIdsOf } from './app/podQuery';
 import type { Pod, PodSource } from './domain/types';
 import { getProvider, listRealProviders } from './platform/registry';
-import { repoCountOf } from './ui/vocab';
+import { repoCountOf, stageText } from './ui/vocab';
 import { ReviewHistory } from './app/reviewHistory';
 import { ReviewRunStore } from './app/reviewRuns';
 import { ReviewRunManager } from './app/reviewRunManager';
@@ -60,7 +60,7 @@ import { TuningPanel } from './ui/tuning';
 import { AppSurface } from './ui/appSurface';
 import { changesetDetectionOptions } from './ui/changesetOptions';
 import { routeToActiveReviewCommand } from './ui/flowCommands';
-import { lookUp, withNotification } from './ui/outsideFeedback';
+import { lookUp, UP_TO_DATE_MS, withNotification, withWindowProgress } from './ui/outsideFeedback';
 import { pickChangesetMembers } from './ui/changesetPicker';
 import { readPollIntervalSeconds, VerdictNotifier } from './ui/notifier';
 import { removeDeadSettings } from './ui/settingsMigration';
@@ -1168,12 +1168,26 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         );
       }
     },
-    [COMMANDS.refresh]: async () => {
-      sidebar.refresh();
-      await DashboardPanel.refreshIfOpen();
-      ChangesetPanel.refreshIfOpen();
-      TuningPanel.refreshIfOpen();
-    },
+    // Window progress while it works (C68). Refresh reads the shared store, so
+    // inside the freshness window it fetches nothing: when no new data landed
+    // it says "Up to date" for a moment. It makes no platform call of its own.
+    [COMMANDS.refresh]: () => withWindowProgress(`Verdict: ${stageText('checkingForUpdates')}`, async (progress) => {
+      let landed = 0;
+      const watch = appStore.subscribe(() => { landed += 1; });
+      try {
+        const sidebarDone = sidebar.reload();
+        await DashboardPanel.refreshIfOpen();
+        ChangesetPanel.refreshIfOpen();
+        TuningPanel.refreshIfOpen();
+        await sidebarDone;
+      } finally {
+        watch.dispose();
+      }
+      if (landed === 0) {
+        progress.report({ message: stageText('upToDate') });
+        await new Promise((resolve) => setTimeout(resolve, UP_TO_DATE_MS));
+      }
+    }),
     [COMMANDS.signIn]: signIn,
     [COMMANDS.newPod]: signIn,
     [COMMANDS.switchPod]: switchPod,
