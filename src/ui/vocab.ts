@@ -72,7 +72,16 @@ export type StageKey =
   | 'savingDecisions'
   | 'approving'
   | 'thinking'
-  | 'checkingForUpdates';
+  | 'checkingForUpdates'
+  | 'loadingThreads'
+  | 'resolvingThread'
+  | 'reopening'
+  | 'sendingReply'
+  | 'checkingConnection'
+  | 'scanningAgentFolders'
+  | 'clearingCache'
+  | 'lookingUp'
+  | 'saving';
 
 export function stageText(key: StageKey, vocabulary?: Vocabulary): string {
   switch (key) {
@@ -96,6 +105,24 @@ export function stageText(key: StageKey, vocabulary?: Vocabulary): string {
       return 'Thinking…';
     case 'checkingForUpdates':
       return 'Checking for updates…';
+    case 'loadingThreads':
+      return 'Loading threads…';
+    case 'resolvingThread':
+      return 'Resolving the thread…';
+    case 'reopening':
+      return 'Reopening…';
+    case 'sendingReply':
+      return 'Sending reply…';
+    case 'checkingConnection':
+      return 'Checking the connection…';
+    case 'scanningAgentFolders':
+      return 'Scanning agent folders…';
+    case 'clearingCache':
+      return 'Clearing the cache…';
+    case 'lookingUp':
+      return 'Looking up…';
+    case 'saving':
+      return 'Saving…';
     default: {
       const exhaustive: never = key;
       return exhaustive;
