@@ -41,6 +41,7 @@ import { createReviewHarnessFactory, type HarnessRuntimeDeps } from './app/harne
 import { getDebugAuthBypass } from './debugAuth';
 import { setSessionProvider } from './app/connections';
 import { setApiTraceSink } from './app/apiTrace';
+import { setClickTimingSink } from './ui/clickTiming';
 import { getSignInOptions, needsSignInChoice, type SignInOption } from './signInFlow';
 import { createDemoInvestigationSource, registerBuiltInProviders, SAMPLE_DATA_PROVIDER_ID } from './registry';
 import { DashboardPanel } from './ui/dashboard';
@@ -303,6 +304,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     // The sink is module state in `apiTrace.ts` and outlives the channel it
     // points at; drop it with the channel rather than leave a disposed one wired.
     new vscode.Disposable(() => setApiTraceSink(undefined)),
+  );
+
+  // The click timing log (C68): the same shape as the API trace above. The
+  // channel always exists, so it is in the Output picker whether or not the
+  // setting is on; there is deliberately no palette command for it (the
+  // palette is pinned). `=== true` for the same reason as `trace.api`.
+  const timingChannel = vscode.window.createOutputChannel('Verdict: Timing');
+  const applyClickTimingSetting = (): void => {
+    setClickTimingSink(
+      vscode.workspace.getConfiguration('codeVerdict').get<unknown>('trace.timing') === true
+        ? { appendLine: (line: string) => timingChannel.appendLine(line) }
+        : undefined,
+    );
+  };
+  applyClickTimingSetting();
+  context.subscriptions.push(
+    timingChannel,
+    new vscode.Disposable(() => setClickTimingSink(undefined)),
   );
 
   // House style of the API trace channel above: created whether or not there is
@@ -1428,6 +1447,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       // Toggling tracing takes effect on the next request, not the next
       // window: the wrapper reads the sink per call.
       if (event.affectsConfiguration('codeVerdict.trace.api')) applyApiTraceSetting();
+      if (event.affectsConfiguration('codeVerdict.trace.timing')) applyClickTimingSetting();
     }),
     notifier,
   );

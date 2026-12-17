@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import { renderShellDocument } from './appShell';
 import { extractRouteRegions } from './theme';
 import { clickAction, clickActionKey, clickErrorText } from './clickFeedback';
+import { recordPageClick, startHostClick, type HostClickTimer } from './clickTiming';
 import { stageText } from './vocab';
 
 /**
@@ -101,7 +102,9 @@ export class AppSurface {
       onMessage: (handler) => surface.active?.handlers.push(handler),
       stage: (text) => {
         const clickId = route.pendingClicks.at(-1);
-        if (clickId !== undefined) surface.post({ type: 'verdict:stage', clickId, stage: text });
+        if (clickId === undefined) return;
+        surface.clickTimers.get(clickId)?.stage(text);
+        surface.post({ type: 'verdict:stage', clickId, stage: text });
       },
       onLeave: (handler) => surface.active?.leaveHandlers.push(handler),
       onReload: (handler) => surface.active?.reloadHandlers.push(handler),
@@ -204,6 +207,8 @@ export class AppSurface {
    * route in.
    */
   private loadedRouteId?: string;
+  /** Host-side timers for clicks in flight; empty unless `codeVerdict.trace.timing` is on. */
+  private readonly clickTimers = new Map<string, HostClickTimer>();
 
   private constructor() {
     this.panel.webview.onDidReceiveMessage((message: unknown) => this.dispatch(message));
@@ -253,17 +258,27 @@ export class AppSurface {
       return;
     }
     // The page's own duration report: not a click, not for any screen.
-    if (isTimingMessage(message)) return;
+    if (isTimingMessage(message)) {
+      recordPageClick(message);
+      return;
+    }
 
     const route = this.active;
     const clickId = clickIdOf(message);
     const body = clickId === undefined ? message : withoutClickId(message);
     if (clickId !== undefined && route) {
       route.pendingClicks.push(clickId);
+      const key = clickActionKey(route.id, typeOf(body));
+      const timer = startHostClick(key);
+      if (timer) this.clickTimers.set(clickId, timer);
       // The first stage goes out before any handler runs, so the page has
       // the words in hand if the click is still pending 100 ms later.
-      const first = clickAction(clickActionKey(route.id, typeOf(body))).stage;
-      if (first !== undefined) this.post({ type: 'verdict:stage', clickId, stage: stageText(first) });
+      const first = clickAction(key).stage;
+      if (first !== undefined) {
+        const text = stageText(first);
+        timer?.stage(text);
+        this.post({ type: 'verdict:stage', clickId, stage: text });
+      }
     }
 
     let failure: { reason: unknown } | undefined;
@@ -291,6 +306,8 @@ export class AppSurface {
         const pending = route?.pendingClicks;
         const at = pending?.indexOf(clickId) ?? -1;
         if (pending && at >= 0) pending.splice(at, 1);
+        this.clickTimers.get(clickId)?.done(!failure);
+        this.clickTimers.delete(clickId);
         this.post(failure
           ? { type: 'verdict:done', clickId, ok: false, error: clickErrorText(failure.reason) }
           : { type: 'verdict:done', clickId, ok: true });

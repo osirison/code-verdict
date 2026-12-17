@@ -58,6 +58,7 @@ Pick the numbers before you start: [REVIEW-BUDGETS.md](REVIEW-BUDGETS.md).
 | settings | takes effect |
 | --- | --- |
 | `notifications.*`, `trace.api`, `trace.rawPayloads`, `agentLocations`, `showDemoAgent`, `contextUsage.enabled`, `autoAdvance`, `agentVoice`, `changesets.*` | immediately — no reload, no new run |
+| `trace.timing` | immediately — the next click is logged to the "Verdict: Timing" output channel |
 | all `harness.*`, all `agentRun.*` | on the next review you start; a review already running keeps the limits it started with |
 | all `context.*` (the six budget and include settings) | the next time you **open** a review screen — an already-open screen keeps the values it read when it opened |
 | `instanceUrl` | only when you create a new pod |
@@ -585,6 +586,7 @@ Read at the moment you record a verdict, so a change applies to the very next on
 | `autoAdvance` | `src/ui/reviewPanelOptions.ts`, used by both `src/ui/reviewFlow.ts` and `src/ui/changesetReview.ts` |
 | `trace.api` | `src/extension.ts` |
 | `trace.rawPayloads` | `src/app/lmAgent.ts` |
+| `trace.timing` | `src/extension.ts`, `src/ui/clickTiming.ts` (lines written from `src/ui/appSurface.ts`) |
 | the seven removed keys | no reader, ever; swept out of `settings.json` by `src/ui/settingsMigration.ts`, called from `src/extension.ts` at activation |
 
 Every setting above resolves an unusable value to its own declared default. Each is validated by

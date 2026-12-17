@@ -457,7 +457,7 @@ describe('AppSurface answers every click (C68)', () => {
       await handlers.message?.({ type: 'setInstructions', text: 'typed words' });
       await handlers.message?.({ type: 'verdict:clickTiming', action: 'review:run', firstFeedbackMs: 12, doneMs: 90 });
       // The host's own wall clock moves between lines, so the digits are normalized.
-      expect(lines.map((line) => line.slice(13).replace(/ \d+ ms/, ' N ms'))).toEqual([
+      expect(lines.map((line) => (line.includes(' host ') ? line.slice(13).replace(/ \d+ ms/, ' N ms') : line.slice(13)))).toEqual([
         'review:run host stage "Preparing the review…" at N ms',
         'review:run host done ok after N ms',
         'review:run page first feedback 12 ms, done 90 ms',

@@ -81,6 +81,11 @@ export function clickActionKey(routeId: string | undefined, messageType: string)
   return messageType === 'appBack' ? 'app:appBack' : `${screenOfRoute(routeId)}:${messageType}`;
 }
 
+/** Whether the table has an entry for this exact key (not inherited ones like `constructor`). */
+export function isClickAction(key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(CLICK_ACTIONS, key);
+}
+
 export function clickAction(key: string): ClickAction {
   return CLICK_ACTIONS[key] ?? DEFAULT_ACTION;
 }
