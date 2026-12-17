@@ -650,8 +650,10 @@ describe('sidebar clicks answer at once and always end (C68)', () => {
     view.messageHandler?.({ type: 'selectPod', podId: 'gateway', busyKey: 'pod:gateway' });
     await flush();
 
-    expect(view.html).toContain('Could not save the pod');
-    expect(view.html).not.toContain('data-busy=');
+    // The page is armed, so the failure arrives as a region patch, not a new document.
+    const notices = posted('verdict:regions').map((message) => (message.regions as Record<string, string>)['sidebar-notice'] ?? '');
+    expect(notices.join(' ')).toContain('Could not save the pod');
+    expect(posted('verdict:busy').at(-1)).toEqual({ type: 'verdict:busy', keys: [] });
     expect(host.progress.open).toBe(0);
   });
 

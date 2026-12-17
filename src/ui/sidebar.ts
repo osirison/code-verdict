@@ -15,6 +15,7 @@ import {
   type SidebarActiveReview,
   type SidebarActiveRun,
   type SidebarMessage,
+  type SidebarNotice,
   type SidebarPendingReview,
   type SidebarSetup,
   type SidebarThreads,
@@ -23,7 +24,10 @@ import {
 import { toSidebarViewState } from './sidebarState';
 import { tryGetProvider } from '../platform/registry';
 import { NEUTRAL_VOCABULARY } from '../platform/provider';
-import { approxDelay, repoCountOf } from './vocab';
+import type { Pod } from '../domain/types';
+import { clickErrorText } from './clickFeedback';
+import { openPage } from './openPage';
+import { approxDelay, repoCountOf, stageText } from './vocab';
 import type { PollPause } from './notifier';
 import type { CodiconAssets } from './theme';
 
@@ -45,8 +49,14 @@ const IDLE_SETUP: SidebarSetup = {
  */
 type SidebarDataState = Pick<
   SidebarViewState,
-  'vocabulary' | 'podName' | 'podMeta' | 'pods' | 'mergeRequests' | 'issues' | 'waitingOnYou' | 'changesets'
+  'vocabulary' | 'podName' | 'podMeta' | 'pods' | 'mergeRequests' | 'issues' | 'waitingOnYou' | 'changesets' | 'listLoading'
 >;
+
+/** The sidebar view's id in `package.json`: VS Code's progress bar for sidebar work runs on it. */
+const SIDEBAR_VIEW_ID = 'codeVerdict.sidebar';
+
+/** How long "Up to date" stays up after a refresh that found nothing new (C68). */
+const UP_TO_DATE_MS = 700;
 
 /** Seeded before the first fetch even starts, so a patch racing that window
  * has a defined base rather than nothing to patch onto. */
@@ -81,6 +91,8 @@ export interface VerdictSidebarDeps {
   cancelRun?: (key: string) => void;
   useDemoPod?: () => void;
   onPodChanged?: () => void;
+  /** How long "Up to date" stays up after a refresh that found nothing new; default 700 ms. */
+  upToDateMs?: number;
 }
 
 export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
@@ -103,6 +115,17 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
   private activeRuns: SidebarActiveRun[] = [];
   /** The data path's last result — see `SidebarDataState`. */
   private podState: SidebarDataState = NO_POD_STATE;
+  /**
+   * Controls whose click is still being handled (C68). Held here, not only in
+   * the page: a data landing assigns the whole document again and wipes page
+   * state, so every paint renders these into the document, and the page is
+   * told when one ends. A second click on a key in this set is ignored.
+   */
+  private readonly busy = new Set<string>();
+  /** The line under the header: a stage while a click works, "Up to date", or a failure. */
+  private notice?: SidebarNotice;
+  /** The notice changed since the page last got it; `settled()` sends it. */
+  private noticeUnsent = false;
 
   constructor(
     private readonly podStore: PodStore,
@@ -120,6 +143,11 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
 
   refresh(): void {
     void this.render();
+  }
+
+  /** `refresh()` for a caller that shows progress while it works: settles when the sidebar has repainted. */
+  reload(): Promise<void> {
+    return this.render();
   }
 
   setActiveReview(review?: SidebarActiveReview): void {
@@ -226,6 +254,8 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
       activeRoute: this.activeRoute,
       activeRuns: this.activeRuns,
       codicons: this.codicons(webview),
+      busyKeys: [...this.busy],
+      notice: this.notice,
     };
   }
 
@@ -310,6 +340,16 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
       // issues nothing — and a stale entry revalidates behind the paint,
       // the constructor's subscription repainting if it changed anything.
       const read = this.deps.appStore.read(pod);
+      if (!read.data) {
+        // Nothing held for this pod (a first paint, or a pod switch): the old
+        // rows go and the list names what it waits for (C68), instead of the
+        // previous pod's rows standing in for the whole fetch.
+        const vocabulary = tryGetProvider(pod.providerId)?.vocabulary ?? NEUTRAL_VOCABULARY;
+        this.paint(view, {
+          ...this.podShell(pod, repoCountOf(vocabulary, repoIdsOf(pod).length), vocabulary),
+          listLoading: stageText('loadingChangeRequests', vocabulary),
+        });
+      }
       const data = read.data ?? (await read.fetch!);
       if (seq !== this.refreshSeq || this.view !== view) return;
       this.applyPodData(data);
@@ -318,37 +358,121 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
       // Looked up without throwing: this is the error path, and a pod naming
       // an unregistered provider must be reported here, not crash the handler.
       const provider = tryGetProvider(pod.providerId);
-      this.paint(view, {
-        vocabulary: provider?.vocabulary ?? NEUTRAL_VOCABULARY,
-        podName: pod.name,
-        podMeta: provider
+      this.paint(view, this.podShell(
+        pod,
+        provider
           ? `Could not reach ${provider.displayName}`
           : `Provider "${pod.providerId}" is not available`,
-        pods: this.podStore.list().map((candidate) => ({
-          id: candidate.id,
-          name: candidate.name,
-          meta: repoCountOf(
-            tryGetProvider(candidate.providerId)?.vocabulary ?? NEUTRAL_VOCABULARY,
-            repoIdsOf(candidate).length,
-          ),
-          active: candidate.id === pod.id,
-        })),
-        mergeRequests: [],
-        issues: [],
-        waitingOnYou: 0,
-      });
+        provider?.vocabulary ?? NEUTRAL_VOCABULARY,
+      ));
     }
   }
 
+  /** The pod header and switcher with empty lists — the error state, and the placeholder before a fetch. */
+  private podShell(pod: Pod, podMeta: string, vocabulary: SidebarViewState['vocabulary']): SidebarDataState {
+    return {
+      vocabulary,
+      podName: pod.name,
+      podMeta,
+      pods: this.podStore.list().map((candidate) => ({
+        id: candidate.id,
+        name: candidate.name,
+        meta: repoCountOf(
+          tryGetProvider(candidate.providerId)?.vocabulary ?? NEUTRAL_VOCABULARY,
+          repoIdsOf(candidate).length,
+        ),
+        active: candidate.id === pod.id,
+      })),
+      mergeRequests: [],
+      issues: [],
+      waitingOnYou: 0,
+    };
+  }
+
+  /**
+   * One click (C68): the control is held busy until its handler settles, a
+   * second click on it meanwhile is ignored, and a failure is shown in the
+   * sidebar instead of going nowhere. Never rejects.
+   */
   private async onMessage(message: SidebarMessage): Promise<void> {
+    const key = typeof message.busyKey === 'string' && message.busyKey !== '' ? message.busyKey : undefined;
+    if (key && this.busy.has(key)) return;
+    if (key) this.busy.add(key);
+    // The last click's failure has been read by now.
+    if (this.notice?.error) this.setNotice(undefined, false);
+    try {
+      await this.handle(message);
+    } catch (error) {
+      this.setNotice({ text: clickErrorText(error), error: true }, false);
+    } finally {
+      if (key) this.busy.delete(key);
+      this.settled();
+    }
+  }
+
+  /**
+   * A click ended: repaint the notice if it changed and tell the page which
+   * controls are still busy. A page that has not armed yet gets the whole
+   * document instead, which carries the same state.
+   */
+  private settled(): void {
+    const view = this.view;
+    if (!view) return;
+    if (!this.ready) {
+      this.noticeUnsent = false;
+      this.paint(view, this.podState);
+      return;
+    }
+    if (this.noticeUnsent) {
+      this.noticeUnsent = false;
+      this.patch();
+    }
+    void view.webview.postMessage({ type: 'verdict:busy', keys: [...this.busy] });
+  }
+
+  /** `sendNow: false` leaves the repaint to `settled()`, which runs when the click ends. */
+  private setNotice(notice: SidebarNotice | undefined, sendNow = true): void {
+    this.notice = notice;
+    if (sendNow) this.patch();
+    else this.noticeUnsent = true;
+  }
+
+  /** VS Code's own progress bar on the sidebar view, for the clicks that wait on something. */
+  private withViewProgress<T>(work: () => Promise<T>): Promise<T> {
+    return Promise.resolve(vscode.window.withProgress({ location: { viewId: SIDEBAR_VIEW_ID } }, () => work()));
+  }
+
+  /**
+   * Refresh reads the shared store: inside its freshness window that fetches
+   * nothing and repaints the same data. So it says what it is doing, and when
+   * nothing changed it says "Up to date" for a moment. It adds no platform call.
+   */
+  private async refreshWithFeedback(): Promise<void> {
+    this.setNotice({ text: stageText('checkingForUpdates'), error: false });
+    try {
+      const before = JSON.stringify(this.podState);
+      await this.render();
+      if (JSON.stringify(this.podState) === before && this.view) {
+        this.setNotice({ text: stageText('upToDate'), error: false });
+        await new Promise((resolve) => setTimeout(resolve, this.deps.upToDateMs ?? UP_TO_DATE_MS));
+      }
+    } finally {
+      // The stage or "Up to date" line is over; `settled()` repaints it away.
+      this.setNotice(undefined, false);
+    }
+  }
+
+  private async handle(message: SidebarMessage): Promise<void> {
     switch (message.type) {
       case 'refresh':
-        await this.render();
+        await this.withViewProgress(() => this.refreshWithFeedback());
         break;
       case 'selectPod':
-        await this.podStore.setActive(message.podId);
-        this.deps.onPodChanged?.();
-        await this.render();
+        await this.withViewProgress(async () => {
+          await this.podStore.setActive(message.podId);
+          this.deps.onPodChanged?.();
+          await this.render();
+        });
         break;
       case 'deletePod':
         // Straight to the command rather than PodStore.remove here — the modal
@@ -398,7 +522,8 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
       case 'openIssue':
         // Web page, not an in-editor view (issue #40) — that needs a
         // `getWorkItem` provider capability no provider declares yet.
-        void vscode.env.openExternal(vscode.Uri.parse(message.webUrl));
+        // Pressed until VS Code answers; a page that did not open says so (C68).
+        await this.withViewProgress(() => openPage(message.webUrl));
         break;
     }
   }

@@ -82,6 +82,7 @@ export type StageKey =
   | 'clearingCache'
   | 'lookingUp'
   | 'saving'
+  | 'upToDate'
   | 'couldNotOpenPage';
 
 export function stageText(key: StageKey, vocabulary?: Vocabulary): string {
@@ -124,6 +125,9 @@ export function stageText(key: StageKey, vocabulary?: Vocabulary): string {
       return 'Looking up…';
     case 'saving':
       return 'Saving…';
+    // What a refresh that found nothing new says for a moment before it is done.
+    case 'upToDate':
+      return 'Up to date';
     // Not a stage but the answer when the browser did not open a link; kept
     // here so every click's wording lives in one place.
     case 'couldNotOpenPage':
