@@ -34,6 +34,19 @@ describe('the profile table', () => {
     }
   });
 
+  it('the table typed into the codeVerdict.profile description in package.json matches PROFILE_TABLE, row by row', () => {
+    const description = String(properties['codeVerdict.profile']?.markdownDescription);
+    const rows = new Map<string, string[]>();
+    for (const line of description.split('\n')) {
+      const match = /^\| `harness\.(\w+)` \| (.+) \|$/.exec(line);
+      if (match?.[1] !== undefined && match[2] !== undefined) rows.set(match[1], match[2].split('|').map((cell) => cell.trim()));
+    }
+    expect([...rows.keys()].sort()).toEqual([...PROFILED_SETTING_KEYS].sort());
+    for (const row of PROFILE_TABLE) {
+      expect(rows.get(row.settingKey), row.settingKey).toEqual([String(row.quick), String(row.standard), String(row.thorough)]);
+    }
+  });
+
   it('Standard also equals the code defaults the policy falls back to', () => {
     const standard = profileValues('standard');
     expect(normalizeHarnessPolicy({
