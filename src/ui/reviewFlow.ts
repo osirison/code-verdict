@@ -8,6 +8,7 @@ import * as crypto from 'node:crypto';
 import * as vscode from 'vscode';
 import { COMMANDS } from '../commands';
 import { toScmError } from '../platform/errors';
+import { stageText } from './vocab';
 import { connectionForPod } from '../app/connections';
 import type { AgentDescriptor, ModelDescriptor } from '../app/agents';
 import { BUILTIN_AGENT_DESCRIPTOR, DEMO_AGENT_DESCRIPTOR } from '../app/agents';
@@ -925,6 +926,7 @@ export class ReviewFlowPanel {
       // empty id there selects an arbitrary model rather than failing, because
       // `selectChatModels({vendor: undefined, family: undefined})` matches
       // everything.
+      this.route.stage(stageText('checkingModel'));
       let stillThere: ModelDescriptor[];
       try {
         stillThere = await discoverModels();
@@ -1245,7 +1247,8 @@ export class ReviewFlowPanel {
           (instructions) => this.resolveInstructionReferences(instructions, targetIsCurrent),
         );
         if (!targetIsCurrent()) return;
-        void this.run();
+        // Awaited, so the click's done (C68) waits for the Running screen.
+        await this.run();
         return;
       }
       case 'resumeFromCheckpoint': {
@@ -1277,7 +1280,7 @@ export class ReviewFlowPanel {
           (instructions) => this.resolveInstructionReferences(instructions, targetIsCurrent),
         );
         if (!targetIsCurrent()) return;
-        void this.run(true);
+        await this.run(true);
         return;
       }
       case 'cancel':
@@ -1304,7 +1307,7 @@ export class ReviewFlowPanel {
         this.deps.runs.resume(this.runKey());
         return;
       case 'retryRun':
-        void this.run();
+        await this.run();
         return;
       case 'retryLoad':
         // The load-failure screen's only way out (#39). load() resets every
@@ -1466,7 +1469,7 @@ export class ReviewFlowPanel {
         break;
       }
       case 'rerun':
-        void this.run();
+        await this.run();
         return;
       case 'generateSummary':
         if (!this.review || !allDecided(this.review)) return;
@@ -1491,7 +1494,8 @@ export class ReviewFlowPanel {
         break;
       case 'submit':
       case 'retrySubmit':
-        void this.submit();
+        // Resolves when the Submitting screen shows; the posting carries on.
+        await this.submitShown();
         return;
       case 'copyMarkdown':
         await vscode.env.clipboard.writeText(composeSummaryBody(
@@ -1673,6 +1677,38 @@ export class ReviewFlowPanel {
   /** How many comments have actually posted, across every attempt. */
   private postedCount = 0;
 
+  private submitShownHook?: () => void;
+
+  private markSubmitShown(): void {
+    const hook = this.submitShownHook;
+    this.submitShownHook = undefined;
+    hook?.();
+  }
+
+  /**
+   * What the click's handler awaits (C68): resolves when the Submitting screen
+   * shows — or when `submit()` ends early (its guards, a failed flush) —
+   * while the posting itself carries on, with its own progress, error handling
+   * and the `submitting` guard (#42) untouched. A failure after the screen
+   * showed reaches the reviewer the way `onMessage` reports one.
+   */
+  private async submitShown(): Promise<void> {
+    let shown!: () => void;
+    const reached = new Promise<void>((resolve) => { shown = resolve; });
+    this.submitShownHook = shown;
+    let reachedYet = false;
+    void reached.then(() => { reachedYet = true; });
+    const posting = this.submit();
+    posting.catch((e: unknown) => {
+      if (reachedYet) void vscode.window.showErrorMessage(`Verdict: ${toScmError(e).message}`);
+    });
+    try {
+      await Promise.race([reached, posting]);
+    } finally {
+      this.submitShownHook = undefined;
+    }
+  }
+
   private async submit(): Promise<void> {
     if (!this.review || !this.diff) return;
     // Palette-invoked submits must obey the same gate as the button: a
@@ -1693,6 +1729,7 @@ export class ReviewFlowPanel {
     await this.draftWriter.flush();
     this.screen = 'submitting';
     this.render();
+    this.markSubmitShown();
     const pod = this.pod();
     const provider = getProvider(pod.providerId);
     const { drafts, withheld } = composition;

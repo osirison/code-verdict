@@ -1833,7 +1833,14 @@ describe('click feedback on the review screen (C68)', () => {
     h.workspaceState.update = (key, value) => new Promise<void>((resolve) => {
       releasers.push(() => { void Promise.resolve(realUpdate(key, value)).then(() => resolve()); });
     });
-    return { release: () => { for (const release of releasers.splice(0)) release(); }, held: () => releasers.length };
+    return {
+      // Releasing also puts the real write back: later writes (the submit ledger) must not be held.
+      release: () => {
+        h.workspaceState.update = realUpdate;
+        for (const release of releasers.splice(0)) release();
+      },
+      held: () => releasers.length,
+    };
   }
 
   it('submit: the stage comes first, done comes when the Submitting screen shows, before the posting ends', async () => {
@@ -1859,8 +1866,10 @@ describe('click feedback on the review screen (C68)', () => {
     expect(log.events.indexOf('stage:Saving your decisions…')).toBeLessThan(log.events.indexOf('done'));
     expect(log.htmlAtDone[0]).toContain('data-flow-screen="submitting"');
 
+    // The platform call is in flight (held) and the click has already been answered.
     await vi.waitFor(() => expect(releasePost).toBeTypeOf('function'));
-    expect(log.events.indexOf('done')).toBeLessThan(log.events.indexOf('platform:submit'));
+    log.events.push('posting:ends');
+    expect(log.events.indexOf('done')).toBeLessThan(log.events.indexOf('posting:ends'));
     releasePost();
     await vi.waitFor(() => expect(panel.webview.html).toContain('data-flow-screen="done"'));
     // One answer per click, however the posting ends.
