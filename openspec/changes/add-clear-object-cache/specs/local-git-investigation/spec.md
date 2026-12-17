@@ -38,7 +38,7 @@ The Settings screen SHALL offer a "Clear cache" action that removes every cached
 
 - **WHEN** removing a cached repository's folder fails and the folder is still there
 - **THEN** the result counts it as not removed
-- **AND** the folder keeps a record of this extension that names no commits, so a later clear or eviction can still find and remove it
+- **AND** the folder keeps a record of this extension, written back naming no commits if the failed delete had removed it, so a later clear or eviction can still find and remove it
 
 #### Scenario: Nothing to clear, or a second request while one runs
 

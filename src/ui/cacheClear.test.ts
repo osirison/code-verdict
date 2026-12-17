@@ -84,11 +84,14 @@ describe('the confirm', () => {
     );
     const first = clearCacheAfterConfirm(() => CACHE, () => undefined);
 
-    const second = await clearCacheAfterConfirm(() => CACHE, () => undefined);
-    expect(second).toEqual({ confirmed: false });
-    expect(ui.warn).toHaveBeenCalledTimes(1);
-
-    answer(undefined);
+    // Released in finally: a failed assertion must not leave the guard held for the tests after it.
+    try {
+      const second = await clearCacheAfterConfirm(() => CACHE, () => undefined);
+      expect(second).toEqual({ confirmed: false });
+      expect(ui.warn).toHaveBeenCalledTimes(1);
+    } finally {
+      answer(undefined);
+    }
     expect(await first).toEqual({ confirmed: false });
 
     ui.warn.mockResolvedValue(undefined);

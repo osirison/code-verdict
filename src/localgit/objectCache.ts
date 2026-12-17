@@ -654,9 +654,12 @@ type EntryRemoval = 'removed' | 'locked' | 'leased' | 'failed' | 'gone';
  * a record, so one that failed to delete (a permission error, a file another
  * program holds open) would be invisible to every later clear and eviction, and
  * would never be freed. So when the directory delete throws and the directory is
- * still there, a fresh record is written back while the lock is still held. It
- * names no commits: whatever the failed delete left of the store is not to be
- * trusted to answer for any of them, and the next acquisition fetches again.
+ * still there and has lost its record, a fresh record is written back while the
+ * lock is still held. It names no commits: whatever the failed delete left of
+ * the store is not to be trusted to answer for any of them. A later clear or
+ * eviction frees it; the next acquisition rebuilds the store if it still carries
+ * its marker, and otherwise refuses it as not ours until it is freed. A record
+ * that survived (the first delete was the one that failed) is left as it is.
  *
  * `gone` is an entry that vanished between the scan and the lock (another
  * window, or the eviction after a fetch): nothing to remove and nothing failed.
@@ -679,7 +682,7 @@ async function evictEntry(candidate: EvictionCandidate, policy: LocalGitPolicy, 
       rmSync(candidate.paths.directory, { recursive: true, force: true });
       return 'removed';
     } catch {
-      if (existsSync(candidate.paths.directory)) {
+      if (existsSync(candidate.paths.directory) && readCacheEntryMetadata(candidate.paths) === undefined) {
         writeCacheEntryMetadata(candidate.paths, {
           identity: candidate.metadata.identity,
           lastUsedAtMs: candidate.metadata.lastUsedAtMs,

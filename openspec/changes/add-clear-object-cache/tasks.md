@@ -5,7 +5,7 @@
 - [x] 1.3 `clearObjectCache(root, policy)`: refuse a linked cache folder (`rootIsLink`) or one that is not a readable folder (`unreadable`), treat a missing one as empty without creating it, then clear entries one after another through the same lock, lease re-check and delete as eviction. Report removed, in use, failed, left alone and bytes freed.
 - [x] 1.4 Tests: everything of ours removed with the freed bytes; a leased entry kept; a locked entry kept; folders that are not ours left; missing cache folder; a file beside the cache folder survives; a linked entry, linked cache folder and linked `leases` folder not followed by a clear or by eviction; a failed delete counted as failed.
 - [x] 1.5 Tests with real git: a clear then an acquisition fetches again; a clear during a running review keeps that review's commits readable.
-- [x] 1.6 A folder delete that throws while the folder is still there writes a record back under the lock (same identity and last use, no commits, size re-measured), so a later clear or eviction still finds it. An entry that vanished between the scan and the lock is `gone`: the clear counts it as nothing, eviction as kept, as before. Tests for both.
+- [x] 1.6 A folder delete that throws while the folder is still there and its record is gone writes a record back under the lock (same identity and last use, no commits, size re-measured), so a later clear or eviction still finds it. An entry that vanished between the scan and the lock is `gone`: the clear counts it as nothing, eviction as kept, as before. Tests for both.
 - [x] 1.7 One clear at a time per window, across Settings screens: a second call while the first one's confirm or work is running is ignored. Test.
 
 ## 2. Settings

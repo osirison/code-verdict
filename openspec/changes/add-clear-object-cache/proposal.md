@@ -30,8 +30,8 @@ eviction that runs at every start and after every fetch.
   too. The clear also refuses a cache folder that is itself a link, and treats a missing one as
   empty without creating it.
 - A folder delete that fails partway (a permission error, a file another program holds open)
-  writes the entry's record back while the lock is still held, naming no commits, so a later
-  clear or eviction can still find and free it. Before, the record went first and the folder was
+  writes the entry's record back while the lock is still held, naming no commits, if the record
+  is gone, so a later clear or eviction can still find and free it. Before, the record went first and the folder was
   left with none, invisible to every later pass. This changes automatic eviction too.
 - An entry that vanishes between the scan and the lock (another window, or the eviction after a
   fetch) is not counted as a failed delete.
