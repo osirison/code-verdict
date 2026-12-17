@@ -587,8 +587,9 @@ It asks first, in a dialog, and clears only when you press "Clear cache" there.
 - **The size is approximate.** It adds up the sizes of the files removed, which is not the same as
   the disk blocks they occupied, so the message says "Freed about".
 - **After a clear,** the next review of a repository downloads what it needs again.
-- Anything in the cache folder that is a link, or that the extension did not create, is left alone
-  and mentioned in the message, and a cache folder that is itself a link is not cleared at all.
+- Anything in the cache folder that is a link, or that the extension did not create, is left alone.
+  The message mentions only a folder named like a cache entry that it could not identify, and a
+  cache folder that is itself a link is not cleared at all.
 
 ---
 

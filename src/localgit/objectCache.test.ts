@@ -612,6 +612,39 @@ describe('the cache on disk', () => {
       }
       expect(existsSync(entry.directory)).toBe(true);
     });
+
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('writes the record back when the folder could not be deleted, so a later clear still finds it', async () => {
+      const entry = plantEntry(IDENTITY, { lastUsedAtMs: 1_234, bytes: 64, commits: ['a'.repeat(40)] });
+      chmodSync(root, 0o500);
+      try {
+        await clearObjectCache(root, policy);
+      } finally {
+        chmodSync(root, 0o700);
+      }
+      const record = readCacheEntryMetadata(entry);
+      expect(record).toBeDefined();
+      expect(record?.identity).toEqual(IDENTITY);
+      expect(record?.lastUsedAtMs).toBe(1_234);
+      expect(record?.commits).toEqual([]);
+
+      const second = await clearObjectCache(root, policy);
+      expect(second).toMatchObject({ removed: 1, failed: 0, leftAlone: 0 });
+      expect(existsSync(entry.directory)).toBe(false);
+    });
+
+    it('does not call an entry that vanished before its lock a failure', async () => {
+      const entry = plantEntry(IDENTITY, { lastUsedAtMs: 1_000, bytes: 64 });
+      let calls = 0;
+      // The clock is first read inside the lock attempt, after the scan: the
+      // folder disappears there, as it does when another window removes it.
+      const now = () => {
+        calls += 1;
+        if (calls === 1) rmSync(entry.directory, { recursive: true, force: true });
+        return 2_000;
+      };
+      const outcome = await clearObjectCache(root, policy, { now });
+      expect(outcome).toEqual({ removed: 0, inUse: 0, failed: 0, leftAlone: 0, bytesFreed: 0 });
+    });
   });
 });
 

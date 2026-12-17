@@ -83,11 +83,22 @@ export type CacheClearResult = { readonly confirmed: false } | { readonly confir
  * once, after the answer and before the work, so the page can show it.
  */
 export async function clearCacheAfterConfirm(cache: () => ClearableCache, onClearing: () => void): Promise<CacheClearResult> {
-  const choice = await vscode.window.showWarningMessage(CLEAR_CACHE_TITLE, { modal: true, detail: CLEAR_CACHE_DETAIL }, CLEAR_BUTTON);
-  if (choice !== CLEAR_BUTTON) return { confirmed: false };
-  onClearing();
-  // Asked for only now: a dismissed modal must not build the cache.
-  const target = cache();
-  const outcome = await clearObjectCache(target.root, target.policy);
-  return { confirmed: true, line: describeClearOutcome(outcome) };
+  // One at a time in this window, across Settings screens: a second clear from a
+  // screen that was closed and reopened would otherwise find the first one's
+  // locks and report those repositories as in use by a review.
+  if (clearInFlight) return { confirmed: false };
+  clearInFlight = true;
+  try {
+    const choice = await vscode.window.showWarningMessage(CLEAR_CACHE_TITLE, { modal: true, detail: CLEAR_CACHE_DETAIL }, CLEAR_BUTTON);
+    if (choice !== CLEAR_BUTTON) return { confirmed: false };
+    onClearing();
+    // Asked for only now: a dismissed modal must not build the cache.
+    const target = cache();
+    const outcome = await clearObjectCache(target.root, target.policy);
+    return { confirmed: true, line: describeClearOutcome(outcome) };
+  } finally {
+    clearInFlight = false;
+  }
 }
+
+let clearInFlight = false;

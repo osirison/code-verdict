@@ -631,7 +631,7 @@ function listEntries(root: string): EntryListing {
   return { candidates, leftAlone };
 }
 
-type EntryRemoval = 'removed' | 'locked' | 'leased' | 'failed';
+type EntryRemoval = 'removed' | 'locked' | 'leased' | 'failed' | 'gone';
 
 /**
  * Delete one whole entry, if nothing is using it.
@@ -649,10 +649,29 @@ type EntryRemoval = 'removed' | 'locked' | 'leased' | 'failed';
  * used, and `openCacheRepository` rebuilds whatever is left of the store. The
  * cost is a refetch, and never a store answering for some of its pinned commits
  * and not the others.
+ *
+ * That leftover has to be findable, though: the scan only takes a directory with
+ * a record, so one that failed to delete (a permission error, a file another
+ * program holds open) would be invisible to every later clear and eviction, and
+ * would never be freed. So when the directory delete throws and the directory is
+ * still there, a fresh record is written back while the lock is still held. It
+ * names no commits: whatever the failed delete left of the store is not to be
+ * trusted to answer for any of them, and the next acquisition fetches again.
+ *
+ * `gone` is an entry that vanished between the scan and the lock (another
+ * window, or the eviction after a fetch): nothing to remove and nothing failed.
  */
 async function evictEntry(candidate: EvictionCandidate, policy: LocalGitPolicy, now: () => number): Promise<EntryRemoval> {
   const locked = await acquireCacheLock(candidate.paths, { lockWaitMs: 0, lockStaleMs: policy.lockStaleMs }, { now });
-  if (!locked.ok) return locked.reason === 'busy' ? 'locked' : 'failed';
+  if (!locked.ok) {
+    if (locked.reason === 'busy') return 'locked';
+    try {
+      lstatSync(candidate.paths.directory);
+    } catch (error) {
+      if (errorCode(error) === 'ENOENT') return 'gone';
+    }
+    return 'failed';
+  }
   try {
     if (liveLeaseCount(candidate.paths, policy, { now }) > 0) return 'leased';
     try {
@@ -660,6 +679,14 @@ async function evictEntry(candidate: EvictionCandidate, policy: LocalGitPolicy, 
       rmSync(candidate.paths.directory, { recursive: true, force: true });
       return 'removed';
     } catch {
+      if (existsSync(candidate.paths.directory)) {
+        writeCacheEntryMetadata(candidate.paths, {
+          identity: candidate.metadata.identity,
+          lastUsedAtMs: candidate.metadata.lastUsedAtMs,
+          sizeBytes: directorySizeBytes(candidate.paths.directory),
+          commits: [],
+        });
+      }
       return 'failed';
     }
   } finally {
@@ -779,7 +806,7 @@ export async function clearObjectCache(
       bytesFreed += candidate.sizeBytes;
     } else if (result === 'failed') {
       failed += 1;
-    } else {
+    } else if (result !== 'gone') {
       inUse += 1;
     }
   }

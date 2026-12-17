@@ -74,6 +74,37 @@ describe('the confirm', () => {
     expect(result).toEqual({ confirmed: true, line: 'Freed about 1.5 KB. Removed 3 repositories.' });
   });
 
+  it('ignores a second clear while the first one is still asking or working, and allows one afterwards', async () => {
+    let answer: (value: string | undefined) => void = () => undefined;
+    ui.warn.mockImplementationOnce(
+      () =>
+        new Promise<string | undefined>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const first = clearCacheAfterConfirm(() => CACHE, () => undefined);
+
+    const second = await clearCacheAfterConfirm(() => CACHE, () => undefined);
+    expect(second).toEqual({ confirmed: false });
+    expect(ui.warn).toHaveBeenCalledTimes(1);
+
+    answer(undefined);
+    expect(await first).toEqual({ confirmed: false });
+
+    ui.warn.mockResolvedValue(undefined);
+    await clearCacheAfterConfirm(() => CACHE, () => undefined);
+    expect(ui.warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('frees the guard when the clear throws', async () => {
+    ui.warn.mockResolvedValue(CLEAR_BUTTON);
+    ui.clear.mockRejectedValueOnce(new Error('disk'));
+    await expect(clearCacheAfterConfirm(() => CACHE, () => undefined)).rejects.toThrow('disk');
+    ui.warn.mockResolvedValue(undefined);
+    await clearCacheAfterConfirm(() => CACHE, () => undefined);
+    expect(ui.warn).toHaveBeenCalledTimes(2);
+  });
+
   it('says what it is doing with the single ellipsis character', () => {
     expect(CLEARING_TEXT).toBe('Clearing the cache…');
   });
