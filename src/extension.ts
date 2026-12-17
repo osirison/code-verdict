@@ -11,6 +11,7 @@ import { repoIdsOf } from './app/podQuery';
 import type { Pod, PodSource } from './domain/types';
 import { getProvider, listRealProviders } from './platform/registry';
 import { repoCountOf, stageText, UP_TO_DATE_MS } from './ui/vocab';
+import { clickErrorText } from './ui/clickFeedback';
 import { ReviewHistory } from './app/reviewHistory';
 import { ReviewRunStore } from './app/reviewRuns';
 import { ReviewRunManager } from './app/reviewRunManager';
@@ -638,6 +639,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const flowDeps = {
     podStore,
+    appStore,
     secrets,
     workspaceState: context.workspaceState,
     globalState: context.globalState,
@@ -1168,27 +1170,36 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         );
       }
     },
-    // Window progress while it works (C68). Refresh reads the shared store, so
-    // inside the freshness window it fetches nothing: when no new data landed
-    // it says "Up to date" for a moment. It makes no platform call of its own.
+    // Window progress while it works (C68). An explicit Refresh always fetches
+    // the active pod once (`AppStore.forceRefresh` ignores the freshness window
+    // and joins a fetch already running), shared by every open screen: the
+    // screens repaint held data at once and the store's notification repaints
+    // them when the fetch changed something. When no new data landed it says
+    // "Up to date" for a moment; a failed fetch is shown as an error message.
     [COMMANDS.refresh]: () => withWindowProgress(`Verdict: ${stageText('checkingForUpdates')}`, async (progress) => {
       let landed = 0;
-      let fetchEnded = true;
+      let failure: { error: unknown } | undefined;
       const watch = appStore.subscribe(() => { landed += 1; });
       try {
+        const pod = podStore.activePod;
+        const forced = pod
+          ? appStore.forceRefresh(pod).then(() => undefined, (error: unknown) => { failure = { error }; })
+          : undefined;
         const sidebarDone = sidebar.reload();
         await DashboardPanel.refreshIfOpen();
-        ChangesetPanel.refreshIfOpen();
+        // The explicit Refresh also drops the changeset screen's kept line counts.
+        ChangesetPanel.refreshNow();
         TuningPanel.refreshIfOpen();
         await sidebarDone;
-        // A stale held copy paints at once and revalidates behind the paint:
-        // wait for that fetch before judging, and say nothing if it failed.
-        const pod = podStore.activePod;
-        if (pod) fetchEnded = await appStore.settled(pod.id);
+        await forced;
       } finally {
         watch.dispose();
       }
-      if (landed === 0 && fetchEnded) {
+      if (failure) {
+        void vscode.window.showErrorMessage(`Verdict: ${clickErrorText(failure.error)}`);
+        return;
+      }
+      if (landed === 0) {
         progress.report({ message: stageText('upToDate') });
         await new Promise((resolve) => setTimeout(resolve, UP_TO_DATE_MS));
       }

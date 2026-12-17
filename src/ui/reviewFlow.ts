@@ -17,6 +17,7 @@ import { loadAgentSelection, watchAgentSources } from './agentRefresh';
 import { preferredModelFor, selectionFromPod } from '../app/podSelection';
 import { AgentRunError, assembleReviewPrompt, countPromptTokens, discoverModels, runFollowUpPrompt } from '../app/lmAgent';
 import type { AgentSelectionState } from './agentRefresh';
+import type { AppStore } from '../app/appStore';
 import type { PodStore } from '../app/pods';
 import {
   buildReviewContext,
@@ -120,6 +121,12 @@ const HEAD_POLL_MS = 45_000;
 
 export interface ReviewFlowDeps {
   podStore: PodStore;
+  /**
+   * Optional: when it holds fresh data containing the change request, opening
+   * a review reads the change request and work items from it instead of
+   * listing them again. The diff is always fetched.
+   */
+  appStore?: Pick<AppStore, 'peekFresh'>;
   secrets: SecretStore;
   workspaceState: KeyValueStore;
   globalState: KeyValueStore;
@@ -645,7 +652,15 @@ export class ReviewFlowPanel {
       // if the CR turns out to be gone below, whichever of them rejects must
       // not surface as an unhandled rejection or bury the clearer "no longer
       // open" message with a second, unrelated one.
-      const crsPromise = connection.listOpenChangeRequests([ref.repoId]);
+      // The shared store, only if it already holds this pod's data inside its
+      // freshness window and that data contains this change request: then the
+      // two list calls are skipped. Nothing here can start a store fetch.
+      const snapshot = this.deps.appStore?.peekFresh(pod);
+      const heldCr = snapshot?.changeRequests.find((c) => c.ref.repoId === ref.repoId && c.ref.number === ref.number);
+      const held = heldCr ? snapshot : undefined;
+      let crsPromise = heldCr
+        ? Promise.resolve([structuredClone(heldCr)])
+        : connection.listOpenChangeRequests([ref.repoId]);
       const diffPromise = connection.getChangeRequestDiff(ref);
       const selectionPromise = loadAgentSelection(selectionFromPod(pod), pod);
       // The work items resolve whatever the description links. A review that
@@ -653,9 +668,26 @@ export class ReviewFlowPanel {
       // description alone, so this one degrades to [] instead of rejecting —
       // which also covers the unhandled-rejection concern the two catches
       // above exist for.
-      const workItemsPromise = connection.listWorkItems([ref.repoId]).catch((): WorkItem[] => []);
+      // Held work items span the whole pod; only this repo's belong in the
+      // context, as with the per-repo fetch (a number from another repo must
+      // not resolve a link here).
+      let workItemsPromise = held
+        ? Promise.resolve(held.workItems.filter((item) => item.repoId === ref.repoId))
+        : connection.listWorkItems([ref.repoId]).catch((): WorkItem[] => []);
       diffPromise.catch(() => undefined);
       selectionPromise.catch(() => undefined);
+      if (heldCr) {
+        // The held copy is only good while it matches the live diff. A push
+        // inside the freshness window leaves its head behind the diff's, and a
+        // review built on it would read the branch as having moved when it had
+        // not. Then both lists are fetched live, exactly as without a store.
+        const liveDiff = await diffPromise;
+        if (this.disposed || loadToken !== this.loadSeq) return;
+        if (liveDiff.headSha !== heldCr.headSha) {
+          crsPromise = connection.listOpenChangeRequests([ref.repoId]);
+          workItemsPromise = connection.listWorkItems([ref.repoId]).catch((): WorkItem[] => []);
+        }
+      }
       const crs = await crsPromise;
       if (this.disposed || loadToken !== this.loadSeq) return;
       const cr = crs.find((c) => c.ref.number === ref.number);

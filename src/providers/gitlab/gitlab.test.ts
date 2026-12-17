@@ -209,6 +209,64 @@ describe('CI status join', () => {
   });
 });
 
+describe('listOpenChangeRequests runs the MR list and pipelines calls together', () => {
+  const CONFIG: ConnectionConfig = {
+    instanceUrl: 'https://gitlab.example',
+    credential: { kind: 'token', token: 'glpat-test' },
+  };
+  const isMrList = (url: string) => /\/merge_requests\?/.test(url) && !/\/merge_requests\/\d/.test(url);
+  const isPipelines = (url: string) => /\/pipelines\?/.test(url);
+
+  it('starts the pipelines request before the MR list answers', async () => {
+    const inner = makeFakeGitLabFetch();
+    const started: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const conn = createGitLabProvider(async (url, init) => {
+      if (isMrList(url)) {
+        started.push('mrs');
+        await gate;
+      } else if (isPipelines(url)) {
+        started.push('pipelines');
+      }
+      return inner(url, init);
+    }).connect(CONFIG);
+    const pending = conn.listOpenChangeRequests(['9101']);
+    await new Promise((r) => setTimeout(r, 20));
+    expect([...started].sort()).toEqual(['mrs', 'pipelines']);
+    release();
+    const [cr] = await pending;
+    expect(cr?.ci?.runId).toBe('90412');
+  });
+
+  it.each(['pending', 'rejected'] as const)(
+    'surfaces the MR-list error with a %s pipelines call and no unhandled rejection',
+    async (mode) => {
+      const inner = makeFakeGitLabFetch();
+      const unhandled: unknown[] = [];
+      const onUnhandled = (e: unknown) => unhandled.push(e);
+      process.on('unhandledRejection', onUnhandled);
+      try {
+        const conn = createGitLabProvider(async (url, init) => {
+          if (isMrList(url)) throw new Error('mr list down');
+          if (isPipelines(url)) {
+            if (mode === 'pending') return new Promise(() => undefined);
+            throw new Error('pipelines down');
+          }
+          return inner(url, init);
+        }).connect(CONFIG);
+        await expect(conn.listOpenChangeRequests(['9101'])).rejects.toThrow();
+        await new Promise((r) => setTimeout(r, 20));
+        expect(unhandled).toEqual([]);
+      } finally {
+        process.off('unhandledRejection', onUnhandled);
+      }
+    },
+  );
+});
+
 describe('submitReview against the fake instance', () => {
   const CONFIG: ConnectionConfig = {
     instanceUrl: 'https://gitlab.example',

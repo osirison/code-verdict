@@ -25,7 +25,7 @@ import { DEFAULT_CRITERIA } from '../domain/criteria';
 import type { Review } from '../domain/types';
 import type { ScmProvider } from '../platform/provider';
 import { clearProviders, registerProvider } from '../platform/registry';
-import type { ChangeRequestDiff, ChangeRequestRef, ReviewCommentDraft, ReviewSubmission, SubmitResult } from '../platform/types';
+import type { ChangeRequestDiff, ChangeRequestRef, ReviewCommentDraft, ReviewSubmission, SubmitResult, WorkItem } from '../platform/types';
 import { GITHUB_VOCABULARY } from '../testing/specFixtures';
 import type { ReviewFlowDeps } from './reviewFlow';
 import { VerdictSidebarProvider, VerdictStatusBar } from './sidebar';
@@ -164,6 +164,7 @@ const world = vi.hoisted(() => ({
   /** Every platform call, so triage actions can be asserted to make none. */
   calls: { changeRequests: 0, diffs: 0, workItems: 0, submits: 0 },
   changeRequests: [] as ReturnType<typeof changeRequest>[],
+  workItems: [] as WorkItem[],
   agentSourcesChanged: undefined as (() => void) | undefined,
   loadAgentSelection: vi.fn(),
   discoverModels: vi.fn(),
@@ -186,9 +187,9 @@ vi.mock('../app/connections', () => ({
         // reply is as immediate as it always was.
         return world.diffGate ? world.diffGate.then(() => diffFor(ref)) : Promise.resolve(diffFor(ref));
       },
-      listWorkItems: () => {
+      listWorkItems: (repoIds: readonly string[]) => {
         world.calls.workItems += 1;
-        return Promise.resolve([]);
+        return Promise.resolve(world.workItems.filter((item) => repoIds.includes(item.repoId)));
       },
       // Only the gap-3 propagation test (task 10.1) builds a real `AppStore`
       // for the sidebar to read through — `fetchPodData` calls this too.
@@ -425,6 +426,7 @@ beforeEach(() => {
   statusBarItems.length = 0;
   executeCommand.mockClear();
   world.changeRequests = [changeRequest(), changeRequest(REF_B, 'Change B')];
+  world.workItems = [];
   world.agentSourcesChanged = undefined;
   world.loadAgentSelection.mockReset().mockResolvedValue({
     agents: [BUILTIN_AGENT_DESCRIPTOR],
@@ -1434,6 +1436,7 @@ describe("recording a verdict reaches every screen that shows the review's progr
       baseSeconds: () => 60,
     });
     const sidebarView = { html: '', postMessage: vi.fn() };
+    let sidebarMessageHandler: ((message: unknown) => void) | undefined;
     const sidebar = new VerdictSidebarProvider(podStoreFake, {
       appStore,
       extensionUri: {} as never,
@@ -1449,7 +1452,10 @@ describe("recording a verdict reaches every screen that shows the review's progr
           sidebarView.html = value;
         },
         postMessage: sidebarView.postMessage,
-        onDidReceiveMessage: () => ({ dispose: () => undefined }),
+        onDidReceiveMessage: (handler: (message: unknown) => void) => {
+          sidebarMessageHandler = handler;
+          return { dispose: () => undefined };
+        },
         options: undefined,
         cspSource: 'test:',
         asWebviewUri: undefined,
@@ -1458,6 +1464,16 @@ describe("recording a verdict reaches every screen that shows the review's progr
     } as never);
     // The sidebar's own first pod read (unrelated to the review) lands here.
     await new Promise((resolve) => setTimeout(resolve, 0));
+    // The sidebar no longer reassigns its document while the page arms: updates
+    // are owed until the page posts verdictReady, then go out as one regions
+    // patch. The webview's own script would post this; simulate it.
+    sidebarMessageHandler?.({ type: 'verdictReady' });
+    // What the screen shows is the latest regions patch the page was sent.
+    const sidebarRegions = (): string => {
+      const messages = sidebarView.postMessage.mock.calls.map((call) => call[0] as { type: string; regions?: Record<string, string> });
+      const last = messages.filter((message) => message.type === 'verdict:regions').at(-1);
+      return Object.values(last?.regions ?? {}).join('\n');
+    };
 
     const statusBar = new VerdictStatusBar();
     const verdictSegment = statusBarItems[0] as unknown as { text: string; tooltip: string };
@@ -1470,8 +1486,8 @@ describe("recording a verdict reaches every screen that shows the review's progr
     await h.open();
 
     // Baseline, before any triage: two undecided findings, nothing recorded.
-    expect(sidebarView.html).toContain('0 acc');
-    expect(sidebarView.html).toContain('2 left');
+    expect(sidebarRegions()).toContain('0 acc');
+    expect(sidebarRegions()).toContain('2 left');
     expect(verdictSegment.tooltip).toContain('0 accepted, 0 rejected, 0 skipped');
     expect(verdictSegment.text).toContain('2 left');
 
@@ -1480,9 +1496,9 @@ describe("recording a verdict reaches every screen that shows the review's progr
     // Both screens reflect the actual new counts — not a string ("Verdict",
     // "acc"/"left" labels) that would read the same regardless of which
     // verdict was recorded, but the accepted/undecided numbers themselves.
-    expect(sidebarView.html).toContain('1 acc');
-    expect(sidebarView.html).toContain('1 left');
-    expect(sidebarView.html).toContain('1/2');
+    expect(sidebarRegions()).toContain('1 acc');
+    expect(sidebarRegions()).toContain('1 left');
+    expect(sidebarRegions()).toContain('1/2');
     expect(verdictSegment.tooltip).toContain('1 accepted, 0 rejected, 0 skipped');
     expect(verdictSegment.text).toContain('1 left');
 
@@ -2060,5 +2076,110 @@ describe('click feedback on the review screen (C68)', () => {
     const log = record();
     await h.post({ type: 'setInstructions', text: 'Review #file:a.ts' });
     expect(log.events).toEqual([]);
+  });
+});
+
+// ---- opening a review takes the CR and work items from a fresh shared store ----
+
+describe('opening a review reuses a fresh store instead of listing again', () => {
+  const OTHER_REPO = 'acme/other';
+
+  function workItem(repoId: string, number: string, title: string, updatedAt: string): WorkItem {
+    return {
+      id: `${repoId}#${number}`,
+      repoId,
+      number,
+      title,
+      description: `${title} body`,
+      state: 'open',
+      updatedAt,
+      webUrl: `https://example.test/${repoId}/issues/${number}`,
+    };
+  }
+
+  /** What `runs.trigger` was handed as the review context. */
+  function triggeredContext(h: Harness): unknown {
+    const input = h.runs.trigger.mock.calls[0]?.[0] as { target: { reviewContext?: unknown } };
+    return input.target.reviewContext;
+  }
+
+  async function startRun(h: Harness): Promise<unknown> {
+    h.runs.trigger.mockReturnValue({ key: runKeyForCr(REF), status: 'queued', lifecycle: 'queued' } as RunRecord);
+    void h.post({ type: 'run' });
+    await vi.waitFor(() => expect(h.runs.trigger).toHaveBeenCalled());
+    return triggeredContext(h);
+  }
+
+  function withStore(h: Harness, held: { changeRequests: unknown[]; workItems: WorkItem[] } | undefined) {
+    const peekFresh = vi.fn(() => held);
+    h.deps.appStore = { peekFresh } as unknown as ReviewFlowDeps['appStore'];
+    return peekFresh;
+  }
+
+  it('a fresh store holding the CR means no list call and no work-item call, and the diff is still fetched once', async () => {
+    const h = await harness();
+    withStore(h, { changeRequests: [changeRequest()], workItems: [] });
+    await h.open();
+    expect(world.calls).toMatchObject({ changeRequests: 0, workItems: 0, diffs: 1 });
+  });
+
+  it('a held CR whose head differs from the live diff is dropped: both lists are fetched live and no stale banner shows', async () => {
+    // The store holds the CR at an older head (a push landed inside the
+    // freshness window). The retained review was made at the live head, so a
+    // held head would wrongly read as "the branch moved".
+    const h = await harness(retainedRecord(['i1', 'i2']));
+    withStore(h, { changeRequests: [{ ...changeRequest(), headSha: 'old-head' }], workItems: [] });
+    await h.open();
+    expect(world.calls).toMatchObject({ changeRequests: 1, workItems: 1, diffs: 1 });
+    expect(panel.webview.html).not.toContain('New commits on');
+    expect(panel.webview.html).not.toContain('old-head');
+  });
+
+  it('a stale store (nothing fresh) fetches the list and the work items as before', async () => {
+    const h = await harness();
+    withStore(h, undefined);
+    await h.open();
+    expect(world.calls).toMatchObject({ changeRequests: 1, workItems: 1, diffs: 1 });
+  });
+
+  it('a fresh store that does not hold this CR fetches the list and the work items as before', async () => {
+    const h = await harness();
+    withStore(h, { changeRequests: [changeRequest(REF_B, 'Change B')], workItems: [] });
+    await h.open();
+    expect(world.calls).toMatchObject({ changeRequests: 1, workItems: 1, diffs: 1 });
+  });
+
+  it('builds the same review context from the pod-wide store as from a per-repo fetch, even with more links than the cap and a cross-repo number clash', async () => {
+    // Seven links (the cap is five), in an order unlike the store's
+    // updatedAt-descending order, and #3 exists only in ANOTHER repo: a
+    // per-repo fetch leaves it unresolved, a pod-wide scan would resolve it.
+    const description = ['7', '3', '1', '6', '2', '5', '4'].map((n) => `Part-of: #${n}`).join('\n');
+    const cr = { ...changeRequest(), description };
+    const own = ['1', '2', '4', '5', '6', '7'].map((n, i) => workItem(REF.repoId, n, `Own ${n}`, `2026-08-0${i + 1}T00:00:00Z`));
+    const other = [workItem(OTHER_REPO, '3', 'Foreign 3', '2026-09-30T00:00:00Z'), workItem(OTHER_REPO, '1', 'Foreign 1', '2026-09-29T00:00:00Z')];
+    const storeOrder = [...other, ...own].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+    // Today's path: per-repo fetch (API order, one repo).
+    world.changeRequests = [cr];
+    world.workItems = [...own].reverse();
+    const fetched = await harness();
+    withStore(fetched, undefined);
+    await fetched.open();
+    const fromFetch = await startRun(fetched);
+    expect(world.calls.workItems).toBe(1);
+    handlers.dispose?.();
+
+    // Held path: pod-wide store data.
+    world.calls = { changeRequests: 0, diffs: 0, workItems: 0, submits: 0 };
+    const held = await harness();
+    withStore(held, { changeRequests: [cr], workItems: storeOrder });
+    await held.open();
+    const fromHeld = await startRun(held);
+    expect(world.calls).toMatchObject({ changeRequests: 0, workItems: 0 });
+
+    expect(fromHeld).toEqual(fromFetch);
+    const items = (fromHeld as { linkedItems: Array<{ number: string; resolved: boolean }> }).linkedItems;
+    expect(items.map((i) => i.number)).toEqual(['7', '3', '1', '6', '2', '5', '4']);
+    expect(items.find((i) => i.number === '3')?.resolved).toBe(false);
   });
 });

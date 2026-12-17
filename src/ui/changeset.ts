@@ -12,6 +12,7 @@ import { getProvider } from '../platform/registry';
 import type { KeyValueStore, SecretStore } from '../app/storage';
 import { diffStats } from '../domain/diffHunks';
 import type { Review } from '../domain/types';
+import type { ChangeRequest } from '../platform/types';
 import type { ChangesetMessage, ChangesetViewState } from './changesetHtml';
 import { renderChangesetBody, renderChangesetErrorHtml, renderChangesetHtml, renderChangesetLoadingHtml } from './changesetHtml';
 import { changesetDetectionOptions } from './changesetOptions';
@@ -53,8 +54,27 @@ export class ChangesetPanel {
     if (panel && !panel.disposed) void panel.load();
   }
 
+  /**
+   * The explicit Refresh (palette): drop the kept line counts so every member's
+   * diff is fetched again, then repaint. The other fan-outs use
+   * `refreshIfOpen`, which keeps them.
+   */
+  static refreshNow(): void {
+    const panel = ChangesetPanel.current;
+    if (!panel || panel.disposed) return;
+    panel.diffCounts.clear();
+    void panel.load();
+  }
+
   private disposed = false;
   private loadSeq = 0;
+  /**
+   * Each member's +/- line counts, kept against the change request's ref, head
+   * commit and target branch: the diff is fetched only for the counts, and a
+   * member whose head and target are unchanged has the same counts. A webview
+   * reload and every store notification reuse them.
+   */
+  private readonly diffCounts = new Map<string, { added: number; removed: number }>();
   /** First load() on this instance paints the loading skeleton (task 7.6);
    * see load(). */
   private painted = false;
@@ -82,8 +102,8 @@ export class ChangesetPanel {
     // e.g. "Developer: Reload Webviews" recreates the webview from the
     // stored (possibly stale) html. `ready` was just reset, so load()'s own
     // postRegions call falls back to setHtml on its own — no separate path
-    // needed here, and no need to re-fetch since the member diffs are
-    // already held.
+    // needed here, and no need to re-fetch since the members' line counts
+    // are kept (`diffCounts`).
     route.onReload(() => void this.load());
     route.onMessage((message) => this.onMessage(message as ChangesetMessage));
   }
@@ -129,11 +149,28 @@ export class ChangesetPanel {
       const changeset = detectChangesets(pod, data.changeRequests, data.workItems, options)
         .find((candidate) => candidate.id === this.changesetId);
       if (!changeset) return this.deps.openDashboard();
-      const connection = await connectionForPod(pod, this.deps.secrets);
-      if (this.disposed || seq !== this.loadSeq) return;
-      const diffs = await Promise.all(changeset.members.map((member) => connection.getChangeRequestDiff(member.ref)));
-      if (this.disposed || seq !== this.loadSeq) return;
-      const stats = diffStats(diffs.flatMap((diff) => diff.files.map((file) => file.diff)));
+      const countKey = (member: ChangeRequest): string =>
+        `${member.ref.repoId}!${member.ref.number}@${member.headSha}>${member.targetBranch}`;
+      const missing = changeset.members.filter((member) => !this.diffCounts.has(countKey(member)));
+      if (missing.length > 0) {
+        const connection = await connectionForPod(pod, this.deps.secrets);
+        if (this.disposed || seq !== this.loadSeq) return;
+        const fetched = await Promise.all(missing.map(async (member) => ({
+          key: countKey(member),
+          stats: diffStats((await connection.getChangeRequestDiff(member.ref)).files.map((file) => file.diff)),
+        })));
+        if (this.disposed || seq !== this.loadSeq) return;
+        for (const { key, stats } of fetched) this.diffCounts.set(key, stats);
+      }
+      // Only the current members' counts are kept, so a head that moved does not leave its old counts behind.
+      const live = new Set(changeset.members.map(countKey));
+      for (const key of [...this.diffCounts.keys()]) if (!live.has(key)) this.diffCounts.delete(key);
+      const stats = { added: 0, removed: 0 };
+      for (const member of changeset.members) {
+        const counts = this.diffCounts.get(countKey(member));
+        stats.added += counts?.added ?? 0;
+        stats.removed += counts?.removed ?? 0;
+      }
       const history = new ReviewHistory(this.deps.globalState);
       const submitted = history.submittedRefs();
       const draft = this.deps.workspaceState.get<{ review: Review }>(`codeVerdict.changesetDraft.${this.changesetId}`);
