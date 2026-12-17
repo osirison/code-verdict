@@ -127,8 +127,8 @@ export interface HarnessRuntimeDeps {
    * Read fresh for every attempt this factory builds (`buildHarnessAttempt`
    * reads it once per call, never caches it) — task 17.1/17.2's settings
    * reach a running extension without a reload: production wiring
-   * (`extension.ts`) passes a getter over `readHarnessPolicy()`
-   * (`../ui/harnessPolicyOptions.ts`), so a setting a reviewer changes
+   * (`extension.ts`) passes `resolveAttemptSettings` below, which reads
+   * `../ui/harnessPolicyOptions.ts`, so a setting a reviewer changes
    * applies to the next attempt it builds, while an attempt already running
    * keeps the policy snapshotted into it when it started (`HARNESS_POLICY_VERSION`'s
    * own doc comment).
@@ -136,9 +136,8 @@ export interface HarnessRuntimeDeps {
   readonly policy?: HarnessPolicy;
   /**
    * The same policy **and where each settable value came from**, resolved together from one
-   * configuration read — production wiring (`extension.ts`) passes a getter over
-   * `readResolvedHarnessPolicy()` (`../ui/harnessPolicyOptions.ts`) and sets this instead of
-   * `policy` above.
+   * configuration read — a caller that has settings behind it sets `resolveAttemptSettings` below
+   * instead; this stays for callers that hold a resolved value already.
    *
    * Takes precedence over `policy` when both are set. `policy` remains for every caller that only
    * has a `HarnessPolicy` to give — the harness's own test suite, which constructs one directly and
@@ -181,7 +180,7 @@ export interface HarnessRuntimeDeps {
    * attempt simply writes no block.
    */
   readonly trace?: AgentTraceSink;
-  /** Same freshness contract as `policy` above; production wiring passes a getter over `readHarnessCoverageRules()`. */
+  /** Same freshness contract as `policy` above; production wiring gets its rules from `resolveAttemptSettings`. */
   readonly riskCoverageRules?: RiskCoverageRules;
   /**
    * Where this extension keeps the bare object stores the local investigation

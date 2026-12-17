@@ -76,7 +76,7 @@ import {
  * at all, and "you set 192, and 192 is also the default" answers that where a bare `192` does not.
  * That distinction is only obtainable from `WorkspaceConfiguration.inspect` — `get` folds an unset
  * key into `package.json`'s declared default and hands back a number indistinguishable from one the
- * reviewer typed (`../ui/harnessPolicyOptions.ts`'s `readResolvedHarnessPolicy`).
+ * reviewer typed (`../ui/harnessPolicyOptions.ts`'s `resolveAttemptSettings`).
  *
  * `'rejected'` is the case this whole block exists for: `normalizeHarnessPolicy` replaces an
  * unusable value with the default silently, which is *precisely* the situation where someone's

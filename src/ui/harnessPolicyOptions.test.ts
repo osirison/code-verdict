@@ -54,10 +54,14 @@ import {
   SCOPE_INVESTIGATION_TO_CHANGED_FILES_SETTING,
   normalizeHarnessCoverageRules,
   normalizeHarnessPolicySettings,
-  readHarnessCoverageRules,
   readHarnessPolicy,
-  readResolvedHarnessPolicy,
+  resolveAttemptSettings,
 } from './harnessPolicyOptions';
+
+// The one production read, with no pod and no repository: what an attempt on a configuration without
+// profiles or repository settings gets.
+const readResolvedHarnessPolicy = () => resolveAttemptSettings({ podId: 'pod-1', repoIds: [] }, () => undefined);
+const readHarnessCoverageRules = () => readResolvedHarnessPolicy().riskCoverageRules;
 
 describe('harness policy settings — funnel into normalizeHarnessPolicy, never re-validate', () => {
   beforeEach(() => {

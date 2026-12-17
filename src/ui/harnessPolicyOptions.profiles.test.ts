@@ -43,7 +43,6 @@ vi.mock('vscode', () => ({
 import {
   normalizeHarnessCoverageRules,
   normalizeHarnessPolicySettings,
-  readHarnessCoverageRules,
   readHarnessPolicy,
   readRequireInspectionMinRisk,
   resolveAttemptSettings,
@@ -157,7 +156,6 @@ describe('your profile', () => {
     cfg.global.profile = 'thorough';
     expect(readHarnessPolicy().maxModelTurnsPerAttempt).toBe(128);
     expect(readRequireInspectionMinRisk()).toBe('low');
-    expect(readHarnessCoverageRules().requireInspection).toEqual(risksAtLeast('low'));
   });
 
   it('is read from the user layer only: a workspace value of profile is ignored', () => {
@@ -285,7 +283,6 @@ describe('one read, no writes', () => {
     resolve(['r-app']);
     readHarnessPolicy();
     readRequireInspectionMinRisk();
-    readHarnessCoverageRules();
     expect(cfg.updates).toEqual([]);
   });
 

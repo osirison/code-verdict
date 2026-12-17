@@ -38,7 +38,7 @@
  * a reviewer remains free to choose `low` explicitly for full coverage.
  *
  * **This module also answers "where did each value come from".**
- * `readResolvedHarnessPolicy` at the bottom returns the same values plus the
+ * `resolveAttemptSettings` at the bottom returns the same values plus the
  * origin of each one, which is what an attempt writes into the agent trace
  * before it runs (`../app/harnessPolicyTrace.ts`). It is here and nowhere else
  * because `WorkspaceConfiguration.inspect` is the only API that separates a
@@ -199,14 +199,7 @@ export function normalizeHarnessCoverageRules(minRiskRaw: unknown): RiskCoverage
   };
 }
 
-export function readHarnessCoverageRules(): RiskCoverageRules {
-  const config = vscode.workspace.getConfiguration('codeVerdict');
-  return normalizeHarnessCoverageRules(
-    youLevelOverrides(config)?.[REQUIRE_INSPECTION_MIN_RISK_SETTING] ?? config.get<unknown>(`harness.${REQUIRE_INSPECTION_MIN_RISK_SETTING}`),
-  );
-}
-
-/** The raw enum value, for display in the settings panel — `readHarnessCoverageRules` above returns the derived `RiskCoverageRules` the harness actually runs on. */
+/** The raw enum value, for display in the settings panel — a review itself runs on the derived `RiskCoverageRules` that `resolveAttemptSettings` returns. */
 export function readRequireInspectionMinRisk(): RiskLevel {
   const config = vscode.workspace.getConfiguration('codeVerdict');
   return normalizeRequireInspectionMinRisk(
@@ -218,9 +211,8 @@ export function readRequireInspectionMinRisk(): RiskLevel {
 export const FULL_RISK_COVERAGE: readonly RiskLevel[] = RISK_LEVELS;
 
 /**
- * The same values `readHarnessPolicy`/`readHarnessCoverageRules` resolve, plus **where each one
- * came from** — the record `harnessRuntime.ts` writes into the agent trace at attempt start
- * (`../app/harnessPolicyTrace.ts`).
+ * The same values `readHarnessPolicy` resolves, plus **where each one came from** — the record
+ * `harnessRuntime.ts` writes into the agent trace at attempt start (`../app/harnessPolicyTrace.ts`).
  *
  * ## `inspect`, not `get`, and that is the whole trick
  *
@@ -276,7 +268,7 @@ function classify(settingKey: string, resolved: number | boolean | string, suppl
 }
 
 /**
- * Pure half of `readResolvedHarnessPolicy`: `effective` is what `config.get` returned (keyed by
+ * Pure half of `resolveAttemptSettings`: `effective` is what `config.get` returned (keyed by
  * `settingKey`), `supplied` is the user-layer-only view from `config.inspect`. Emits one entry per
  * key in `HARNESS_SETTING_KEYS` order — the numeric table first, in settings-panel order, then the
  * boolean, then the risk enum — so a reviewer reads the block in the order the settings UI shows
@@ -284,7 +276,7 @@ function classify(settingKey: string, resolved: number | boolean | string, suppl
  *
  * `requireInspectionMinRisk` is here even though the harness receives it as a derived
  * `RiskCoverageRules` through its own getter: the reviewer sets a level, so the level is what the
- * block must state. The derived rule set stays `readHarnessCoverageRules`'s job and is unaffected.
+ * block must state. The derived rule set is `normalizeHarnessCoverageRules`' job and is unaffected.
  */
 export function resolveHarnessPolicySettings(
   effective: Partial<Record<string, unknown>>,
@@ -310,25 +302,6 @@ export function resolveHarnessPolicySettings(
     ),
   );
   return { policy, settings };
-}
-
-/**
- * The reader production wiring hands the harness runtime (`extension.ts`), as a getter — one
- * configuration read per attempt built, producing the policy and its provenance together so the two
- * can never describe different configurations (`ResolvedHarnessPolicy`'s own doc comment).
- *
- * Supersedes `readHarnessPolicy` for the runtime; `readHarnessPolicy` stays for the settings panel,
- * which needs the values and not where they came from.
- */
-export function readResolvedHarnessPolicy(): ResolvedHarnessPolicy {
-  const config = vscode.workspace.getConfiguration('codeVerdict');
-  const effective: Record<string, unknown> = {};
-  const supplied: Record<string, unknown> = {};
-  for (const settingKey of HARNESS_SETTING_KEYS) {
-    effective[settingKey] = config.get<unknown>(`harness.${settingKey}`);
-    supplied[settingKey] = suppliedValue(config, `harness.${settingKey}`);
-  }
-  return resolveHarnessPolicySettings(effective, supplied);
 }
 
 /**
