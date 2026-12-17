@@ -889,7 +889,7 @@ window.addEventListener('click', (ev) => {
 window.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && link(ev)) ev.stopPropagation(); }, true);
 })();`;
 
-const APP_BACK_SCRIPT =`document.addEventListener('click',(ev)=>{if(ev.target.closest('#app-back'))window.verdictVscode.postMessage({type:'appBack'});});`;
+const APP_BACK_SCRIPT = `document.addEventListener('click',(ev)=>{if(ev.target.closest('#app-back'))window.verdictVscode.postMessage({type:'appBack'});});`;
 
 /**
  * Codicons for the extension chrome (issue #6). A webview gets no icon font

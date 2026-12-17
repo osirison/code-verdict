@@ -6,7 +6,7 @@ Two addresses are missing from the data the screens receive: the dashboard's iss
 
 ## What Changes
 
-- **One site link.** An item word (the number, the pipeline status word, the issue title, the project name) is a link that opens its page on the site. One shared look: link colour, underlined on hover and keyboard focus, a visible focus ring. The page catches the click and asks the extension to open it; the extension opens only `http` and `https` addresses, through the same opener that gives the pressed state and "Could not open the page".
+- **One site link.** An item word (the number, the pipeline status word, the issue title, the project name) is a link that opens its page on the site. One shared look: link colour, underlined on hover and keyboard focus, a visible focus ring. The page catches the click and asks the extension to open it; the extension opens only `http` and `https` addresses on the pod's own site host (an off-host address renders as plain text and is refused), through the same opener that gives the pressed state and "Could not open the page".
 - **Rows that open a screen keep doing so.** In those rows only the number, the pipeline status word and the project name are links; a click anywhere else on the row, and Enter on the row, still open the screen. A click or Enter on a link never also opens the screen. Sidebar change request rows become clickable boxes (they are buttons today, and a link cannot sit inside a button) with the same click, Enter and Space behaviour.
 - **Project addresses are built, not stored.** Each provider says how to turn the connection's host and a project path into the project page, so pods saved earlier link too.
 - **No address, no link.** An item without a web address is plain text, never a dead link.

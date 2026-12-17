@@ -16,15 +16,26 @@ Every pull or merge request, work item, pipeline and project that the extension 
 - **THEN** the screen's error line says "Could not open the page"
 - **AND** no pop-up is shown by the screen
 
-### Requirement: Only web addresses are opened
+### Requirement: Only addresses on the pod's own site are opened
 
-The extension SHALL open an address a page hands over only when it is a string whose scheme is `http` or `https`. Any other scheme, any other value, and any malformed address SHALL end as "Could not open the page" without the editor being asked to open anything.
+The extension SHALL open an address a page hands over only when it is a string whose scheme is `http` or `https` and whose host (host and port) is the site host of the pod the screen belongs to. The site host SHALL come from the provider (the host of the project page it builds from the pod's host setting), so a GitHub pod set to `github.com`, `www.github.com` or `api.github.com` accepts `github.com` addresses, and a GitHub Enterprise or GitLab host keeps its port. The demo pod, the fixture provider, a pod with no usable host and a missing pod have no site host, so nothing opens. Any other scheme, any other host, a look-alike host (`github.com.evil.example`, `evil.example/github.com`, `github.com@evil.example`), another port, any other value, and any malformed address SHALL end as "Could not open the page" without the editor being asked to open anything. An address that fails the same check SHALL render as plain text, never as a dead link. The pipeline-failed pop-up's address comes from the extension's own data, not from a page, so it keeps only the `http` or `https` check and needs no pod.
 
 #### Scenario: A page posts a script or command address
 
 - **WHEN** a page posts an `openWeb` message whose address starts with `javascript:`, `command:` or `file:`
 - **THEN** nothing is opened
 - **AND** the click ends with "Could not open the page"
+
+#### Scenario: A page posts an address on another host
+
+- **WHEN** a page posts an `openWeb` message whose address is on a host other than the pod's site host, including a look-alike host or the same host on another port
+- **THEN** nothing is opened
+- **AND** the click ends with "Could not open the page"
+
+#### Scenario: An outside address shown on a screen
+
+- **WHEN** a check run or a description points at a host other than the pod's site host
+- **THEN** the screen shows its number or name as plain text
 
 ### Requirement: A link inside a row does not open the row
 
@@ -128,3 +139,31 @@ Filter chips, the setup project list, quick-pick rows, the status bar, review an
 - **WHEN** the reviewer clicks a linked-item chip on the run step
 - **THEN** it is added to or removed from this run
 - **AND** no page opens
+
+### Requirement: A changeset's linked issue links only when it was matched in a member's project
+
+The linked issue chip on the changeset screen and the "cross-linked to" note on the combined review's submit screen SHALL be a link only when the issue was matched to a work item that lives in one of the member projects. When the changeset's name came from a work item with the same number in another project (the number-only fallback), the issue SHALL stay plain text, because on GitLab numbers are per project and the link could open the wrong item.
+
+#### Scenario: Matched in a member project
+
+- **WHEN** the linked issue `#120` is found as a work item in one of the member projects
+- **THEN** `#120` in the changeset header and in the submit note link to that work item
+
+#### Scenario: Matched by number only
+
+- **WHEN** the only work item numbered `#120` is in a project that is not a member
+- **THEN** `#120` stays plain text
+
+### Requirement: The review screens link their header, linked items and finding labels
+
+On the review screen the number in the header (run step, triage, submit) SHALL link to the change request and the project path SHALL link to the project page; the loading and error pages SHALL stay plain because the change request is not fetched yet. In "What this change is for" a linked item's number SHALL link to its address when the item was read and has one; an item known only by number SHALL stay plain. In a combined review the number in a finding label ("project · !42") SHALL link to that member's address. Posted-review rows and the right-hand header SHALL link the number only for open reviews (merged and closed rows hold no address) and the project name always when it can be built; a click on a link SHALL NOT also select the row. The sidebar's thread header SHALL receive the number and its address for an open review.
+
+#### Scenario: A linked item that was not read
+
+- **WHEN** a linked item's number is known but the item could not be read
+- **THEN** its number is plain text
+
+#### Scenario: A merged posted review
+
+- **WHEN** a posted review's change request has merged
+- **THEN** its number is plain text and its project name still links

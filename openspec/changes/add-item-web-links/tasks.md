@@ -18,7 +18,7 @@
 - [x] 3.1 Change request rows become clickable boxes holding the number and project name as links; click, Enter and Space open the review as before.
 - [x] 3.2 Review header number (pending and triage) is a link; the threads header renders a link when it is given an address.
 - [x] 3.3 Sidebar page script and host handle `openWeb` like an issue row (view progress, failure in the notice).
-- [ ] 3.4 Posted-review threads header: pass the number and its address for open reviews.
+- [x] 3.4 Posted-review threads header: pass the number and its address for open reviews.
 
 ## 4. Pipeline-failed pop-up
 
@@ -26,24 +26,30 @@
 
 ## 5. Review screens
 
-- [ ] 5.1 Review header number (run step, triage, submit), done screen heading link, separate site button removed.
-- [ ] 5.2 Triage "What this change is for": read linked items link by number; unread ones stay plain.
-- [ ] 5.3 Review project path in the header links to the project page.
-- [ ] 5.4 `openWeb` handled on the review screen.
+- [x] 5.1 Review header number (run step, triage, submit), done screen heading link, separate site button (`openMr`) removed.
+- [x] 5.2 Triage "What this change is for": read linked items link by number; unread ones stay plain.
+- [x] 5.3 Review project path in the header links to the project page.
+- [x] 5.4 `openWeb` handled on the review screen.
 
 ## 6. Changeset screens
 
-- [ ] 6.1 Member rows: number, pipeline status word and project name are links; the row opens the member's review.
-- [ ] 6.2 Changeset done screen lists each member's number as a link; the single button is removed.
-- [ ] 6.3 Combined review finding labels: the number is a link; project names on cross-repo cards stay plain.
-- [ ] 6.4 `openWeb` handled on the changeset and changeset review screens.
+- [x] 6.1 Member rows: number, pipeline status word and project name are links; the row opens the member's review. The linked issue chip links only when matched in a member's project.
+- [x] 6.2 Changeset done screen lists each member's number as a link; the single button is removed.
+- [x] 6.3 Combined review finding labels: the number is a link; project names on cross-repo cards stay plain. The submit note's linked issue links only when matched.
+- [x] 6.4 `openWeb` handled on the changeset and changeset review screens.
 
 ## 7. Posted reviews
 
-- [ ] 7.1 Review rows and the right-hand header: the number is a link for open reviews; merged and closed ones stay plain.
-- [ ] 7.2 Project path in the header links to the project page.
-- [ ] 7.3 `openWeb` handled on the posted-reviews screen.
+- [x] 7.1 Review rows and the right-hand header: the number is a link for open reviews; merged and closed ones stay plain.
+- [x] 7.2 Project path in the header links to the project page.
+- [x] 7.3 `openWeb` handled on the posted-reviews screen.
 
 ## 8. Docs
 
-- [ ] 8.1 Document the link rule and the `openWeb` message in `docs/ARCHITECTURE.md`.
+- [x] 8.1 Document the link rule and the `openWeb` message in `docs/ARCHITECTURE.md`.
+
+## 9. Site-host check
+
+- [x] 9.1 `podSiteHost` and `isPodWebAddress` in `src/app/webLinks.ts`; `webLinkFor` drops an off-host address so it renders plain.
+- [x] 9.2 `openWebLink(pod, url)` refuses anything off the pod's site host; every screen passes its pod (dashboard, sidebar `openWeb` and `openIssue`, review, changeset review, changeset, posted).
+- [x] 9.3 The pipeline-failed pop-up uses `openOwnLink` (http and https only, no pod): its address is the extension's own data.
