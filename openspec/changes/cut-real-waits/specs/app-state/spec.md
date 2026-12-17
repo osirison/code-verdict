@@ -43,7 +43,7 @@ An explicit Refresh — the dashboard refresh button, the sidebar refresh button
 
 ### Requirement: Platform data is fetched once and shared by every screen
 
-The system SHALL hold one shared copy of a pod's platform data — its open change requests, work items and CI runs. A fetch made to satisfy one screen SHALL satisfy every other screen that needs the same data. Two screens needing the same pod's data at the same time SHALL result in one request to the platform, not one each. Opening a review MAY take the change request and the work items from the shared copy when it is inside the freshness window and holds that change request; the review's diff SHALL always be fetched fresh.
+The system SHALL hold one shared copy of a pod's platform data — its open change requests, work items and CI runs. A fetch made to satisfy one screen SHALL satisfy every other screen that needs the same data. Two screens needing the same pod's data at the same time SHALL result in one request to the platform, not one each. Opening a review MAY take the change request and the work items from the shared copy when it is inside the freshness window and holds that change request; the review's diff SHALL always be fetched fresh, and the held copy SHALL be used only when its head matches the live diff's head.
 
 #### Scenario: Several screens want the same data at once
 
@@ -78,7 +78,7 @@ The system SHALL hold one shared copy of a pod's platform data — its open chan
 
 #### Scenario: Opening a review when the shared copy cannot serve it
 
-- **WHEN** the reviewer opens a review and the shared data is outside the freshness window, or does not hold that change request
+- **WHEN** the reviewer opens a review and the shared data is outside the freshness window, does not hold that change request, or holds it at a head that differs from the live diff's head
 - **THEN** the change request and the work items are fetched from the platform as before
 
 ### Requirement: A screen opens on held data and revalidates behind it

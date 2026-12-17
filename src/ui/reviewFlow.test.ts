@@ -2123,6 +2123,18 @@ describe('opening a review reuses a fresh store instead of listing again', () =>
     expect(world.calls).toMatchObject({ changeRequests: 0, workItems: 0, diffs: 1 });
   });
 
+  it('a held CR whose head differs from the live diff is dropped: both lists are fetched live and no stale banner shows', async () => {
+    // The store holds the CR at an older head (a push landed inside the
+    // freshness window). The retained review was made at the live head, so a
+    // held head would wrongly read as "the branch moved".
+    const h = await harness(retainedRecord(['i1', 'i2']));
+    withStore(h, { changeRequests: [{ ...changeRequest(), headSha: 'old-head' }], workItems: [] });
+    await h.open();
+    expect(world.calls).toMatchObject({ changeRequests: 1, workItems: 1, diffs: 1 });
+    expect(panel.webview.html).not.toContain('New commits on');
+    expect(panel.webview.html).not.toContain('old-head');
+  });
+
   it('a stale store (nothing fresh) fetches the list and the work items as before', async () => {
     const h = await harness();
     withStore(h, undefined);

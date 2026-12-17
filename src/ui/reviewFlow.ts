@@ -658,7 +658,7 @@ export class ReviewFlowPanel {
       const snapshot = this.deps.appStore?.peekFresh(pod);
       const heldCr = snapshot?.changeRequests.find((c) => c.ref.repoId === ref.repoId && c.ref.number === ref.number);
       const held = heldCr ? snapshot : undefined;
-      const crsPromise = heldCr
+      let crsPromise = heldCr
         ? Promise.resolve([structuredClone(heldCr)])
         : connection.listOpenChangeRequests([ref.repoId]);
       const diffPromise = connection.getChangeRequestDiff(ref);
@@ -671,11 +671,23 @@ export class ReviewFlowPanel {
       // Held work items span the whole pod; only this repo's belong in the
       // context, as with the per-repo fetch (a number from another repo must
       // not resolve a link here).
-      const workItemsPromise = held
+      let workItemsPromise = held
         ? Promise.resolve(held.workItems.filter((item) => item.repoId === ref.repoId))
         : connection.listWorkItems([ref.repoId]).catch((): WorkItem[] => []);
       diffPromise.catch(() => undefined);
       selectionPromise.catch(() => undefined);
+      if (heldCr) {
+        // The held copy is only good while it matches the live diff. A push
+        // inside the freshness window leaves its head behind the diff's, and a
+        // review built on it would read the branch as having moved when it had
+        // not. Then both lists are fetched live, exactly as without a store.
+        const liveDiff = await diffPromise;
+        if (this.disposed || loadToken !== this.loadSeq) return;
+        if (liveDiff.headSha !== heldCr.headSha) {
+          crsPromise = connection.listOpenChangeRequests([ref.repoId]);
+          workItemsPromise = connection.listWorkItems([ref.repoId]).catch((): WorkItem[] => []);
+        }
+      }
       const crs = await crsPromise;
       if (this.disposed || loadToken !== this.loadSeq) return;
       const cr = crs.find((c) => c.ref.number === ref.number);

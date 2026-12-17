@@ -37,6 +37,7 @@
 
 - [x] 7.1 The review flow gets the shared store through its deps (`extension.ts`).
 - [x] 7.2 Opening a review takes the change request and work items from `peekFresh` when the data is fresh and holds this change request; otherwise it fetches as before. The diff is always fetched fresh. Held work items are filtered to the change request's repository.
+- [x] 7.2a The held copy is used only when its head matches the live diff's head; otherwise both lists are fetched live (a push inside the freshness window must not read as the branch having moved). Test: held head differs from the live diff, so one list call and one work-item call are made and no stale banner shows.
 - [x] 7.3 Tests: fresh and holding makes no list calls and one diff call; stale, or fresh without this change request, fetches as before; the review context is the same as from a per-repository fetch, including a work item number clashing across repositories.
 - [x] 7.4 Timing harness: the review flow deps get the shared store (not the posted reviews deps), so the `dashboard:openCr` row shows the saved calls.
 
