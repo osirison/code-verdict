@@ -16,8 +16,9 @@ value came from once more than one layer could supply it.
   `standard` or `thorough`. `codeVerdict.projects` maps `<host>/<repository path>` to a profile
   and/or any of the seven profiled settings.
 - A profile sets seven keys from one table (`PROFILE_TABLE`). Standard equals today's defaults, so
-  with no profile, or Standard, a review runs on the same values and writes the same trace lines as
-  before.
+  with no profile, or Standard, a review runs on the same values and, while `codeVerdict.projects`
+  is empty, writes the same trace lines as before. Once `projects` has entries, the trace also
+  names the repository key each review looked up.
 - The value of each key is chosen by nearest layer, lowest first: built-in default, your profile,
   your own change (workspace value, else user value, as today), the repository's profile, the
   repository's single-key changes. A changeset takes, per key, the most thorough value among its

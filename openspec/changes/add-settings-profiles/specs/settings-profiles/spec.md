@@ -16,13 +16,19 @@ The extension SHALL offer a user setting `codeVerdict.profile` with the values `
 
 ### Requirement: Standard equals today's behaviour
 
-Every value in the Standard profile SHALL equal the declared default of its setting. With no profile chosen, or Standard chosen, and no repository entry, a review SHALL run on the same policy and risk coverage rules, and write the same agent trace lines, as it did before profiles existed.
+Every value in the Standard profile SHALL equal the declared default of its setting. With no profile chosen, or Standard chosen, and no repository entry, a review SHALL run on the same policy and risk coverage rules as it did before profiles existed. It SHALL write the same agent trace lines too, unless `codeVerdict.projects` has at least one entry: then the trace also names, for each repository of the review, the key that was looked up and whether an entry was found.
 
 #### Scenario: No profile
 
-- **WHEN** no profile and no `codeVerdict.projects` entry applies
+- **WHEN** no profile is chosen and `codeVerdict.projects` is empty or not set
 - **THEN** the resolved policy and risk coverage rules are those the settings alone gave
 - **AND** the agent trace block has no layer, no note and no passed-over lines
+
+#### Scenario: Repositories are listed but none matches
+
+- **WHEN** no profile is chosen and `codeVerdict.projects` has entries, none for the repository under review
+- **THEN** the values are still those the settings alone gave
+- **AND** the agent trace names the repository key that was looked up and says no entry was found, so a renamed repository is visible
 
 ### Requirement: The nearest layer wins
 

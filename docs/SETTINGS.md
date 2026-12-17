@@ -283,7 +283,9 @@ Add the repository's key, written `<host>/<repository path>`, and what you want 
 ### What this does not change
 
 - **Standard is today's behaviour.** With no profile set, or with Standard, a review runs on the
-  same values and writes the same trace lines it always did.
+  same values and writes the same trace lines it always did, as long as `codeVerdict.projects` is
+  empty or not set. Once `projects` has entries, each review's trace also names the repository key it
+  looked up and whether an entry was found.
 - **Nothing in your `settings.json` is changed.** A profile is read when a review starts; its
   values are never copied into your settings.
 - **The three context budget settings are not in profiles yet.** `codeVerdict.context.sectionBudget`,
