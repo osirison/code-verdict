@@ -327,10 +327,15 @@ function codeDefaultOf(settingKey: ProfiledSettingKey): unknown {
 }
 
 /** The profile the user chose, if any. `unknown` is a value that is not one of ours, which is ignored and reported. */
-function chosenProfile(config: vscode.WorkspaceConfiguration): { name?: ProfileName; unknown: boolean } {
+function chosenProfile(config: vscode.WorkspaceConfiguration): { name?: ProfileName; unknown: boolean; typed?: string } {
   const raw = config.inspect<unknown>(PROFILE_SETTING)?.globalValue;
   if (raw === undefined) return { unknown: false };
-  return isProfileName(raw) ? { name: raw, unknown: false } : { unknown: true };
+  return isProfileName(raw) ? { name: raw, unknown: false } : { unknown: true, typed: describeTyped(raw) };
+}
+
+/** A value the user typed, as JSON and cut at 80 characters, so a long one cannot flood the trace. */
+function describeTyped(raw: unknown): string {
+  return (JSON.stringify(raw) ?? String(raw)).slice(0, 80);
 }
 
 /** Layers 0 to 2: the built-in value, your profile, your own change. */
@@ -340,9 +345,10 @@ function youLayers(config: vscode.WorkspaceConfiguration, profile: ProfileName |
   for (const key of PROFILED_SETTING_KEYS) {
     const inspected = config.inspect<unknown>(`harness.${key}`);
     builtIn[key] = inspected?.defaultValue;
-    // Exactly what `get()` reads without a resource: the workspace value, else the user's. Folder and
-    // language values are ignored, as they are today.
-    you[key] = inspected?.workspaceValue ?? inspected?.globalValue;
+    // What `get()` reads without a resource: the workspace value if one is set, else the user's. An explicit
+    // null in the workspace is a set value (unusable, so rejected and reported), not a gap that falls through
+    // to the user's. Folder and language values are ignored, as they are today.
+    you[key] = inspected?.workspaceValue !== undefined ? inspected.workspaceValue : inspected?.globalValue;
   }
   const layers: SettingLayer[] = [{ kind: 'builtIn', label: 'built-in', values: builtIn }];
   if (profile) layers.push(profileLayer('your profile', profile));
@@ -417,7 +423,7 @@ export function resolveAttemptSettings(
   const profile = chosenProfile(config);
   const projects = parseProjects(config.inspect<unknown>(PROJECTS_SETTING)?.globalValue);
   const notes: string[] = [];
-  if (profile.unknown) notes.push('codeVerdict.profile is not one of quick, standard, thorough; ignored');
+  if (profile.unknown) notes.push(`codeVerdict.profile ${profile.typed ?? ''} is not one of quick, standard, thorough; ignored`);
 
   const pod = lookupPod(scope.podId);
   const memberKeys = new Map<string | undefined, string[]>();

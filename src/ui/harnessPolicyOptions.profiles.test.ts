@@ -163,11 +163,27 @@ describe('your profile', () => {
     expect(resolve(['r-app']).policy.maxModelTurnsPerAttempt).toBe(64);
   });
 
-  it('an unknown profile name is ignored and says so', () => {
+  it('an unknown profile name is ignored and says so, with the value that was typed', () => {
     cfg.global.profile = 'extreme';
     const resolved = resolve(['r-app']);
     expect(resolved.policy).toEqual(DEFAULT_HARNESS_POLICY);
-    expect(resolved.notes?.join('\n')).toContain('codeVerdict.profile');
+    expect(resolved.notes).toContain('codeVerdict.profile "extreme" is not one of quick, standard, thorough; ignored');
+  });
+
+  it('a long unknown profile value is cut to 80 characters in the note', () => {
+    cfg.global.profile = 'x'.repeat(500);
+    const note = resolve(['r-app']).notes?.[0] ?? '';
+    expect(note).toBe(`codeVerdict.profile ${`"${'x'.repeat(500)}"`.slice(0, 80)} is not one of quick, standard, thorough; ignored`);
+  });
+
+  it('an explicit null in workspace settings is a set but unusable value: it is not the user value, and it is reported', () => {
+    cfg.global.profile = 'quick';
+    cfg.global[TURNS] = 40;
+    cfg.workspace[TURNS] = null;
+    const resolved = resolve(['r-app']);
+    expect(resolved.policy.maxModelTurnsPerAttempt).not.toBe(40);
+    expect(resolved.policy.maxModelTurnsPerAttempt).toBe(32);
+    expect(settingOf(resolved, 'maxModelTurnsPerAttempt').rejections).toEqual([{ layer: 'you', supplied: null }]);
   });
 
   it('your own change beats it', () => {
