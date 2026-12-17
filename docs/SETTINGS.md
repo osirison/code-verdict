@@ -1,7 +1,7 @@
 # Code Verdict settings reference
 
 Every setting the extension contributes, what it actually does, and when you would change it. All
-45 live under `codeVerdict.*` in VS Code settings.
+47 live under `codeVerdict.*` in VS Code settings.
 
 Sizing a review is covered separately in [REVIEW-BUDGETS.md](REVIEW-BUDGETS.md) — this page keeps
 the budget entries to one line each and links there.
@@ -58,7 +58,7 @@ Pick the numbers before you start: [REVIEW-BUDGETS.md](REVIEW-BUDGETS.md).
 | settings | takes effect |
 | --- | --- |
 | `notifications.*`, `trace.api`, `trace.rawPayloads`, `agentLocations`, `showDemoAgent`, `contextUsage.enabled`, `autoAdvance`, `agentVoice`, `changesets.*` | immediately — no reload, no new run |
-| all `harness.*`, all `agentRun.*` | on the next review you start; a review already running keeps the limits it started with |
+| all `harness.*`, all `agentRun.*`, `profile`, `projects` | on the next review you start; a review already running keeps the limits it started with |
 | all `context.*` (the six budget and include settings) | the next time you **open** a review screen — an already-open screen keeps the values it read when it opened |
 | `instanceUrl` | only when you create a new pod |
 
@@ -201,6 +201,157 @@ Default: `true`
 Shows the estimated context-window usage of the selected model before you press Run. Hiding it
 changes nothing about what is sent — the budgets above still apply. Open review screens react to
 this immediately.
+
+---
+
+## Review profiles
+
+A profile sets seven run settings at once, so you can say "review more thoroughly" or "review
+faster" without tuning each number. You can set one for yourself, and a different one for a
+single repository.
+
+- **Quick** — for small or low-stakes changes. Less time, fewer turns and tool calls, only
+  high-risk files must be read, and the review stays inside the changed files.
+- **Standard** — what the extension does today. Every one of the seven settings is at its default.
+- **Thorough** — for changes where a missed problem is expensive. More time, turns, tool calls and
+  evidence, every changed file must be read, and the review may read the rest of the repository.
+
+<!-- settings-table:profiles:begin -->
+| What it sets | Setting | Quick | Standard | Thorough |
+| --- | --- | --- | --- | --- |
+| Time limit for one attempt | `harness.maxElapsedSecondsPerAttempt` | 15 minutes | 30 minutes | 60 minutes |
+| Back-and-forth turns with the model | `harness.maxModelTurnsPerAttempt` | 32 | 64 | 128 |
+| Tool calls (reads, diffs, searches) | `harness.maxToolRequestsPerAttempt` | 128 | 256 | 512 |
+| Cited evidence held at once | `harness.maxEvidenceMegabytesPerAttempt` | 4 MB | 8 MB | 16 MB |
+| Activity log entries kept | `harness.maxActivityEventsPerAttempt` | 1000 | 1000 | 2000 |
+| Files that must be read before a review can finish | `harness.requireInspectionMinRisk` | high-risk only | medium and high risk | every file |
+| Reading limited to the changed files | `harness.scopeInvestigationToChangedFiles` | yes | no | no |
+<!-- settings-table:profiles:end -->
+
+A profile never touches the severity floor, categories, confidence, extra instructions or the
+thinking effort, and it does not touch any other run setting.
+
+### Which value wins
+
+Several places can give a review a value for the same setting. The nearest one wins. From
+furthest to nearest:
+
+1. the built-in default;
+2. your profile, `codeVerdict.profile`;
+3. a setting you changed yourself in `settings.json` (the workspace value if there is one, else
+   your user value — as it is today);
+4. the repository's profile, from `codeVerdict.projects`;
+5. a single setting listed for that repository in `codeVerdict.projects`.
+
+Example: you set `codeVerdict.harness.maxModelTurnsPerAttempt` to 40, and one repository is on
+Thorough in `codeVerdict.projects`. Reviews of that repository use 128 turns — the repository's
+profile is nearer than your own change. Reviews of every other repository use your 40.
+
+A value a layer holds that cannot be used (a negative number, a word that is not a profile) is
+skipped, the next nearer layer down is used instead, and the agent trace says the value was
+passed over.
+
+### Settings for one repository: `codeVerdict.projects`
+
+Add the repository's key, written `<host>/<repository path>`, and what you want for it. In your
+**user** `settings.json`:
+
+```json
+"codeVerdict.projects": {
+  "gitlab.com/group/app": { "profile": "thorough" },
+  "github.com/owner/repo": {
+    "profile": "quick",
+    "harness.maxModelTurnsPerAttempt": 48
+  }
+}
+```
+
+- The key is the host of the server (with its port, if it has one) and the repository's path on
+  it. Matching ignores upper and lower case.
+- A value may hold a `profile`, any of the seven settings in the table above (written as
+  `harness.<name>`), or both. A single setting listed here beats the repository's own profile.
+- Both `codeVerdict.profile` and `codeVerdict.projects` are read from your user settings only. A
+  workspace or folder value is ignored, so a repository you open cannot make its own reviews
+  more or less thorough.
+- A change request that spans several repositories uses, for each setting, the most thorough
+  value among its repositories. The order the repositories are listed in does not matter.
+- If the extension has no path for a repository, or the repository was renamed on the server, it
+  has no key to look up and simply gets no repository settings. Your own profile and settings
+  still apply. The agent trace says which key it looked up and whether an entry was found, so you
+  can see a renamed repository stop matching and fix its key.
+
+### What this does not change
+
+- **Standard is today's behaviour.** With no profile set, or with Standard, a review runs on the
+  same values and writes the same trace lines it always did.
+- **Nothing in your `settings.json` is changed.** A profile is read when a review starts; its
+  values are never copied into your settings.
+- **The three context budget settings are not in profiles yet.** `codeVerdict.context.sectionBudget`,
+  `codeVerdict.context.totalBudget` and `codeVerdict.context.maxLinkedItems` are left out because the
+  review path does not apply them today. A later change wires them into the review and into
+  profiles.
+
+### The two lists below are generated
+
+<!-- settings-table:buckets:begin -->
+47 settings, each in exactly one group.
+
+**Profiled (7)**
+
+- `codeVerdict.harness.maxElapsedSecondsPerAttempt`
+- `codeVerdict.harness.maxModelTurnsPerAttempt`
+- `codeVerdict.harness.maxToolRequestsPerAttempt`
+- `codeVerdict.harness.maxEvidenceMegabytesPerAttempt`
+- `codeVerdict.harness.maxActivityEventsPerAttempt`
+- `codeVerdict.harness.requireInspectionMinRisk`
+- `codeVerdict.harness.scopeInvestigationToChangedFiles`
+
+**Profile settings (2)**
+
+- `codeVerdict.profile`
+- `codeVerdict.projects`
+
+**Not profiled (38)**
+
+- `codeVerdict.instanceUrl`
+- `codeVerdict.agentLocations`
+- `codeVerdict.showDemoAgent`
+- `codeVerdict.autoAdvance`
+- `codeVerdict.context.sectionBudget`
+- `codeVerdict.context.totalBudget`
+- `codeVerdict.context.maxLinkedItems`
+- `codeVerdict.context.includeTitle`
+- `codeVerdict.context.includeDescription`
+- `codeVerdict.context.includeLinkedItems`
+- `codeVerdict.contextUsage.enabled`
+- `codeVerdict.harness.maxPromptKilobytesPerTurn`
+- `codeVerdict.harness.highRiskReservePercent`
+- `codeVerdict.harness.verificationReservePercent`
+- `codeVerdict.harness.transientRetriesPerOperation`
+- `codeVerdict.harness.checkpointCadenceToolCalls`
+- `codeVerdict.harness.retainedCheckpointsPerLineage`
+- `codeVerdict.harness.terminalAttemptHistoryCount`
+- `codeVerdict.harness.terminalAttemptHistoryMaxAgeDays`
+- `codeVerdict.agentVoice`
+- `codeVerdict.agentRun.firstOutputSeconds`
+- `codeVerdict.agentRun.inactivitySeconds`
+- `codeVerdict.agentRun.ceilingSeconds`
+- `codeVerdict.agentRun.maxConcurrent`
+- `codeVerdict.notifications.quietMode`
+- `codeVerdict.notifications.events.agentFinished`
+- `codeVerdict.notifications.events.replyPosted`
+- `codeVerdict.notifications.events.authorPushed`
+- `codeVerdict.notifications.events.pipelineFailed`
+- `codeVerdict.notifications.events.reviewRequested`
+- `codeVerdict.notifications.events.mentioned`
+- `codeVerdict.notifications.events.threadStale`
+- `codeVerdict.notifications.digestCadence`
+- `codeVerdict.notifications.pollIntervalSeconds`
+- `codeVerdict.changesets.trailer`
+- `codeVerdict.changesets.branchDetection`
+- `codeVerdict.trace.api`
+- `codeVerdict.trace.rawPayloads`
+<!-- settings-table:buckets:end -->
 
 ---
 
@@ -597,7 +748,8 @@ It asks first, in a dialog, and clears only when you press "Clear cache" there.
 
 | settings | module |
 | --- | --- |
-| `harness.*` | `src/ui/harnessPolicyOptions.ts`, normalized in `src/domain/harnessPolicy.ts` |
+| `harness.*` | `src/ui/harnessPolicyOptions.ts` (`resolveAttemptSettings`, once per attempt), normalized in `src/domain/harnessPolicy.ts` |
+| `profile`, `projects` | `src/ui/harnessPolicyOptions.ts`; the profile table and the layer rules are in `src/domain/settingsProfiles.ts` |
 | `context.*`, `contextUsage.enabled` | `src/ui/contextOptions.ts` |
 | `agentRun.*` | `src/ui/agentRunOptions.ts` |
 | `notifications.*` | `src/ui/notifier.ts`, routed in `src/domain/notifications.ts`, digest flush in `src/app/notificationCenter.ts`, poll gap in `src/app/pollSchedule.ts` |
@@ -614,3 +766,18 @@ It asks first, in a dialog, and clears only when you press "Clear cache" there.
 Every setting above resolves an unusable value to its own declared default. Each is validated by
 type where it is read, not by trusting `get`'s two-argument default — that default only covers a key
 that is absent, so any other value in `settings.json` reaches the code that uses it.
+
+### Regenerate the settings tables
+
+The profile table and the list of settings by group in [Review profiles](#review-profiles) are
+generated, between `settings-table` marker comments, from `PROFILE_TABLE` in
+`src/domain/settingsProfiles.ts` and from `package.json`. After changing either, run
+
+```
+npm run settings:table
+```
+
+and commit the result. `npm run settings:table -- --check` exits non-zero when the docs differ,
+and a test (`src/domain/settingsTable.test.ts`) runs that check, so the docs cannot drift. A new
+row in `PROFILE_TABLE` also needs a plain name in `scripts/settings-table.mjs`; the script stops
+and says so if it is missing.

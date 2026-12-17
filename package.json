@@ -625,6 +625,7 @@
     "build": "node scripts/copy-codicons.mjs && esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --target=node20 --sourcemap",
     "watch": "npm run build -- --watch",
     "typecheck": "tsc --noEmit",
+    "settings:table": "node scripts/settings-table.mjs",
     "lint": "eslint src emulator",
     "test": "vitest run",
     "probe": "npm run build && node scripts/activation-probe.cjs",
