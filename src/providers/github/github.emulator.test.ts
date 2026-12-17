@@ -412,6 +412,64 @@ describe('the cost of one change-request diff', () => {
   });
 });
 
+describe('the diff starts the pull and its files together', () => {
+  const isPull = (url: string) => /\/pulls\/\d+(\?|$)/.test(url);
+  const isFiles = (url: string) => /\/pulls\/\d+\/files/.test(url);
+
+  it('starts the files request before the pull answers, and returns the same diff', async () => {
+    const inner = makeFakeGitHubFetch();
+    const started: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const gated: FetchLike = async (url, init) => {
+      if (isPull(url)) {
+        started.push('pull');
+        await gate;
+      } else if (isFiles(url)) {
+        started.push('files');
+      }
+      return inner(url, init);
+    };
+    const pending = createGitHubProvider(gated).connect(CONFIG).getChangeRequestDiff(CR);
+    await new Promise((r) => setTimeout(r, 20));
+    expect([...started].sort()).toEqual(['files', 'pull']);
+    release();
+    const diff = await pending;
+    expect(diff).toEqual(await connect().getChangeRequestDiff(CR));
+    expect(diff.baseSha).toBe('7c1de9a0b2f3c4d5e6f708192a3b4c5d6e7f8091');
+    expect(diff.headSha).toBe('9f2c1ab4e5d6708192a3b4c5d6e7f8091a2b3c4d');
+  });
+
+  it.each(['pending', 'rejected'] as const)(
+    'surfaces the pull error with a %s files call and no unhandled rejection',
+    async (mode) => {
+      const inner = makeFakeGitHubFetch();
+      const unhandled: unknown[] = [];
+      const onUnhandled = (e: unknown) => unhandled.push(e);
+      process.on('unhandledRejection', onUnhandled);
+      try {
+        const conn = createGitHubProvider(async (url, init) => {
+          if (isFiles(url)) {
+            if (mode === 'pending') return new Promise<FetchResponseLike>(() => undefined);
+            throw new Error('files down');
+          }
+          return inner(url, init);
+        }).connect(CONFIG);
+        const err = await conn
+          .getChangeRequestDiff({ repoId: 'acme/core', number: '99999' })
+          .catch((e: unknown) => e);
+        expect(isScmError(err) && err.kind).toBe('notFound');
+        await new Promise((r) => setTimeout(r, 20));
+        expect(unhandled).toEqual([]);
+      } finally {
+        process.off('unhandledRejection', onUnhandled);
+      }
+    },
+  );
+});
+
 describe('source resolution', () => {
   it('reports a well-formed but invisible repository as notVisible, adding nothing', async () => {
     await expect(connect().resolveSource('acme/nope')).resolves.toEqual({
