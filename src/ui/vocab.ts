@@ -81,7 +81,8 @@ export type StageKey =
   | 'scanningAgentFolders'
   | 'clearingCache'
   | 'lookingUp'
-  | 'saving';
+  | 'saving'
+  | 'couldNotOpenPage';
 
 export function stageText(key: StageKey, vocabulary?: Vocabulary): string {
   switch (key) {
@@ -123,6 +124,10 @@ export function stageText(key: StageKey, vocabulary?: Vocabulary): string {
       return 'Looking up…';
     case 'saving':
       return 'Saving…';
+    // Not a stage but the answer when the browser did not open a link; kept
+    // here so every click's wording lives in one place.
+    case 'couldNotOpenPage':
+      return 'Could not open the page';
     default: {
       const exhaustive: never = key;
       return exhaustive;
