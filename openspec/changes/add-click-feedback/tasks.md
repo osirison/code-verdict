@@ -21,9 +21,9 @@
 
 ## 4. Remaining screens and clicks outside the panel
 
-- [ ] 4.1 Settings, dashboard and sidebar pod switch, posted reviews, setup, tuning and changeset placeholders, stages and errors in place. (Main panel screens done; the sidebar pod switch is left.)
-- [ ] 4.2 Window, notification and sidebar progress for clicks outside the panel; busy pickers.
-- [x] 4.3 A refresh that finds nothing new answers "Up to date".
+- [x] 4.1 Settings, dashboard and sidebar pod switch, posted reviews, setup, tuning and changeset placeholders, stages and errors in place. (The sidebar pod switch shows "Loading <change requests>…" in place of the lists, and a failed click shows in the sidebar's notice line.)
+- [x] 4.2 Window, notification and sidebar progress for clicks outside the panel; busy pickers. (Add project and sign-in notifications, palette Refresh window progress, the sidebar view's progress bar and its host-held pressed mark, busy pickers for new changeset and symbol search, host-made click ids, external links.)
+- [x] 4.3 A refresh that finds nothing new answers "Up to date" (dashboard button, sidebar refresh, palette Refresh; none fetches more than before).
 - [ ] 4.4 Review and changeset review click failures reach the stage-line error (today both screens catch, show a pop-up and answer done with success).
 
 ## 5. Docs

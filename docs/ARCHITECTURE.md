@@ -557,6 +557,54 @@ Three pieces cooperate, and none of them knows what a click opens.
   both go to the "Verdict: Timing" output channel (`src/ui/clickTiming.ts`). The two clocks are
   never mixed, because under remote editing they run on different machines.
 
+### The sidebar answers its own clicks
+
+The sidebar is a separate `WebviewView`, so the shared click script and the stage line are not in
+its page; it has a smaller script of its own (`src/ui/sidebarHtml.ts`) and one host class
+(`src/ui/sidebar.ts`).
+
+- **Pressed mark, held on the host.** Every control that posts a message carries a
+  `data-busy-key`. The page marks the clicked control (`aria-busy`, `is-busy`, `aria-disabled`) in
+  the same frame, ignores a second click on it, and posts the key as `busyKey`. The host keeps the
+  busy keys in a set until the click's handler settles. It could not live only in the page: every
+  pod-data landing assigns `webview.html` again, which wipes the page. So the host renders the keys
+  into every document (`data-busy` on `.side`), tells an armed page when a click ends
+  (`verdict:busy` with the keys still busy), and the page re-applies its marks after every region
+  patch (`window.verdictClickPatched`). A page that has not armed yet gets a whole document
+  instead of a message.
+- **Progress bar on the view.** Refresh, the pod switch and Open issue also run under
+  `withProgress({ location: { viewId: 'codeVerdict.sidebar' } })`, the thin bar VS Code draws on
+  the view. The other clicks are quick and show only the pressed mark.
+- **The notice line** (`#sidebar-notice`, a polite live region and a patchable region): the stage
+  while refresh works ("Checking for updates…"), "Up to date" for a moment when nothing changed, and
+  a failure in plain words. The message handler has a catch around it, so a failure lands there
+  and the control is never left busy. A failure stays until the next click.
+- **Refresh adds no platform call.** It reads the shared store, as before. If the held data is
+  the same after the repaint, it says "Up to date" (`stageText('upToDate')`).
+- **Pod switch placeholder.** When the store holds nothing for the pod, `render()` paints the pod
+  header with the lists replaced by "Loading <change requests>…" (noun from the `Vocabulary`)
+  before it waits for the fetch.
+- **Open issue** goes through `openPage` and stays pressed until `openExternal` answers; `false`
+  shows "Could not open the page" in the notice line.
+
+### Clicks outside the panel
+
+A palette command, key chord or status-bar segment has no page of its own to mark, so VS Code's
+progress display answers (`src/ui/outsideFeedback.ts`), and a click that lands on an open screen
+reaches that screen through the same dispatcher:
+
+| Click | Display |
+|---|---|
+| Add project; sign-in setup and the debug pod | notification progress. Add project is cancellable ("Looking up…"; cancelling means the answer is not acted on, the request in flight is not aborted). Sign-in is not cancellable. |
+| Palette Refresh | window progress ("Checking for updates…"); reports "Up to date" for a moment when no new data landed. It makes no platform call of its own. |
+| New changeset | the picker opens at once and is handed the pod data as a promise, so VS Code shows its own busy bar while it loads. |
+| Symbol search in Add context | a quick pick with `busy = true` while the search runs. |
+| Palette, key and status-bar commands on an open screen | the host makes a click id with the `h:` prefix (`AppRoute.command`), so the screen shows the stage line and ends it with done like a click in the page. |
+| Links that open a web page (Open MR, Open issue) | pressed until `openExternal` answers (`openPage`); `false` becomes "Could not open the page". |
+
+Refresh, in the sidebar and the palette, does not fetch fresh data on purpose: that adds platform
+calls and needs the owner's decision. The dashboard's own refresh button does fetch.
+
 ## The status bar shows only what is Verdict's
 
 Spec §14 is drawn from a prototype that mocks the whole VS Code window, so its `⎇ branch` and
