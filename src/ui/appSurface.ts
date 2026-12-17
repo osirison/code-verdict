@@ -4,7 +4,7 @@ import { renderShellDocument } from './appShell';
 import { extractRouteRegions } from './theme';
 import { clickAction, clickActionKey, clickErrorText } from './clickFeedback';
 import { recordPageClick, startHostClick, type HostClickTimer } from './clickTiming';
-import { stageText } from './vocab';
+import { stageText, type Vocabulary } from './vocab';
 
 /**
  * A screen's message handler. It may return its promise: the dispatcher waits
@@ -28,6 +28,13 @@ export interface AppRoute {
    * running for a palette command, a debounce, or after done).
    */
   stage(text: string): void;
+  /**
+   * Tells the dispatcher which platform's words the first stage of a click on
+   * this route uses ("Loading merge requests…" on GitLab). Asked with the
+   * click's message, before any handler runs, so a pod switch can answer with
+   * the pod being switched to; `undefined` keeps the neutral words.
+   */
+  onStageVocabulary(resolve: (message: unknown) => Vocabulary | undefined): void;
   /**
    * A click the host makes itself: a palette command, key chord or status-bar
    * segment acting on this screen. The page posted nothing, so the host makes the
@@ -98,6 +105,8 @@ interface ActiveRoute {
   /** Click ids the page has sent for this route and not yet been answered, oldest first. */
   pendingClicks: string[];
   leaveHandlers: Array<() => void>;
+  /** Names the platform's words for a click's first stage (`AppRoute.onStageVocabulary`). */
+  stageVocabulary?: (message: unknown) => Vocabulary | undefined;
   /** Fired when a second `verdictReady` arrives while already `ready` (#39 follow-up). */
   reloadHandlers: Array<() => void>;
   back?: () => void;
@@ -118,6 +127,9 @@ export class AppSurface {
         if (clickId === undefined) return;
         surface.clickTimers.get(clickId)?.stage(text);
         surface.post({ type: 'verdict:stage', clickId, stage: text });
+      },
+      onStageVocabulary: (resolve) => {
+        if (surface.active) surface.active.stageVocabulary = resolve;
       },
       command: async (message) => {
         if (surface.active !== route) return;
@@ -298,7 +310,14 @@ export class AppSurface {
       // "Working…" and the page shows the line only if it is still pending 100 ms on.
       const first = clickAction(key).stage ?? (clickId.startsWith(HOST_CLICK_PREFIX) ? 'working' : undefined);
       if (first !== undefined) {
-        const text = stageText(first);
+        // A resolver that throws must not cost the click its answer.
+        let vocabulary: Vocabulary | undefined;
+        try {
+          vocabulary = route.stageVocabulary?.(body);
+        } catch {
+          vocabulary = undefined;
+        }
+        const text = stageText(first, vocabulary);
         timer?.stage(text);
         this.post({ type: 'verdict:stage', clickId, stage: text });
       }

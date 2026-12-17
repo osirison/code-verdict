@@ -72,6 +72,16 @@ export class DashboardPanel {
     // stored (possibly stale) html. `painted` is already true, so this
     // re-fetches and repaints in full rather than reshowing the skeleton.
     route.onReload(() => void this.refresh());
+    // The first stage names the platform's own nouns: a pod switch's is the
+    // pod being switched to, which is not the active pod yet.
+    route.onStageVocabulary((rawMessage) => {
+      const message = rawMessage as { type?: unknown; podId?: unknown };
+      const target = message.type === 'selectPod'
+        ? this.podStore.list().find((candidate) => candidate.id === message.podId)
+        : undefined;
+      const pod = target ?? this.podStore.activePod;
+      return pod ? tryGetProvider(pod.providerId)?.vocabulary : undefined;
+    });
     // Handlers return their work (C68): the dispatcher tells the page the click
     // is done only once the screen shows the result or its own error state.
     route.onMessage(async (rawMessage) => {
