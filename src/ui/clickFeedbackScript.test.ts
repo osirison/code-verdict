@@ -92,12 +92,15 @@ const SCREEN_LISTENERS = `
   });
 `;
 
-function load(routeKey = 'review'): { dom: JSDOM; posted: Posted[]; clock: FakeClock; raw: Record<string, unknown>[] } {
+function load(
+  routeKey = 'review',
+  screen: { route: string; listeners: string } = { route: ROUTE, listeners: SCREEN_LISTENERS },
+): { dom: JSDOM; posted: Posted[]; clock: FakeClock; raw: Record<string, unknown>[] } {
   const posted: Posted[] = [];
   const raw: Record<string, unknown>[] = [];
   let clock!: FakeClock;
   const dom: JSDOM = new JSDOM(
-    renderShellDocument({ title: 'Verdict', nonce: 'nonce123', regions: { crumb: '', route: ROUTE }, routeKey }),
+    renderShellDocument({ title: 'Verdict', nonce: 'nonce123', regions: { crumb: '', route: screen.route }, routeKey }),
     {
       runScripts: 'dangerously',
       virtualConsole: new VirtualConsole(),
@@ -119,7 +122,7 @@ function load(routeKey = 'review'): { dom: JSDOM; posted: Posted[]; clock: FakeC
       },
     },
   );
-  dom.window.eval(SCREEN_LISTENERS);
+  dom.window.eval(screen.listeners);
   posted.length = 0;
   return { dom, posted, clock, raw };
 }
@@ -229,6 +232,38 @@ describe('the pressed mark', () => {
     expect(two.getAttribute('aria-busy')).toBe('true');
     host(dom, { type: 'verdict:done', clickId: clickIdOf(posted[1]), ok: true });
     expect(two.hasAttribute('aria-busy')).toBe(false);
+  });
+});
+
+/**
+ * The dashboard's pod menu: the real screen's controls, with no id and no
+ * `data-busy-key`, posting a work action. A pod pick repaints the dashboard
+ * (a patch of the same route) while the pick is still pending.
+ */
+describe('a control with neither an id nor a busy key, redrawn while its click is pending', () => {
+  const POD_MENU = '<div class="route-dashboard"><div id="pod-menu"><button class="pod-option" type="button" data-pod-id="pod-2">Payments squad</button></div></div>';
+  // No listener of the test's own: the resident shell already carries the dashboard's real one.
+  const POD_LISTENERS = '';
+
+  it('is still busy after the patch, and a second press posts nothing', () => {
+    const { dom, posted } = load('dashboard', { route: POD_MENU, listeners: POD_LISTENERS });
+    const press = (): void => {
+      dom.window.document.querySelector('[data-pod-id="pod-2"]')!
+        .dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    };
+    press();
+    expect(posted).toHaveLength(1);
+
+    host(dom, { type: 'verdict:regions', routeKey: 'dashboard', regions: { 'app-route': POD_MENU.replace('Payments squad', 'Payments squad (loading)') } });
+    const redrawn = dom.window.document.querySelector('[data-pod-id="pod-2"]')!;
+    expect(redrawn.textContent).toBe('Payments squad (loading)');
+    expect(redrawn.getAttribute('aria-busy')).toBe('true');
+
+    press();
+    expect(posted).toHaveLength(1);
+
+    host(dom, { type: 'verdict:done', clickId: clickIdOf(posted[0]), ok: true });
+    expect(dom.window.document.querySelector('[data-pod-id="pod-2"]')!.hasAttribute('aria-busy')).toBe(false);
   });
 });
 
