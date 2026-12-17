@@ -105,6 +105,7 @@ import { changesetTrailer } from './changesetOptions';
 import { readAutoAdvance } from './reviewPanelOptions';
 import { escapeHtml } from './theme';
 import { renderMarkdown } from './markdown';
+import { openPage, PageNotOpenedError } from './openPage';
 import { InDiffEditor, locateInWorkspace } from './inDiffEditor';
 import type { SidebarActiveReview, SidebarPendingReview } from './sidebarHtml';
 import { findingFollowUpPrompt, followUpQuestion, type AskPreset } from './findingFollowUp';
@@ -1122,6 +1123,8 @@ export class ReviewFlowPanel {
     try {
       await this.handleMessage(m);
     } catch (e) {
+      // Not a failure of the screen: the stage line says it (see PageNotOpenedError).
+      if (e instanceof PageNotOpenedError) throw e;
       const error = toScmError(e);
       // A refused verdict is an explanation, not a failure: the platform will
       // never accept it, and there is nothing for the user to retry.
@@ -1540,7 +1543,7 @@ export class ReviewFlowPanel {
         return;
       case 'openMr':
         // Reachable from the loading page, where cr is not fetched yet.
-        if (this.cr) void vscode.env.openExternal(vscode.Uri.parse(this.cr.webUrl));
+        if (this.cr) await openPage(this.cr.webUrl);
         return;
       case 'trackReplies':
         void vscode.commands.executeCommand('codeVerdict.internal.postedReviews', {

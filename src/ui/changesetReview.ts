@@ -94,6 +94,7 @@ import { AppSurface, type AppRoute } from './appSurface';
 import { locateInWorkspace } from './inDiffEditor';
 import type { SidebarActiveReview } from './sidebarHtml';
 import { renderMarkdown } from './markdown';
+import { openPage, PageNotOpenedError } from './openPage';
 import { findingFollowUpPrompt, followUpQuestion, type AskPreset } from './findingFollowUp';
 
 export interface ChangesetReviewDeps {
@@ -850,6 +851,8 @@ export class ChangesetReviewPanel {
     try {
       await this.handleMessage(message);
     } catch (error) {
+      // Not a failure of the screen: the stage line says it (see PageNotOpenedError).
+      if (error instanceof PageNotOpenedError) throw error;
       void vscode.window.showErrorMessage(`Verdict: ${toScmError(error).message}`);
       if (!this.disposed) this.render();
     }
@@ -1101,7 +1104,7 @@ export class ChangesetReviewPanel {
       case 'openMr': {
         const item = this.review?.items.find((candidate) => candidate.id === this.selectedId);
         const member = this.changeset.members.find((candidate) => candidate.ref.repoId === item?.repoId && candidate.ref.number === item.crNumber) ?? this.changeset.members[0];
-        if (member) void vscode.env.openExternal(vscode.Uri.parse(member.webUrl));
+        if (member) await openPage(member.webUrl);
         return;
       }
       case 'trackReplies': this.deps.openDashboard(); return;
