@@ -21,8 +21,6 @@ export function lookUp<T>(work: (token: vscode.CancellationToken) => Promise<T>)
   ));
 }
 
-/** How long "Up to date" stays up after a refresh that found nothing new. */
-export const UP_TO_DATE_MS = 700;
 
 /**
  * Window progress (the status bar spinner) while a refresh runs. The work may

@@ -27,7 +27,7 @@ import { NEUTRAL_VOCABULARY } from '../platform/provider';
 import type { Pod } from '../domain/types';
 import { clickErrorText } from './clickFeedback';
 import { openPage } from './openPage';
-import { approxDelay, repoCountOf, stageText } from './vocab';
+import { approxDelay, repoCountOf, stageText, UP_TO_DATE_MS } from './vocab';
 import type { PollPause } from './notifier';
 import type { CodiconAssets } from './theme';
 
@@ -54,9 +54,6 @@ type SidebarDataState = Pick<
 
 /** The sidebar view's id in `package.json`: VS Code's progress bar for sidebar work runs on it. */
 const SIDEBAR_VIEW_ID = 'codeVerdict.sidebar';
-
-/** How long "Up to date" stays up after a refresh that found nothing new (C68). */
-const UP_TO_DATE_MS = 700;
 
 /** Seeded before the first fetch even starts, so a patch racing that window
  * has a defined base rather than nothing to patch onto. */

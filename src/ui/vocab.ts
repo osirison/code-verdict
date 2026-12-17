@@ -55,12 +55,18 @@ export function elapsedClock(ms: number): string {
 }
 
 /**
+ * How long the `upToDate` stage stays up after a refresh that found nothing
+ * new (C68). One value for the dashboard, the sidebar and the palette.
+ */
+export const UP_TO_DATE_MS = 700;
+
+/**
  * The stage line's wording (C68): what a click is waiting for, in one place so
  * every screen and the action table in `clickFeedback.ts` say the same thing.
  * Keys, not strings, in the table — and the platform noun, where a stage has
  * one, comes from the active `Vocabulary` (the vocabulary test bans literals).
- * With no vocabulary at hand (the dispatcher has none) the neutral contract's
- * own words are used.
+ * With no vocabulary given the neutral contract's own words are used; the
+ * dispatcher gets one from the screen (`AppRoute.onStageVocabulary`).
  */
 export type StageKey =
   | 'working'

@@ -11,11 +11,7 @@ import { toViewState } from './dashboardState';
 import { AppSurface, type AppRoute } from './appSurface';
 import { tryGetProvider } from '../platform/registry';
 import { NEUTRAL_VOCABULARY } from '../platform/provider';
-import { repoCountOf, stageText } from './vocab';
-
-/** The stage a refresh that found nothing new shows before it is done, and for how long. */
-const UP_TO_DATE_TEXT = 'Up to date';
-const UP_TO_DATE_MS = 700;
+import { repoCountOf, stageText, UP_TO_DATE_MS } from './vocab';
 
 export class DashboardPanel {
   private static current: DashboardPanel | undefined;
@@ -139,7 +135,7 @@ export class DashboardPanel {
     // The store tells subscribers only when data changed, so no landing means
     // the fetch found nothing new. Say so for a moment: no extra platform call.
     if (this.landed === landedBefore && !this.disposed) {
-      this.route.stage(UP_TO_DATE_TEXT);
+      this.route.stage(stageText('upToDate'));
       await new Promise((resolve) => setTimeout(resolve, this.deps.upToDateMs ?? UP_TO_DATE_MS));
     }
   }
