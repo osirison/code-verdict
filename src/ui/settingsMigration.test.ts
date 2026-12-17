@@ -218,6 +218,24 @@ describe('a settings cleanup that cannot fail activation', () => {
   });
 });
 
+describe('the review profile settings are live settings, not stale ones (C74)', () => {
+  it('names neither codeVerdict.profile nor codeVerdict.projects as removable', () => {
+    expect(REMOVED_SETTING_KEYS).not.toContain('profile');
+    expect(REMOVED_SETTING_KEYS).not.toContain('projects');
+  });
+
+  it('a sweep over a configuration that holds both writes nothing and says nothing', async () => {
+    seed('profile', 'global', 'thorough');
+    seed('projects', 'global', { 'gitlab.com/group/app': { profile: 'quick' } });
+    seed('profile', 'workspace', 'quick');
+    const { removed, notify, trace } = await sweep();
+    expect(removed).toEqual([]);
+    expect(world.updates).toEqual([]);
+    expect(notify).toEqual([]);
+    expect(trace).toEqual([]);
+  });
+});
+
 describe('what the user is told', () => {
   // `notifier.runsInterrupted`'s rule — silent when the activation sweep did
   // nothing, one summary when it did. One toast per key would be seven toasts

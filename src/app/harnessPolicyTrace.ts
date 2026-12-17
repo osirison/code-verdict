@@ -60,6 +60,7 @@
 import type { AgentTraceSink } from './agentTrace';
 import { sanitizePublicText } from './harnessActivitySanitizer';
 import { formatTimeOfDay } from './traceClock';
+import type { RiskCoverageRules } from './harnessRiskFloors';
 import type { HarnessPolicy } from '../domain/harnessPolicy';
 import {
   baseRevisionKindOf,
@@ -92,6 +93,14 @@ export interface ResolvedHarnessSetting {
   readonly origin: HarnessSettingOrigin;
   /** Only ever set for `'rejected'`: the raw thing settings.json held, rendered through `formatSuppliedValue` and never printed verbatim unless it is a number or a boolean. */
   readonly supplied?: unknown;
+  /**
+   * Only set when the value came from a layer beyond settings.json and the shipped default: a profile
+   * (`your profile thorough`, `repository gitlab.com/group/app profile quick`) or a repository's own
+   * setting (`repository gitlab.com/group/app`). Absent, the line reads exactly as it always did.
+   */
+  readonly layer?: string;
+  /** Values a layer held that the policy could not use and passed over, each with the layer it came from. Absent when there were none. */
+  readonly rejections?: readonly { readonly layer: string; readonly supplied: unknown }[];
 }
 
 /**
@@ -107,6 +116,19 @@ export interface ResolvedHarnessSetting {
 export interface ResolvedHarnessPolicy {
   readonly policy: HarnessPolicy;
   readonly settings: readonly ResolvedHarnessSetting[];
+  /** Facts about the lookup that are not one setting's: which repository key was looked up, or that none could be. Absent when there is nothing to say, so a run without profiles writes the block it always did. */
+  readonly notes?: readonly string[];
+}
+
+/** Which attempt to resolve settings for: the pod the run belongs to and the repository of each member of its target. */
+export interface AttemptSettingsScope {
+  readonly podId: string;
+  readonly repoIds: readonly string[];
+}
+
+/** The policy, the risk coverage rules and their provenance, from one configuration read — so the rules can never describe a different configuration from the policy. */
+export interface AttemptSettings extends ResolvedHarnessPolicy {
+  readonly riskCoverageRules: RiskCoverageRules;
 }
 
 /** What `renderAttemptConfiguration` needs; the snapshot carries every attempt fact worth stating and this module reads only identifiers and digests out of it — never `criteria`, never `agentInstructions`. */
@@ -114,6 +136,8 @@ export interface AttemptConfigurationFacts {
   readonly snapshot: ReviewRunSnapshot;
   /** Undefined when the host wired no settings reader (every test that passes a bare `policy`); the block says so rather than guessing an origin. */
   readonly settings: readonly ResolvedHarnessSetting[] | undefined;
+  /** `ResolvedHarnessPolicy.notes`; one line each after the settings. */
+  readonly notes?: readonly string[] | undefined;
 }
 
 /**
@@ -157,11 +181,16 @@ function attemptTag(snapshot: ReviewRunSnapshot): string {
  */
 function settingLine(tag: string, setting: ResolvedHarnessSetting): string {
   const head = `[${tag}] policy ${setting.settingKey}=${String(setting.value)}`;
+  // A value a profile or a repository's own setting passed over, named with the layer it came from.
+  // Empty — and so no change to the line — whenever no such layer was involved.
+  const passedOver = (setting.rejections ?? [])
+    .map((rejection) => ` — REJECTED: ${rejection.layer} supplied ${formatSuppliedValue(rejection.supplied)}, not used`)
+    .join('');
   switch (setting.origin) {
     case 'setting':
-      return `${head} (settings.json)`;
+      return `${head} (${setting.layer ?? 'settings.json'})${passedOver}`;
     case 'default':
-      return `${head} (shipped default)`;
+      return `${head} (shipped default)${passedOver}`;
     case 'rejected':
       return `${head} — REJECTED: settings.json supplied ${formatSuppliedValue(setting.supplied)}, not used; the attempt runs on ${String(setting.value)}`;
   }
@@ -172,7 +201,13 @@ function summaryLine(tag: string, settings: readonly ResolvedHarnessSetting[]): 
   const count = (origin: HarnessSettingOrigin): number => settings.filter((setting) => setting.origin === origin).length;
   const rejected = count('rejected');
   const rejectedNote = rejected > 0 ? `, ${rejected} REJECTED` : '';
-  return `[${tag}] policy ${settings.length} setting(s): ${count('setting')} from settings.json, ${count('default')} shipped default${rejectedNote}`;
+  // Settings taken from a profile or a repository's own setting are counted apart from settings.json,
+  // and the clause is absent when there are none, so a run without profiles keeps its old line.
+  const layered = settings.filter((setting) => setting.origin === 'setting' && setting.layer !== undefined).length;
+  const layeredNote = layered > 0 ? `, ${layered} from a profile or repository` : '';
+  const passedOver = settings.filter((setting) => (setting.rejections?.length ?? 0) > 0).length;
+  const passedOverNote = passedOver > 0 ? `, ${passedOver} with a REJECTED value passed over` : '';
+  return `[${tag}] policy ${settings.length} setting(s): ${count('setting') - layered} from settings.json${layeredNote}, ${count('default')} shipped default${rejectedNote}${passedOverNote}`;
 }
 
 /**
@@ -215,6 +250,7 @@ export function renderAttemptConfiguration(facts: AttemptConfigurationFacts): re
   } else {
     lines.push(summaryLine(tag, settings));
     for (const setting of settings) lines.push(settingLine(tag, setting));
+    for (const note of facts.notes ?? []) lines.push(`[${tag}] policy note: ${note}`);
   }
 
   lines.push(`===== end resolved configuration for ${tag} =====`);

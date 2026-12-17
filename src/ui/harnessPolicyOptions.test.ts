@@ -10,6 +10,7 @@ import {
   type ResolvedHarnessSetting,
 } from '../app/harnessPolicyTrace';
 import { DEFAULT_CRITERIA } from '../domain/criteria';
+import { PROFILED_SETTING_KEYS } from '../domain/settingsProfiles';
 import { DEFAULT_HARNESS_POLICY, HARNESS_POLICY_VERSION } from '../domain/harnessPolicy';
 import type { ReviewRunSnapshot } from '../domain/reviewRunSnapshot';
 import type { ChangedFileEntry, InvestigationSnapshotRef } from '../platform/types';
@@ -264,6 +265,68 @@ describe('package.json cannot drift from DEFAULT_HARNESS_POLICY', () => {
     ]) {
       expect(manifestProperties[`codeVerdict.harness.${pageSizeKey}`]).toBeUndefined();
     }
+  });
+});
+
+/**
+ * Every contributed `codeVerdict.*` setting sits in exactly one bucket, so a new setting cannot ship
+ * without someone deciding whether a review profile should set it. 7 + 2 + 38 = 47.
+ */
+describe('every contributed setting is in exactly one profile bucket (C74)', () => {
+  const PROFILE_KEYS = ['codeVerdict.profile', 'codeVerdict.projects'];
+  const PROFILED = PROFILED_SETTING_KEYS.map((key) => `codeVerdict.harness.${key}`);
+  // Not profiled, and why: a profile sets only the seven harness limits that decide how much a
+  // review reads. The three `context.*` budgets are not applied by the harness review path today
+  // (`RunInput.contextBudgets` is read only by the one-shot prompt in `lmAgent.ts`, which now
+  // serves the context-usage meter); the rest are not review thoroughness.
+  const NOT_PROFILED = [
+    'codeVerdict.instanceUrl',
+    'codeVerdict.agentLocations',
+    'codeVerdict.showDemoAgent',
+    'codeVerdict.autoAdvance',
+    'codeVerdict.context.sectionBudget',
+    'codeVerdict.context.totalBudget',
+    'codeVerdict.context.maxLinkedItems',
+    'codeVerdict.context.includeTitle',
+    'codeVerdict.context.includeDescription',
+    'codeVerdict.context.includeLinkedItems',
+    'codeVerdict.contextUsage.enabled',
+    'codeVerdict.harness.maxPromptKilobytesPerTurn',
+    'codeVerdict.harness.highRiskReservePercent',
+    'codeVerdict.harness.verificationReservePercent',
+    'codeVerdict.harness.transientRetriesPerOperation',
+    'codeVerdict.harness.checkpointCadenceToolCalls',
+    'codeVerdict.harness.retainedCheckpointsPerLineage',
+    'codeVerdict.harness.terminalAttemptHistoryCount',
+    'codeVerdict.harness.terminalAttemptHistoryMaxAgeDays',
+    'codeVerdict.agentVoice',
+    'codeVerdict.agentRun.firstOutputSeconds',
+    'codeVerdict.agentRun.inactivitySeconds',
+    'codeVerdict.agentRun.ceilingSeconds',
+    'codeVerdict.agentRun.maxConcurrent',
+    'codeVerdict.notifications.quietMode',
+    'codeVerdict.notifications.events.agentFinished',
+    'codeVerdict.notifications.events.replyPosted',
+    'codeVerdict.notifications.events.authorPushed',
+    'codeVerdict.notifications.events.pipelineFailed',
+    'codeVerdict.notifications.events.reviewRequested',
+    'codeVerdict.notifications.events.mentioned',
+    'codeVerdict.notifications.events.threadStale',
+    'codeVerdict.notifications.digestCadence',
+    'codeVerdict.notifications.pollIntervalSeconds',
+    'codeVerdict.changesets.trailer',
+    'codeVerdict.changesets.branchDetection',
+    'codeVerdict.trace.api',
+    'codeVerdict.trace.rawPayloads',
+  ];
+
+  it('splits 47 settings into 7 profiled, 2 profile keys and 38 not profiled, with no overlap and none missing', () => {
+    expect(PROFILED).toHaveLength(7);
+    expect(PROFILE_KEYS).toHaveLength(2);
+    expect(NOT_PROFILED).toHaveLength(38);
+    const buckets = [...PROFILED, ...PROFILE_KEYS, ...NOT_PROFILED];
+    expect(new Set(buckets).size).toBe(47);
+    expect(Object.keys(manifestProperties).filter((key) => key.startsWith('codeVerdict.')).sort()).toEqual([...buckets].sort());
   });
 });
 
