@@ -20,7 +20,7 @@ import { lifecycleForPhase, orderActivity, reduceActivity } from '../app/harness
 import type { Vocabulary } from './vocab';
 import { cap, countOf, elapsedClock, runLifecycleLabel } from './vocab';
 import { escapeHtml as e } from './dashboardHtml';
-import { renderPage, type RouteAssets } from './theme';
+import { renderPage, renderWebLink, type RouteAssets } from './theme';
 import { MARKDOWN_CSS, renderMarkdown } from './markdown';
 
 export type FlowScreen = 'agent' | 'running' | 'triage' | 'clean' | 'summary' | 'submitting' | 'done';
@@ -53,6 +53,8 @@ export interface TriageItemView {
   thread: Array<{ label: string; text: string }>;
   projectLabel?: string;
   refLabel?: string;
+  /** The member's address on the site (C70); absent in the demo pod and for an off-site address, and the label stays plain. */
+  refUrl?: string;
   /** New commits moved this finding off the line the agent read (spec §5). */
   lineMoved?: boolean;
   /**
@@ -93,6 +95,12 @@ export interface ReviewContextView {
   truncated: boolean;
   /** One block per change request under review; `label` names the member in changeset scope. */
   entries: readonly ReviewContextEntry[];
+  /**
+   * Site addresses of the read linked items (C70), keyed `<entry index>:<number>`.
+   * Apart from `entries` so the prompt's own values are not touched; an item
+   * with no key here stays plain text.
+   */
+  itemUrls?: Readonly<Record<string, string>>;
 }
 
 export interface ChangesetReviewScope {
@@ -100,6 +108,10 @@ export interface ChangesetReviewScope {
   name: string;
   /** Branch- and manual-detected changesets have no linked issue. */
   linkedIssue?: string;
+  /** Set only when the linked issue was matched to a work item in one of the members' projects (C70). */
+  linkedIssueUrl?: string;
+  /** Each member for the done screen (C70): its label, and its address when it has one. */
+  members?: Array<{ label: string; url?: string }>;
   memberCount: number;
   projectCount: number;
   refs: string[];
@@ -329,7 +341,10 @@ export interface FlowViewState {
   username: string;
   // done
   doneSentence: string;
+  /** The change request's address on the site, or '' when it has none to show (C70). */
   crWebUrl: string;
+  /** The project's page on the site (C70); absent when it cannot be built. */
+  projectUrl?: string;
 }
 
 export type FlowMessage =
@@ -413,7 +428,7 @@ export type FlowMessage =
   | { type: 'approve' }
   | { type: 'lowerBar' }
   | { type: 'backToDashboard' }
-  | { type: 'openMr' }
+  | { type: 'openWeb'; url: string }
   | { type: 'trackReplies' }
   | { type: 'openTuning' }
   | { type: 'reviewSingle'; repoId: string; number: string }
@@ -823,8 +838,20 @@ function catPill(category: Category): string {
   return `<span class="pill pill-cat-${category}">${e(ALL_CATEGORY_LABELS[category])}</span>`;
 }
 
-function subline(h: FlowHeaderInfo): string {
-  return `<div class="subline">${e(h.refLabel)} · ${e(h.projectPath)} · ${e(h.branch)} · ${h.fileCount} files, +${h.added} −${h.removed}</div>`;
+/** "!42 · group/project" with the number and the project as site links when their addresses are known (C70). */
+function refAndProject(s: FlowViewState): string {
+  const platform = s.vocabulary.platformName;
+  return `${renderWebLink(s.header.refLabel, s.crWebUrl, platform)} · ${renderWebLink(s.header.projectPath, s.projectUrl, platform)}`;
+}
+
+/** "project · !42" on a finding of a combined review; the number links to that member's address (C70). */
+function findingOwner(view: TriageItemView, platformName: string): string {
+  return `${e(view.projectLabel ?? '')} · ${renderWebLink(view.refLabel ?? '', view.refUrl, platformName)}`;
+}
+
+function subline(s: FlowViewState): string {
+  const h = s.header;
+  return `<div class="subline">${refAndProject(s)} · ${e(h.branch)} · ${h.fileCount} files, +${h.added} −${h.removed}</div>`;
 }
 
 // ---- §3 Run review ---------------------------------------------------------
@@ -1025,7 +1052,7 @@ function renderRunReview(s: FlowViewState): string {
   })();
 
   return `<div class="wrap">
-    ${subline(s.header)}
+    ${subline(s)}
     ${
       s.memberOfChangeset
         ? `<div class="cs-note">⧉ Part of ${e(s.memberOfChangeset.name)} · ${s.memberOfChangeset.memberCount} ${e(s.vocabulary.changeRequestAbbrev)}s ship together — <a href="#" id="open-changeset" data-changeset="${e(s.memberOfChangeset.id)}">open the changeset</a></div>`
@@ -1779,7 +1806,7 @@ function triageHeader(s: FlowViewState): string {
   return `${scope}${attachmentWarningNotice(s)}<div class="tri-head">
     <div>
       <div class="tri-title">${e(s.header.title)}</div>
-      <div class="tri-meta">${e(s.header.refLabel)} · ${e(s.header.projectPath)}${s.reviewEffortLabel ? ` · effort ${e(s.reviewEffortLabel)}` : ''}${e(retainedTriageNote(s))}</div>
+      <div class="tri-meta">${refAndProject(s)}${s.reviewEffortLabel ? ` · effort ${e(s.reviewEffortLabel)}` : ''}${e(retainedTriageNote(s))}</div>
     </div>
     <div class="tallies">${tallies}</div>
     <div class="seg mode" id="mode">
@@ -1821,7 +1848,7 @@ function reviewContextPanel(s: FlowViewState): string {
         : `no ${vocabulary.changeRequestNoun} description`
       : countOf(vocabulary, view.entries.length);
 
-  const linkedItem = (item: LinkedWorkItem): string => {
+  const linkedItem = (item: LinkedWorkItem, entryIndex: number): string => {
     if (!item.resolved) {
       // Both providers list open items only, so a closed one lands here too —
       // the reference is genuinely all the agent got.
@@ -1832,13 +1859,15 @@ function reviewContextPanel(s: FlowViewState): string {
       ? `<div class="ctx-text">${e(item.description)}</div>`
       : `<div class="ctx-none">This ${e(vocabulary.workItemNoun)} has no description.</div>`;
     // Joined from what is there: `resolved` guarantees the number alone.
-    const head = [`#${e(item.number)}`, item.state ? e(item.state) : '', item.title ? e(item.title) : '']
+    // Only a read item can have an address; one known by number alone stays plain (C70).
+    const number = renderWebLink(`#${item.number}`, view.itemUrls?.[`${entryIndex}:${item.number}`], vocabulary.platformName);
+    const head = [number, item.state ? e(item.state) : '', item.title ? e(item.title) : '']
       .filter((part) => part !== '')
       .join(' · ');
     return `<div class="ctx-item"><div class="ctx-item-head">${head}</div>${body}</div>`;
   };
 
-  const block = (entry: ReviewContextEntry): string => {
+  const block = (entry: ReviewContextEntry, entryIndex: number): string => {
     const { context, label } = entry;
     const description = context.description
       ? `<div class="ctx-text">${e(context.description)}</div>`
@@ -1846,7 +1875,7 @@ function reviewContextPanel(s: FlowViewState): string {
     const items =
       context.linkedItems.length === 0
         ? `<div class="ctx-none">No ${e(vocabulary.workItemNoun)} is linked from the description — the agent was given this ${e(vocabulary.changeRequestNoun)} alone.</div>`
-        : context.linkedItems.map(linkedItem).join('');
+        : context.linkedItems.map((item) => linkedItem(item, entryIndex)).join('');
     return `<div class="ctx-block">
       <div class="ctx-block-head">${label ? `${e(label)} · ` : ''}${e(context.title)}</div>
       ${description}${items}
@@ -1912,7 +1941,7 @@ function summaryOnlyNotice(view: TriageItemView): string {
 
 function itemDetail(view: TriageItemView, agentLabel: string, vocabulary: Vocabulary, repoLabels?: Record<string, string>, modelLabel?: string): string {
   const item = view.item;
-  const owner = view.projectLabel && view.refLabel ? `<span class="agent-fg">${e(view.projectLabel)} · ${e(view.refLabel)}</span> · ` : '';
+  const owner = view.projectLabel && view.refLabel ? `<span class="agent-fg">${findingOwner(view, vocabulary.platformName)}</span> · ` : '';
   const targetControl = (span: NonNullable<ReviewItem['spans']>[number]): string => {
     const target = view.crossTargets?.find((candidate) => candidate.repoId === span.repoId && candidate.location === span.location);
     if (!target) return '';
@@ -2008,7 +2037,7 @@ function renderTriageQueue(s: FlowViewState, _agentLabel: string): string {
         selected
           ? `<div class="qrow">${sevChip(selected.item.severity)}${selected.item.cross ? '<span class="pill pill-agent">⧉ cross-repo</span>' : ''}${!isReviewItemAnchored(selected.item) ? '<span class="pill pill-agent">summary only</span>' : ''}${catPill(selected.item.category)}${movedChip(selected)}<span class="dim">confidence ${selected.item.confidence}%</span></div>
         <div class="qtitle">${e(selected.item.title)}</div>
-        <div class="detail-meta">${selected.projectLabel && selected.refLabel ? `<span class="agent-fg">${e(selected.projectLabel)} · ${e(selected.refLabel)}</span> · ` : ''}${e(selected.item.file)}:${selected.item.line}</div>
+        <div class="detail-meta">${selected.projectLabel && selected.refLabel ? `<span class="agent-fg">${findingOwner(selected, s.vocabulary.platformName)}</span> · ` : ''}${e(selected.item.file)}:${selected.item.line}</div>
         <div class="code-card"><div class="code-body">${e(selected.item.code)}</div></div>
         <div class="prose md">${renderMarkdown(selected.item.body)}</div>
         ${summaryOnlyNotice(selected)}
@@ -2070,7 +2099,7 @@ function renderTriageDiff(s: FlowViewState): string {
     return `<div class="diff-line ${line.kind} ${flagged ? 'diff-flagged' : ''} ${sevClass}"><span class="diff-gutter">${lineNumber ?? ''}</span><span class="diff-prefix">${prefix}</span><span class="diff-text">${e(line.text)}</span></div>${flagged ? widget : ''}`;
   }).join('');
   return `${triageHeader(s)}<div class="diff-wrap">
-    <div class="diff-file-head"><span class="diff-file-path">${selected.projectLabel && selected.refLabel ? `${e(selected.projectLabel)} · ${e(selected.refLabel)} · ` : ''}${e(item.file)}</span><span class="diff-file-count">${itemIndex + 1} of ${s.items.length}</span><button class="diff-nav" id="prev-item" title="Previous finding">↑ prev</button><button class="diff-nav" id="next-item" title="Next finding">↓ next</button></div>
+    <div class="diff-file-head"><span class="diff-file-path">${selected.projectLabel && selected.refLabel ? `${findingOwner(selected, s.vocabulary.platformName)} · ` : ''}${e(item.file)}</span><span class="diff-file-count">${itemIndex + 1} of ${s.items.length}</span><button class="diff-nav" id="prev-item" title="Previous finding">↑ prev</button><button class="diff-nav" id="next-item" title="Next finding">↓ next</button></div>
     <div class="diff-code">${lines || widget}</div>
   </div>`;
 }
@@ -2154,7 +2183,7 @@ function renderSummary(s: FlowViewState): string {
   const withheldInline = accepted.filter((view) => withheldInlineItemIds.has(view.item.id));
   const rejected = s.items.filter((v) => v.verdict === 'rejected');
   return `<div class="wrap wrap-wide">
-    ${subline(s.header)}
+    ${subline(s)}
     <div>
       <h1>${s.changeset ? `Submit review across ${s.changeset.memberCount} ${e(s.vocabulary.changeRequestNounPlural)}` : `Submit review to ${e(s.vocabulary.platformName)}`}</h1>
       <p class="lede">${s.items.length} findings triaged — ${s.counts.accepted} accepted, ${s.counts.rejected} rejected, ${s.counts.skipped} skipped.</p>
@@ -2170,7 +2199,7 @@ function renderSummary(s: FlowViewState): string {
       <div class="sum-card-head"><span>Summary comment · editable</span><a href="#" id="regenerate">Regenerate</a></div>
       <textarea class="summary" id="summary-text">${e(s.summaryText)}</textarea>
     </div>
-    ${s.changeset ? `<div class="cs-note">⧉ Posted to all ${s.changeset.memberCount} ${e(s.vocabulary.changeRequestNounPlural)} in this changeset, each comment landing in the repo it belongs to, cross-linked to ${e(s.changeset.linkedIssue ?? s.changeset.name)}.</div>` : ''}
+    ${s.changeset ? `<div class="cs-note">⧉ Posted to all ${s.changeset.memberCount} ${e(s.vocabulary.changeRequestNounPlural)} in this changeset, each comment landing in the repo it belongs to, cross-linked to ${s.changeset.linkedIssue ? renderWebLink(s.changeset.linkedIssue, s.changeset.linkedIssueUrl, s.vocabulary.platformName) : e(s.changeset.name)}.</div>` : ''}
     <div class="card">
       <div class="sum-card-head"><span>Line comments to post (${inlineAccepted.length})</span></div>
       ${
@@ -2248,16 +2277,15 @@ function renderSummary(s: FlowViewState): string {
 function renderDone(s: FlowViewState): string {
   return `<div class="done-col">
     <div class="ok-circle">✓</div>
-    <h1>${s.changeset ? `Review submitted across ${s.changeset.memberCount} ${e(s.vocabulary.changeRequestAbbrev)}s` : `Review submitted to ${e(s.header.refLabel)}`}</h1>
+    <h1>${s.changeset ? `Review submitted across ${s.changeset.memberCount} ${e(s.vocabulary.changeRequestAbbrev)}s` : `Review submitted to ${renderWebLink(s.header.refLabel, s.crWebUrl, s.vocabulary.platformName)}`}</h1>
+    ${s.changeset?.members?.length ? `<p class="lede done-members">${s.changeset.members.map((member) => renderWebLink(member.label, member.url, s.vocabulary.platformName)).join(' · ')}</p>` : ''}
     <p class="lede">${e(s.doneSentence)}</p>
     ${retainedMetaLine(s)}
     ${retainedDetailsBlock(s)}
     <div class="actions-row actions-center">
       <button class="btn btn-accent" id="track-replies">Track replies</button>
       <button class="btn" id="new-run">Run a new review</button>
-      <button class="btn" id="back-dash">Back to dashboard</button>
-      <button class="btn" id="open-mr">Open ${e(s.vocabulary.changeRequestAbbrev)} in ${e(s.vocabulary.platformName)}</button>
-    </div>
+      <button class="btn" id="back-dash">Back to dashboard</button>    </div>
   </div>`;
 }
 
@@ -2520,7 +2548,7 @@ document.addEventListener('change', (ev) => { if (ev.target.id === 'opt-thread')
 document.addEventListener('change', (ev) => { if (ev.target.id === 'opt-changes') post({ type: 'toggleOption', option: 'requestChanges' }); });
 on('submit', 'submit'); on('retry-submit', 'retrySubmit'); on('reconnect', 'reconnect'); on('back-triage', 'backToTriage'); on('copy-md', 'copyMarkdown');
 on('approve', 'approve'); on('lower-bar', 'lowerBar'); on('back-dash', 'backToDashboard');
-on('track-replies', 'trackReplies'); on('open-mr', 'openMr'); on('tuning-link', 'openTuning');
+on('track-replies', 'trackReplies'); on('tuning-link', 'openTuning');
 document.addEventListener('click', (ev) => {
   if (!ev.target.closest('#review-single')) return;
   ev.preventDefault();

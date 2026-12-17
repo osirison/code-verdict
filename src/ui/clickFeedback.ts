@@ -57,7 +57,6 @@ const REVIEW_FLOW_ACTIONS: Readonly<Record<string, ClickAction>> = {
   reanchor: { kind: 'work', stage: 'loadingNewDiff', retryable: true },
   approve: { kind: 'work', stage: 'approving', retryable: true },
   ask: { kind: 'work', stage: 'thinking' },
-  openMr: { kind: 'external' },
   // A site link on the page (C70): one message for every item word.
   openWeb: { kind: 'external' },
   backToDashboard: { kind: 'navigate' },

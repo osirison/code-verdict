@@ -142,7 +142,7 @@ function changeRequest(number: string, title: string): ChangeRequest {
     targetBranch: 'main',
     author: { username: 'author' },
     reviewers: [],
-    webUrl: `https://example.test/pr/${number}`,
+    webUrl: `https://github.example/acme/repo/pull/${number}`,
     updatedAt: '2026-08-20T09:00:00Z',
     headSha: 'aaaa',
   };
@@ -931,7 +931,7 @@ describe('click feedback on the changeset review (C68)', () => {
     expect(log.htmlAtDone[0]).toContain('data-flow-screen="running"');
   });
 
-  it('openMr: done waits for openExternal, and a page that could not open is said so on the stage line', async () => {
+  it('openWeb: done waits for openExternal, and a page that could not open is said so on the stage line (C70)', async () => {
     await openPanel();
     const { env } = await import('vscode');
     let settle!: (opened: boolean) => void;
@@ -942,7 +942,7 @@ describe('click feedback on the changeset review (C68)', () => {
       return Promise.resolve(true);
     });
 
-    const dispatched = send({ type: 'openMr', clickId: 'c20' });
+    const dispatched = send({ type: 'openWeb', url: 'https://github.example/acme/repo/pull/1', clickId: 'c20' });
     await vi.waitFor(() => expect(settle).toBeTypeOf('function'));
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(sent).toEqual([]);
@@ -952,7 +952,22 @@ describe('click feedback on the changeset review (C68)', () => {
     expect(sent).toEqual([{ type: 'verdict:done', clickId: 'c20', ok: false, error: 'Could not open the page' }]);
   });
 
-  it('openMr that opens is done with ok', async () => {
+  it('openWeb on another host never reaches VS Code and ends with the error on the stage line (C70)', async () => {
+    await openPanel();
+    const { env } = await import('vscode');
+    vi.mocked(env.openExternal).mockClear();
+    const sent: Array<Record<string, unknown>> = [];
+    panel.webview.postMessage.mockImplementation((m: Record<string, unknown>) => {
+      if (m.type === 'verdict:done') sent.push(m);
+      return Promise.resolve(true);
+    });
+
+    await send({ type: 'openWeb', url: 'https://github.example.evil.example/acme/repo/pull/1', clickId: 'c22' });
+    expect(env.openExternal).not.toHaveBeenCalled();
+    expect(sent).toEqual([{ type: 'verdict:done', clickId: 'c22', ok: false, error: 'Could not open the page' }]);
+  });
+
+  it('openWeb that opens is done with ok (C70)', async () => {
     await openPanel();
     const { env } = await import('vscode');
     vi.mocked(env.openExternal).mockImplementationOnce(() => Promise.resolve(true));
@@ -962,7 +977,7 @@ describe('click feedback on the changeset review (C68)', () => {
       return Promise.resolve(true);
     });
 
-    await send({ type: 'openMr', clickId: 'c21' });
+    await send({ type: 'openWeb', url: 'https://github.example/acme/repo/pull/1', clickId: 'c21' });
     expect(sent).toEqual([{ type: 'verdict:done', clickId: 'c21', ok: true }]);
   });
 

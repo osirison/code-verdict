@@ -315,6 +315,7 @@ const PROVIDER = {
   vocabulary: GITHUB_VOCABULARY,
   capabilities: { requestChanges: true, batchedReview: true },
   authModesFor: () => ['token'],
+  repoWebUrl: (instanceUrl: string, path: string) => `${instanceUrl}/${path}`,
   connect: () => {
     throw new Error('the connection is mocked');
   },
@@ -2041,7 +2042,7 @@ describe('click feedback on the review screen (C68)', () => {
     expect(log.events[0]).toBe('stage:Working…');
   });
 
-  it('openMr: done waits for openExternal, and a page that could not open is said so on the stage line', async () => {
+  it('openWeb: done waits for openExternal, and a page that could not open is said so on the stage line (C70)', async () => {
     const h = await harness();
     await h.open();
     const log = record();
@@ -2049,7 +2050,7 @@ describe('click feedback on the review screen (C68)', () => {
     let settle!: (opened: boolean) => void;
     vi.mocked(vscode.env.openExternal).mockImplementationOnce(() => new Promise<boolean>((resolve) => { settle = resolve; }));
 
-    const dispatched = handlers.message?.({ type: 'openMr', clickId: 'c20' }) as Promise<void>;
+    const dispatched = handlers.message?.({ type: 'openWeb', url: 'https://example.test/pr/7', clickId: 'c20' }) as Promise<void>;
     await vi.waitFor(() => expect(settle).toBeTypeOf('function'));
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(log.sent('verdict:done')).toEqual([]);
@@ -2059,14 +2060,26 @@ describe('click feedback on the review screen (C68)', () => {
     expect(log.sent('verdict:done')).toEqual([{ type: 'verdict:done', clickId: 'c20', ok: false, error: 'Could not open the page' }]);
   });
 
-  it('openMr that opens is done with ok', async () => {
+  it('openWeb on another host never reaches VS Code and ends with the error on the stage line (C70)', async () => {
+    const h = await harness();
+    await h.open();
+    const log = record();
+    const vscode = await import('vscode');
+    vi.mocked(vscode.env.openExternal).mockClear();
+
+    await (handlers.message?.({ type: 'openWeb', url: 'https://example.test.evil.example/pr/7', clickId: 'c22' }) as Promise<void>);
+    expect(vscode.env.openExternal).not.toHaveBeenCalled();
+    expect(log.sent('verdict:done')).toEqual([{ type: 'verdict:done', clickId: 'c22', ok: false, error: 'Could not open the page' }]);
+  });
+
+  it('openWeb that opens is done with ok (C70)', async () => {
     const h = await harness();
     await h.open();
     const log = record();
     const vscode = await import('vscode');
     vi.mocked(vscode.env.openExternal).mockImplementationOnce(() => Promise.resolve(true));
 
-    await (handlers.message?.({ type: 'openMr', clickId: 'c21' }) as Promise<void>);
+    await (handlers.message?.({ type: 'openWeb', url: 'https://example.test/pr/7', clickId: 'c21' }) as Promise<void>);
     expect(log.sent('verdict:done')).toEqual([{ type: 'verdict:done', clickId: 'c21', ok: true }]);
   });
 

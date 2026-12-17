@@ -54,6 +54,19 @@ describe('changeset detection — trailer route', () => {
     expect(changeset?.members.map((member) => member.projectPath)).toContain('hve/web/console');
   });
 
+  it('carries the linked issue address only when it matched a work item in a member project (C70)', () => {
+    const issue = (repoId: string) => ({
+      id: '1180', repoId, number: '1180', title: 'Key rotation', state: 'open' as const,
+      updatedAt: '2026-07-30T00:00:00.000Z', webUrl: `https://gitlab.example/${repoId}/-/issues/1180`,
+    });
+    expect(detectChangesets(pod, CHANGE_REQUESTS, [issue('9101')])[0]?.linkedIssueUrl).toBe('https://gitlab.example/9101/-/issues/1180');
+    // A work item with the same number in a project that is not a member: the name may use it, the link never.
+    const [fallback] = detectChangesets(pod, CHANGE_REQUESTS, [issue('7777')]);
+    expect(fallback?.name).toBe('Key rotation');
+    expect(fallback?.linkedIssueUrl).toBeUndefined();
+    expect(detectChangesets(pod, CHANGE_REQUESTS, [])[0]?.linkedIssueUrl).toBeUndefined();
+  });
+
   it('does not promote a trailer used by only one merge request', () => {
     expect(detectChangesets(pod, CHANGE_REQUESTS.slice(0, 1), [])).toEqual([]);
   });
