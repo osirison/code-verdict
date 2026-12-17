@@ -1093,12 +1093,12 @@ describe('palette Refresh shows progress and answers when nothing changed (C68)'
     };
   }
 
-  async function activateWithSidebar(listGate?: Promise<void>): Promise<{ calls: { lists: number } }> {
-    const calls = { lists: 0 };
+  async function activateWithSidebar(listGate?: Promise<void>): Promise<{ calls: { lists: number; hold?: Promise<void>; crs: unknown[] } }> {
+    const calls: { lists: number; hold?: Promise<void>; crs: unknown[] } = { lists: 0, hold: listGate, crs: [] };
     const store = memoryStore();
     await seedPod(store, GITHUB);
     connectionHook.override = async () => ({
-      listOpenChangeRequests: async () => { calls.lists += 1; if (listGate) await listGate; return []; },
+      listOpenChangeRequests: async () => { calls.lists += 1; if (calls.hold) await calls.hold; return calls.crs as never; },
       listWorkItems: async () => [],
       listCiRuns: async () => [],
     });
@@ -1143,5 +1143,70 @@ describe('palette Refresh shows progress and answers when nothing changed (C68)'
     await run;
     expect(state.progress.open).toBe(0);
     expect(calls.lists).toBe(listsBefore);
+  });
+
+  describe('over a stale copy, with the background fetch still running', () => {
+    let nowSpy: { mockRestore(): void } | undefined;
+    afterEach(() => { nowSpy?.mockRestore(); nowSpy = undefined; });
+
+    /** Lets the first fetch land, moves the clock past the freshness window, holds the revalidation open, starts Refresh. */
+    async function staleRefresh() {
+      const { calls } = await activateWithSidebar();
+      await vi.waitFor(() => expect(calls.lists).toBeGreaterThan(0));
+      await flushMicrotasks();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const realNow = Date.now.bind(Date);
+      nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 86_400_000);
+      let land!: () => void;
+      let fail!: (error: Error) => void;
+      calls.hold = new Promise<void>((resolve, reject) => { land = resolve; fail = reject; });
+      const run = runRefresh();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      return { calls, run, land, fail };
+    }
+
+    it('does not say "Up to date" before the background fetch lands', async () => {
+      const { run, land } = await staleRefresh();
+      expect(state.progress.reports).not.toContainEqual({ message: 'Up to date' });
+      expect(state.progress.open).toBe(1);
+      land();
+      await run;
+    });
+
+    it('says "Up to date" after it lands with the same data', async () => {
+      const { run, land } = await staleRefresh();
+      land();
+      await vi.waitFor(() => expect(state.progress.reports).toContainEqual({ message: 'Up to date' }));
+      await run;
+      expect(state.progress.open).toBe(0);
+    });
+
+    it('does not say "Up to date" after it lands with changed data', async () => {
+      const { calls, run, land } = await staleRefresh();
+      calls.crs = [{
+        ref: { repoId: 'acme/repo', number: '7' },
+        title: 'Rename the tenant header',
+        state: 'open',
+        sourceBranch: 'feat/rate-limit',
+        targetBranch: 'main',
+        author: { username: 'author' },
+        reviewers: [],
+        webUrl: 'https://example.test/pr/7',
+        updatedAt: '2026-08-20T09:00:00Z',
+        headSha: 'aaaa',
+      }];
+      land();
+      await run;
+      expect(state.progress.reports).not.toContainEqual({ message: 'Up to date' });
+      expect(state.progress.open).toBe(0);
+    });
+
+    it('a failed background fetch ends the refresh without "Up to date" and without throwing', async () => {
+      const { run, fail } = await staleRefresh();
+      fail(new Error('offline'));
+      await expect(run).resolves.toBeUndefined();
+      expect(state.progress.reports).not.toContainEqual({ message: 'Up to date' });
+      expect(state.progress.open).toBe(0);
+    });
   });
 });

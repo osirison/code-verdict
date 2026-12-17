@@ -524,12 +524,13 @@ describe('sidebar clicks answer at once and always end (C68)', () => {
         pods.active = podId === podB.id ? podB : podA;
       },
     } as unknown as PodStore;
+    const clock = { t: 1_000_000 };
     const appStore = new AppStore({
       podStore,
       secrets: {} as never,
       reviewHistory: { list: () => [] } as never,
       baseSeconds: () => 60,
-      now: () => 1_000_000,
+      now: () => clock.t,
     });
     const sidebar = new VerdictSidebarProvider(podStore, {
       appStore,
@@ -539,7 +540,7 @@ describe('sidebar clicks answer at once and always end (C68)', () => {
       upToDateMs: options.upToDateMs ?? 20,
     } as never);
     sidebar.resolveWebviewView(fakeWebviewView() as never);
-    return { sidebar, pods };
+    return { sidebar, pods, clock };
   }
 
   /** The page armed and idle: every test below starts from a painted, ready sidebar. */
@@ -642,6 +643,60 @@ describe('sidebar clicks answer at once and always end (C68)', () => {
     expect(view.html).not.toContain('Up to date');
     expect(host.progress.open).toBe(0);
     expect(world.calls).toEqual(callsBefore);
+  });
+
+  describe('refresh over a stale copy (the background fetch is still running)', () => {
+    const OUTSIDE_THE_WINDOW = 3_600_000;
+
+    /** Paints the held copy, moves the clock past its window and holds the revalidation open. */
+    async function staleRefresh() {
+      const made = await readySidebar({ upToDateMs: 40 });
+      made.clock.t += OUTSIDE_THE_WINDOW;
+      let land!: () => void;
+      let fail!: (error: Error) => void;
+      world.gate = new Promise<void>((resolve, reject) => { land = resolve; fail = reject; });
+      view.messageHandler?.({ type: 'refresh', busyKey: 'refresh' });
+      await flush();
+      return { ...made, land, fail };
+    }
+
+    it('does not say "Up to date" before the background fetch lands', async () => {
+      const { land } = await staleRefresh();
+      expect(view.html).not.toContain('Up to date');
+      expect(view.html).toContain('Checking for updates…');
+      expect(host.progress.open).toBe(1);
+      land();
+      await flush();
+    });
+
+    it('says "Up to date" once it lands with the same data', async () => {
+      const { land } = await staleRefresh();
+      land();
+      await flush();
+      expect(view.html).toContain('Up to date');
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      expect(view.html).not.toContain('Up to date');
+      expect(host.progress.open).toBe(0);
+    });
+
+    it('does not say "Up to date" once it lands with changed data', async () => {
+      const { land } = await staleRefresh();
+      world.crs = [{ ...changeRequest(), title: 'Rename the tenant header' }];
+      land();
+      await flush();
+      expect(view.html).toContain('Rename the tenant header');
+      expect(view.html).not.toContain('Up to date');
+      expect(host.progress.open).toBe(0);
+    });
+
+    it('a failed background fetch ends the refresh without "Up to date" and without throwing', async () => {
+      const { fail } = await staleRefresh();
+      fail(new Error('offline'));
+      await flush();
+      expect(view.html).not.toContain('Up to date');
+      expect(view.html).not.toContain('Checking for updates…');
+      expect(host.progress.open).toBe(0);
+    });
   });
 
   it('a click that fails shows the failure in the sidebar and ends: busy cleared, progress closed', async () => {
