@@ -24,11 +24,13 @@ import { GitLabEmulator } from '../../emulator/engine';
 import { emulatorFetch, type EmulatorFetch } from '../../emulator/fetch';
 import { BUILTIN_AGENT_DESCRIPTOR } from '../app/agents';
 import { AppStore } from '../app/appStore';
+import { detectChangesets } from '../app/changesets';
 import { connectionForPod } from '../app/connections';
 import { createHarnessRunStore } from '../app/harnessRunStore';
 import { createReviewHarnessFactory, type HarnessRuntimeDeps } from '../app/harnessRuntime';
 import { CONTRADICTION_CHECK_MARKER } from '../app/harnessSynthesisVerification';
 import { PodStore } from '../app/pods';
+import { fetchPodData } from '../app/podQuery';
 import { ReviewHistory } from '../app/reviewHistory';
 import { ReviewRunStore } from '../app/reviewRuns';
 import { ReviewRunManager } from '../app/reviewRunManager';
@@ -267,7 +269,7 @@ export const POD_ID = 'pod-timing';
 
 // ---- state stores -----------------------------------------------------------------------------
 
-export function memoryKv(seed: Record<string, unknown> = {}): KeyValueStore {
+export function memoryKv(seed: Record<string, unknown> = {}): KeyValueStore & { keys(): readonly string[] } {
   const map = new Map<string, unknown>(Object.entries(seed));
   return {
     get: <T>(key: string) => (map.has(key) ? (structuredClone(map.get(key)) as T) : undefined),
@@ -316,14 +318,21 @@ function sourceIdDigest(prompt: string): { sourceId: string; digest: string } {
  * complete: the "reasonable reviewer" of `harnessSmallReviewCost.assurance.test.ts`. No model call of
  * any kind; every turn waits `firstOutputMs` (first) or `perTurnMs` (later) on the global timer.
  */
+export interface ModelTarget {
+  memberId: string;
+  snapshot: { repoId: string; baseSha: string; headSha: string };
+  files: string[];
+}
+
 export function delayedModelTurn(
   delay: ModelDelay,
-  target: { memberId: string; snapshot: { repoId: string; baseSha: string; headSha: string }; files: string[] },
+  targets: readonly ModelTarget[],
 ): { runTurn: HarnessRuntimeDeps['runTurn']; turns: () => number } {
   let turns = 0;
   let investigating = 0;
   let cited: { sourceId: string; digest: string } | undefined;
-  const { memberId, snapshot, files } = target;
+  // One read per changed file of every member, in order; the one finding lands on the last file read.
+  const reads = targets.flatMap((target) => target.files.map((file) => ({ memberId: target.memberId, snapshot: target.snapshot, file })));
   const wait = (ms: number): Promise<void> => (ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve());
   const reply = (messages: unknown[]): string => JSON.stringify({ messages });
   const runTurn: HarnessRuntimeDeps['runTurn'] = async (_modelId, prompt) => {
@@ -337,12 +346,13 @@ export function delayedModelTurn(
     if (phase === 'planning') return reply([{ kind: 'planCreated', items: [{ id: 'p1', description: 'Read each changed file and review it.' }] }]);
     if (phase === 'investigating') {
       investigating += 1;
-      if (investigating <= files.length) {
-        return reply([{ kind: 'toolRequest', tool: 'readDiff', memberId, request: { snapshot, path: files[investigating - 1] } }]);
+      if (investigating <= reads.length) {
+        const read = reads[investigating - 1] as (typeof reads)[number];
+        return reply([{ kind: 'toolRequest', tool: 'readDiff', memberId: read.memberId, request: { snapshot: read.snapshot, path: read.file } }]);
       }
-      if (investigating === files.length + 1) {
+      if (investigating === reads.length + 1) {
         cited = sourceIdDigest(prompt);
-        const file = files[files.length - 1] as string;
+        const { memberId, file } = reads[reads.length - 1] as (typeof reads)[number];
         return reply([
           {
             kind: 'candidateSubmission',
@@ -371,15 +381,17 @@ export function delayedModelTurn(
 }
 
 /** Serves the emulator's own diff of one change request, with no delay: production reads it from local git. */
-export function investigationSourceFromDiff(diff: ChangeRequestDiff): InvestigationSource {
-  const byPath = new Map(diff.files.map((file) => [file.newPath, file] as const));
+export function investigationSourceFromDiffs(diffs: readonly ChangeRequestDiff[]): InvestigationSource {
+  /** The member a request is about, by the repository its snapshot names. */
+  const diffOf = (request: { snapshot: { repoId: string } }): ChangeRequestDiff =>
+    diffs.find((candidate) => candidate.ref.repoId === request.snapshot.repoId) ?? (diffs[0] as ChangeRequestDiff);
   const count = (patch: string, sign: string): number => patch.split('\n').filter((line) => line.startsWith(sign) && !line.startsWith(sign.repeat(3))).length;
   return fakeInvestigationSource(
     {
       listChangedFiles: async (request) => ({
         snapshot: request.snapshot,
         state: 'complete',
-        value: diff.files.map((file) => ({
+        value: diffOf(request).files.map((file) => ({
           path: file.newPath,
           kind: 'modified' as const,
           binary: false,
@@ -389,7 +401,7 @@ export function investigationSourceFromDiff(diff: ChangeRequestDiff): Investigat
         })),
       }),
       readDiff: async (request) => {
-        const file = byPath.get(request.path);
+        const file = diffOf(request).files.find((candidate) => candidate.newPath === request.path);
         if (!file) return { snapshot: request.snapshot, state: 'notFound' as const };
         const lines = Math.max(1, file.diff.split('\n').length);
         return {
@@ -457,15 +469,19 @@ export interface World {
   emulator: GitLabEmulator;
   podStore: PodStore;
   secrets: SecretStore;
-  workspaceState: KeyValueStore;
-  globalState: KeyValueStore;
+  workspaceState: ReturnType<typeof memoryKv>;
+  globalState: ReturnType<typeof memoryKv>;
   reviewHistory: ReviewHistory;
   reviewRuns: ReviewRunStore;
   appStore: AppStore;
   runs: ReviewRunManager;
-  model: { turns: () => number };
+  /** The stand-in model's counters; `useModelFor` points it at one change request or at the changeset. */
+  model: { turns: () => number; useModelFor: (kind: 'cr' | 'changeset') => void };
   /** The diff of `REVIEW_REF` as the emulator serves it; what a seeded review is anchored on. */
   diff: ChangeRequestDiff;
+  /** The detected changeset of the seed-1 world (`Part-of: #1180`) and its member change requests. */
+  changesetId: string;
+  changesetRefs: ChangeRequestRef[];
 }
 
 /**
@@ -494,21 +510,27 @@ export async function buildWorld(profile: Profile): Promise<World> {
   clearProviders();
   vi.stubGlobal('fetch', emulatorFetch(emulator));
   registerBuiltInProviders();
-  const setupConnection = await connectionForPod(podStore.activePod as Pod, secrets);
+  const pod = podStore.activePod as Pod;
+  const setupConnection = await connectionForPod(pod, secrets);
   const diff = await setupConnection.getChangeRequestDiff(REVIEW_REF);
+  const podData = await fetchPodData(setupConnection, pod, Date.now());
+  const changeset = detectChangesets(pod, podData.changeRequests, podData.workItems, { trailer: 'Part-of:', branchFallback: true })[0];
+  if (!changeset) throw new Error('clickTiming: the seed-1 emulator world no longer carries a detectable changeset');
+  const changesetRefs = changeset.members.map((member) => member.ref);
+  const changesetDiffs = await Promise.all(changesetRefs.map((ref) => setupConnection.getChangeRequestDiff(ref)));
 
   clearProviders();
   vi.stubGlobal('fetch', recordingFetch(emulatorFetch(emulator, { latencyMs: profile.platformMs })));
   registerBuiltInProviders();
   const appStore = new AppStore({ podStore, secrets, reviewHistory, baseSeconds: () => 60 });
 
-  const files = diff.files.map((file) => file.newPath);
-  const memberId = `${REVIEW_REF.repoId}!${REVIEW_REF.number}`;
-  const model = delayedModelTurn(profile.model, {
-    memberId,
-    snapshot: { repoId: REVIEW_REF.repoId, baseSha: diff.baseSha ?? '', headSha: diff.headSha },
-    files,
+  const targetOf = (member: ChangeRequestDiff): ModelTarget => ({
+    memberId: `${member.ref.repoId}!${member.ref.number}`,
+    snapshot: { repoId: member.ref.repoId, baseSha: member.baseSha ?? '', headSha: member.headSha },
+    files: member.files.map((file) => file.newPath),
   });
+  const modelFor = (kind: 'cr' | 'changeset') => delayedModelTurn(profile.model, (kind === 'cr' ? [diff] : changesetDiffs).map(targetOf));
+  let current = modelFor('cr');
   log.fetches.length = 0; // set-up traffic is not part of any click
 
   const deps: HarnessRuntimeDeps = {
@@ -516,13 +538,33 @@ export async function buildWorld(profile: Profile): Promise<World> {
     secrets,
     discoverModel: async (modelId) => ({ id: modelId, label: 'Stand-in model', description: '', vendor: 'test', family: 'test-model', maxInputTokens: undefined }),
     countTokens: async () => undefined,
-    runTurn: model.runTurn,
+    runTurn: (...args) => current.runTurn(...args),
     revalidateAttachments: async (attachments) => ({ attachments: [...attachments], warnings: [] }),
     harnessRunStore: createHarnessRunStore(globalState, { now: () => Date.now() }),
-    investigationSource: () => investigationSourceFromDiff(diff),
+    investigationSource: () => investigationSourceFromDiffs([diff, ...changesetDiffs]),
   };
   const runs = new ReviewRunManager({ workspaceState, globalState, runners: createReviewHarnessFactory(deps) });
-  return { profile, emulator, podStore, secrets, workspaceState, globalState, reviewHistory, reviewRuns, appStore, runs, model, diff };
+  return {
+    profile,
+    emulator,
+    podStore,
+    secrets,
+    workspaceState,
+    globalState,
+    reviewHistory,
+    reviewRuns,
+    appStore,
+    runs,
+    model: {
+      turns: () => current.turns(),
+      useModelFor: (kind) => {
+        current = modelFor(kind);
+      },
+    },
+    diff,
+    changesetId: changeset.id,
+    changesetRefs,
+  };
 }
 
 /**
@@ -564,6 +606,30 @@ export async function seedRetainedReview(world: World, count = 5): Promise<strin
     retainedFromRun({ review, ranAt: new Date().toISOString(), agentId: BUILTIN_AGENT_DESCRIPTOR.id, agentLabel: BUILTIN_AGENT_DESCRIPTOR.label, modelId: 'lm:acme/turbo' }),
   );
   return items.map((item) => item.id);
+}
+
+/**
+ * Records that `POSTED_REF` (!2833, which the emulator already carries four discussions on, one per
+ * thread status) was submitted, so the posted-reviews screen has a review to join live threads to.
+ * Returns the discussion ids in the emulator's order: awaiting, replied, resolved, stale.
+ */
+export async function seedPostedReview(world: World): Promise<string[]> {
+  const threadIds = world.emulator.world.discussions
+    .filter((d) => String(d.project_id) === POSTED_REF.repoId && String(d.mr_iid) === POSTED_REF.number)
+    .map((d) => String(d.id));
+  await world.reviewHistory.add({
+    repoId: POSTED_REF.repoId,
+    crNumber: POSTED_REF.number,
+    podId: POD_ID,
+    agentId: BUILTIN_AGENT_DESCRIPTOR.id,
+    agentLabel: BUILTIN_AGENT_DESCRIPTOR.label,
+    submittedAt: '2026-08-31T10:00:00.000Z',
+    counts: { accepted: threadIds.length, rejected: 0, skipped: 0, undecided: 0 },
+    threads: Object.fromEntries(threadIds.map((id, index) => [`item${index + 1}`, id])),
+    postedComments: threadIds.length,
+    requestedChanges: false,
+  });
+  return threadIds;
 }
 
 /**

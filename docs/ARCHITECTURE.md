@@ -636,6 +636,33 @@ scoped one, so existing pods are not silently signed out.
   own `window.scrollTo` double in `beforeParse` and redefines `scrollX`/`scrollY` over it
   (`dashboardScript.test.ts`), asserting on what was set and read back — never on layout, which
   jsdom does not do. Issue #43 tracks generalising this into a harness.
+- **Click timing** (`npm run timing`, not part of `npm test`): how long after a click the reviewer
+  sees any response, and how long until the work is done, with a simulated slow platform and a slow
+  model. `src/testing/clickTiming.timing.ts` drives the real panels (`AppSurface`, the dashboard,
+  review, posted-reviews, changeset, settings and tuning screens, the sidebar, `AppStore`,
+  `ReviewRunManager` and the review harness) over the real GitLab provider, which talks to the
+  emulator through `emulatorFetch(emulator, { latencyMs })`. The pieces in `src/testing/clickTiming.ts`:
+  a fake webview that timestamps every `webview.html` assignment (a full render) and every
+  `postMessage` (`verdict:regions` with a `routeKey` is a navigation patch, without one an in-place
+  patch) and echoes `verdictReady` after each assignment as the real page does; `delayedModelTurn`,
+  a scripted reviewer standing in for the model (no model call of any kind) that waits before its
+  first output and before every later turn; and an investigation source that reads the emulator's
+  diff with no delay, because production reads it from a local clone, not the platform. Everything
+  runs on vitest fake timers, so a 45 second review takes milliseconds and the figures are exact for
+  the simulated delays. Default delays are printed above the table: 300 ms per platform call (a
+  second profile at 1000 ms) and a model that takes 3000 ms to first output and 2000 ms per later
+  turn. Columns: *first visible* is the click to the first full render or patch on the screen;
+  *done* is the click to the end of the work; *calls* are platform calls; *waves* are round trips on
+  the critical path (a call that starts with none in flight), so `waves x platform ms` is the floor
+  on *done* for platform-bound clicks; *max parallel* is the most calls in flight at once; *full
+  renders*, *patches* and *nav patches* are whole-document assignments, in-place region patches and
+  route swaps. A second table times the local rendering functions on the real clock. To add a click:
+  add an `it` to the loop in `clickTiming.timing.ts` that opens the screen with `drive()` (a promise
+  that waits on fake timers) and then calls `measure('<screen>:<message type>', profile, click)`.
+  A later change that adds a pressed state or a placeholder can assert that *first visible* is below
+  the platform delay for its row. Not covered: real webview load and layout, real model latency,
+  `vscode.lm` model discovery, settings.json writes, and anything behind a QuickPick or input box
+  (`switchPod`, `runReview`), which need a person.
 - **Adversarial and limits** (the review harness): tests feed forged tool names, fabricated source
   ids, changed digests, another head's evidence, and oversized/unavailable provider content into a
   real attempt, and assert it cannot forge host instructions, complete without inspecting a file, or
