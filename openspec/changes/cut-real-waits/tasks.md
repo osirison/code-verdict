@@ -18,7 +18,33 @@
 - [x] 3.3 Tests: whole-document assignments and identical ones counted on a cold open and a pod switch (identical 0); reload while ready still repaints in full.
 - [x] 3.4 Timing harness: the fake window answers `withProgress`; cold-open expectation 3 documents, 0 identical.
 
-## 4. Validation
+## 4. GitLab pipelines beside the merge-request list
 
-- [x] 4.1 Touched test files, typecheck, lint and `npm run timing` pass.
-- [ ] 4.2 `openspec validate cut-real-waits` was not run: it needs the repository as the working directory, and the builder environment cannot change directory. Run it before archiving.
+- [x] 4.1 Each repository's pipelines call starts together with its merge-request list, not after it.
+- [x] 4.2 Test: the pipelines request starts before the merge-request list answers. Trade noted: a repository with no open merge requests costs one extra pipelines call; the poll budget already counts a check query per repository.
+
+## 5. GitHub pull and files together
+
+- [x] 5.1 The files call starts together with the pull call when the diff is fetched.
+- [x] 5.2 Test: the files request starts before the pull answers, and the diff is the same as before.
+
+## 6. AppStore.peekFresh
+
+- [x] 6.1 `peekFresh` returns held data only inside the freshness window and never starts a fetch.
+- [x] 6.2 Tests: nothing before any fetch; held data inside the window; nothing once stale; no fetch or revalidation is started.
+
+## 7. Opening a review from the shared copy
+
+- [x] 7.1 The review flow gets the shared store through its deps (`extension.ts`).
+- [x] 7.2 Opening a review takes the change request and work items from `peekFresh` when the data is fresh and holds this change request; otherwise it fetches as before. The diff is always fetched fresh. Held work items are filtered to the change request's repository.
+- [x] 7.3 Tests: fresh and holding makes no list calls and one diff call; stale, or fresh without this change request, fetches as before; the review context is the same as from a per-repository fetch, including a work item number clashing across repositories.
+- [x] 7.4 Timing harness: the review flow deps get the shared store (not the posted reviews deps), so the `dashboard:openCr` row shows the saved calls.
+
+## 8. Validation
+
+- [x] 8.1 Touched test files, typecheck, lint and `npm run timing` pass.
+- [ ] 8.2 `openspec validate cut-real-waits` was not run: it needs the repository as the working directory, and the builder environment cannot change directory. Run it before archiving.
+
+## 9. Left over
+
+- [ ] 9.1 Opening posted reviews from the shared copy: a one-line wiring change was refused; the cut is not in this change.
