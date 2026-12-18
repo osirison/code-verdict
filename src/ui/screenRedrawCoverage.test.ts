@@ -25,6 +25,7 @@ import { clearProviders } from '../platform/registry';
 import { registerBuiltInProviders } from '../registry';
 import { BUILTIN_AGENT_DESCRIPTOR } from '../app/agents';
 import { draftKeyFor, changesetDraftKeyFor, retainedFromRun, type ChangesetDraft, type SessionDraft } from '../app/retainedReview';
+import type { ReviewedDiffReader } from '../app/reviewedDiff';
 import type { ReviewRunManager } from '../app/reviewRunManager';
 import type { PodStore } from '../app/pods';
 import type { KeyValueStore, SecretStore } from '../app/storage';
@@ -87,6 +88,10 @@ const world = vi.hoisted(() => ({
   crs: [] as ChangeRequest[],
   threads: [] as ReviewThread[],
 }));
+
+/** The reviewed-diff dependency, stubbed: there is no git here, and these screens only need it to answer. */
+const reviewedDiffs: ReviewedDiffReader = (request) =>
+  Promise.resolve({ diff: { state: 'ready', baseSha: 'base', headSha: request.headSha, files: [] }, release: () => undefined });
 
 vi.mock('../app/connections', () => ({
   connectionForPod: () =>
@@ -276,7 +281,7 @@ describe('every screen redraws in place on a state change, never a rebuild', () 
     });
 
     await ReviewFlowPanel.open(
-      { podStore, secrets, workspaceState, globalState: memoryKv(), runs: fakeRuns() },
+      { podStore, secrets, workspaceState, globalState: memoryKv(), runs: fakeRuns(), reviewedDiffs },
       ref,
     );
     await flush();
@@ -350,7 +355,7 @@ describe('every screen redraws in place on a state change, never a rebuild', () 
     });
 
     await ChangesetReviewPanel.open(
-      { podStore, appStore, secrets, workspaceState, globalState, runs: fakeRuns(), openSingle: () => undefined, openDashboard: () => undefined },
+      { podStore, appStore, secrets, workspaceState, globalState, runs: fakeRuns(), reviewedDiffs, openSingle: () => undefined, openDashboard: () => undefined },
       changesetId,
     );
     await flush();

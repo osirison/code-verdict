@@ -43,6 +43,13 @@ export interface FlowHeaderInfo {
   fileCount: number;
   added: number;
   removed: number;
+  /**
+   * Set while the diff of the revision that was reviewed is still being read
+   * (`loading`) or cannot be read (`unavailable`). The counts above are then not
+   * shown: the forge's would describe a different change and a zero would be a
+   * claim. Absent when the counts are the reviewed revision's own.
+   */
+  reviewedDiff?: 'loading' | 'unavailable';
   title: string;
 }
 
@@ -849,9 +856,26 @@ function findingOwner(view: TriageItemView, platformName: string): string {
   return `${e(view.projectLabel ?? '')} · ${renderWebLink(view.refLabel ?? '', view.refUrl, platformName)}`;
 }
 
+/** Said once, under the header, when the diff of the reviewed revision cannot be shown (issue #70). */
+export const REVIEWED_DIFF_UNAVAILABLE_LINE = "The reviewed version of this change isn't available on this computer, so its diff can't be shown.";
+
+/** Marks the header as drawn while the reviewed diff is still loading, so a test (and a reader of the page) can tell. */
+function reviewedDiffLoadingMark(h: FlowHeaderInfo): string {
+  return h.reviewedDiff === 'loading' ? ' data-reviewed-diff="loading"' : '';
+}
+
+/** The one sentence, under the header, for a reviewed diff that cannot be shown. Empty in every other state. */
+function reviewedDiffUnavailableNote(h: FlowHeaderInfo): string {
+  return h.reviewedDiff === 'unavailable'
+    ? `<div class="subline" data-reviewed-diff="unavailable">${e(REVIEWED_DIFF_UNAVAILABLE_LINE)}</div>`
+    : '';
+}
+
 function subline(s: FlowViewState): string {
   const h = s.header;
-  return `<div class="subline">${refAndProject(s)} · ${e(h.branch)} · ${h.fileCount} files, +${h.added} −${h.removed}</div>`;
+  // No counts while the reviewed diff loads or cannot be read: the forge's would describe another change.
+  const counts = h.reviewedDiff ? '' : ` · ${h.fileCount} files, +${h.added} −${h.removed}`;
+  return `<div class="subline"${reviewedDiffLoadingMark(h)}>${refAndProject(s)} · ${e(h.branch)}${counts}</div>${reviewedDiffUnavailableNote(h)}`;
 }
 
 // ---- §3 Run review ---------------------------------------------------------
@@ -1806,7 +1830,7 @@ function triageHeader(s: FlowViewState): string {
   return `${scope}${attachmentWarningNotice(s)}<div class="tri-head">
     <div>
       <div class="tri-title">${e(s.header.title)}</div>
-      <div class="tri-meta">${refAndProject(s)}${s.reviewEffortLabel ? ` · effort ${e(s.reviewEffortLabel)}` : ''}${e(retainedTriageNote(s))}</div>
+      <div class="tri-meta"${reviewedDiffLoadingMark(s.header)}>${refAndProject(s)}${s.reviewEffortLabel ? ` · effort ${e(s.reviewEffortLabel)}` : ''}${e(retainedTriageNote(s))}</div>${reviewedDiffUnavailableNote(s.header)}
     </div>
     <div class="tallies">${tallies}</div>
     <div class="seg mode" id="mode">

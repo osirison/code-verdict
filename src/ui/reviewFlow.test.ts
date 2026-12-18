@@ -29,6 +29,7 @@ import type { ScmProvider } from '../platform/provider';
 import { clearProviders, registerProvider } from '../platform/registry';
 import type { ChangeRequestDiff, ChangeRequestRef, ReviewCommentDraft, ReviewSubmission, SubmitResult, WorkItem } from '../platform/types';
 import { GITHUB_VOCABULARY } from '../testing/specFixtures';
+import type { ReviewedDiff, ReviewedDiffReader } from '../app/reviewedDiff';
 import type { ReviewFlowDeps } from './reviewFlow';
 import { VerdictSidebarProvider, VerdictStatusBar } from './sidebar';
 
@@ -167,6 +168,8 @@ const world = vi.hoisted(() => ({
   calls: { changeRequests: 0, diffs: 0, workItems: 0, submits: 0 },
   changeRequests: [] as ReturnType<typeof changeRequest>[],
   workItems: [] as WorkItem[],
+  /** What the forge says the diff is right now, when a test needs it to differ from `DIFF` (a force-push, a patch-less file). */
+  forgeDiff: undefined as ((ref: ChangeRequestRef) => ChangeRequestDiff) | undefined,
   agentSourcesChanged: undefined as (() => void) | undefined,
   loadAgentSelection: vi.fn(),
   discoverModels: vi.fn(),
@@ -187,7 +190,8 @@ vi.mock('../app/connections', () => ({
         world.calls.diffs += 1;
         // A test that wants the diff reply held sets a gate; with none the
         // reply is as immediate as it always was.
-        return world.diffGate ? world.diffGate.then(() => diffFor(ref)) : Promise.resolve(diffFor(ref));
+        const reply = () => world.forgeDiff?.(ref) ?? diffFor(ref);
+        return world.diffGate ? world.diffGate.then(reply) : Promise.resolve(reply());
       },
       listWorkItems: (repoIds: readonly string[]) => {
         world.calls.workItems += 1;
@@ -372,6 +376,24 @@ function fakeRuns() {
   };
 }
 
+/**
+ * The reviewed-diff dependency, stubbed (there is no git here). By default it
+ * serves what a review at head `aaaa` read — `DIFF`'s files — so every test that
+ * is not about this behaviour sees the screen it always saw. A test overrides
+ * `reviewedByHead` per head, and `reviewedReleases` records every lease given back.
+ */
+const reviewedByHead = new Map<string, ReviewedDiff | Promise<ReviewedDiff>>();
+const reviewedReleases: string[] = [];
+const reviewedDiffs = vi.fn<ReviewedDiffReader>(async (request) => {
+  const diff = await (reviewedByHead.get(request.headSha) ?? {
+    state: 'ready' as const,
+    baseSha: 'base-aaaa',
+    headSha: request.headSha,
+    files: DIFF.files,
+  });
+  return { diff, release: () => void reviewedReleases.push(`${request.ref.number}@${request.headSha}`) };
+});
+
 interface Harness {
   deps: ReviewFlowDeps;
   workspaceState: KeyValueStore & { updates: number };
@@ -393,13 +415,22 @@ async function harness(seed?: SessionDraft): Promise<Harness> {
     workspaceState,
     globalState: memoryStore(),
     runs: runs as unknown as ReviewRunManager,
+    reviewedDiffs,
   };
   const { ReviewFlowPanel } = await import('./reviewFlow.js');
   return {
     deps,
     workspaceState,
     runs,
-    open: (ref = REF) => ReviewFlowPanel.open(deps, ref),
+    open: async (ref = REF) => {
+      await ReviewFlowPanel.open(deps, ref);
+      // The reviewed diff is read after the first paint (the screen shows no
+      // counts and no diff lines until it lands), so let the stub's answer and
+      // the repaint it causes settle: a test that is not about the loading
+      // state should see the screen as it is once the diff is in. Microtasks
+      // only, so this holds under fake timers too.
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    },
     post: async (message) => {
       handlers.message?.(message);
       // Message handling is `void`-dispatched; let its microtasks and any
@@ -426,6 +457,10 @@ beforeEach(() => {
   world.approve = undefined;
   world.diffGate = undefined;
   world.calls = { changeRequests: 0, diffs: 0, workItems: 0, submits: 0 };
+  world.forgeDiff = undefined;
+  reviewedByHead.clear();
+  reviewedReleases.length = 0;
+  reviewedDiffs.mockClear();
   statusBarItems.length = 0;
   executeCommand.mockClear();
   world.changeRequests = [changeRequest(), changeRequest(REF_B, 'Change B')];
@@ -2223,5 +2258,254 @@ describe('the header ref is a site link only for an address on the pod\'s own ho
     (h.deps.podStore as unknown as { activePod: unknown }).activePod = { ...pod(), id: DEMO_POD_ID };
     await h.open();
     expect(headerLinks().filter((href) => href.includes('/pr/'))).toEqual([]);
+  });
+});
+
+// ---- #70: the screen draws the revision that was reviewed ----------------------
+//
+// The forge is asked for its *current* diff for everything it alone can answer
+// (is the head stale, which lines moved, where a comment lands). What the screen
+// DRAWS — the counts, the diff lines, the sidebar totals — must be the pair the
+// run read, taken from the reviewed-diff dependency (local git), and must never
+// fall back to the forge's diff.
+
+const UNAVAILABLE_LINE = "The reviewed version of this change isn't available on this computer, so its diff can't be shown.";
+
+const FORGE_SHAPES = [
+  ['a GitHub-shaped stand-in (refs carry a commit id)', { commitId: 'bbbb' }],
+  ['a GitLab-shaped stand-in (refs are the diff_refs triple)', { diff_refs: { base_sha: 'base-bbbb', start_sha: 'start-bbbb', head_sha: 'bbbb' } }],
+] as const;
+
+/** What the forge says after the author force-pushed: head `bbbb`, other lines, 2 files and +5 where the review read 3 files and +3. */
+function forcePushedForge(refs: unknown): ChangeRequestDiff {
+  return {
+    ref: REF,
+    baseSha: 'base-bbbb',
+    headSha: 'bbbb',
+    files: [
+      { oldPath: 'src/a.ts', newPath: 'src/a.ts', diff: '@@ -1 +1,3 @@\n+const FORGE_ONLY = 9;\n+const FORGE_TWO = 8;\n+const a = 1;' },
+      { oldPath: 'src/z.ts', newPath: 'src/z.ts', diff: '@@ -1 +1,2 @@\n+const FORGE_THREE = 7;\n+const z = 26;' },
+    ],
+    anchorRefs: refs,
+  };
+}
+
+function occurrences(haystack: string, needle: string): number {
+  return haystack.split(needle).length - 1;
+}
+
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+/** A message the panel ignores, so a test can let pending work land without repainting anything itself. */
+function settle(h: Harness): Promise<void> {
+  return h.post({ type: 'askDraft', itemId: 'no-such-finding', text: '' });
+}
+
+/** The summary screen is where the header's file count and line totals are drawn. */
+async function toSummary(h: Harness, itemIds: string[]): Promise<void> {
+  for (const itemId of itemIds) await h.post({ type: 'verdict', itemId, verdict: 'accepted' });
+  await h.post({ type: 'generateSummary' });
+}
+
+const diffLine = (text: string): string => `<span class="diff-text">${text}</span>`;
+
+describe.each(FORGE_SHAPES)('the review screen draws the reviewed revision, not the forge’s current one — %s', (_name, refs) => {
+  beforeEach(() => {
+    world.forgeDiff = () => forcePushedForge(refs);
+    world.changeRequests = [{ ...changeRequest(), headSha: 'bbbb' }, changeRequest(REF_B, 'Change B')];
+  });
+
+  it('after a force-push, counts and diff lines come from the reviewed head while the stale banner and moved marks still come from the forge head', async () => {
+    const h = await harness(retainedRecord(['i1', 'i2']));
+    const onSidebarState = vi.fn();
+    h.deps.onSidebarState = onSidebarState;
+    await h.open();
+    await h.post({ type: 'setMode', mode: 'diff' });
+
+    expect(reviewedDiffs).toHaveBeenCalledWith(expect.objectContaining({ ref: REF, headSha: 'aaaa' }));
+    const html = panel.webview.html;
+    expect(html).toContain(diffLine('const a = 1;'));
+    expect(html).not.toContain('FORGE_ONLY');
+    // Staleness is the forge's question, answered from its head `bbbb`.
+    expect(html).toContain('New commits on');
+    expect(html).toContain('⚠ line moved');
+    const lastSidebar = onSidebarState.mock.calls.at(-1)?.[0] as { added?: number; removed?: number; items: Array<{ lineMoved: boolean }> };
+    expect(lastSidebar).toMatchObject({ added: 3, removed: 0 });
+    expect(lastSidebar.items.some((item) => item.lineMoved)).toBe(true);
+    // The header counts are on the summary screen: the reviewed 3 files and +3, not the forge's 2 files and +5.
+    await toSummary(h, ['i1', 'i2']);
+    expect(panel.webview.html).toContain('3 files, +3 −0');
+    expect(panel.webview.html).not.toContain('2 files');
+  });
+
+  it('draws a file the forge served with no patch (#66), from the reviewed diff', async () => {
+    world.forgeDiff = () => ({ ...DIFF, anchorRefs: refs, files: DIFF.files.map((file) => ({ ...file, diff: '' })) });
+    world.changeRequests = [changeRequest(), changeRequest(REF_B, 'Change B')];
+    const h = await harness(retainedRecord(['i1']));
+    await h.open();
+    await h.post({ type: 'setMode', mode: 'diff' });
+
+    expect(panel.webview.html).toContain(diffLine('const a = 1;'));
+    await toSummary(h, ['i1']);
+    expect(panel.webview.html).toContain('3 files, +3 −0');
+    expect(panel.webview.html).not.toContain('+0 −0');
+  });
+
+  it('when the reviewed revision cannot be read it shows the findings without diff lines or counts, says so once, and never draws the forge diff', async () => {
+    reviewedByHead.set('aaaa', { state: 'unavailable', reason: 'The commit is not in the local store.' });
+    const h = await harness(retainedRecord(['i1', 'i2']));
+    const onSidebarState = vi.fn();
+    h.deps.onSidebarState = onSidebarState;
+    await h.open();
+    await h.post({ type: 'setMode', mode: 'diff' });
+
+    const html = panel.webview.html;
+    expect(occurrences(html, UNAVAILABLE_LINE)).toBe(1);
+    expect(html).toContain('data-reviewed-diff="unavailable"');
+    expect(html).not.toContain('FORGE_ONLY');
+    expect(html).not.toContain('<div class="diff-line');
+    expect(html).toContain('Finding i1');
+    const lastSidebar = onSidebarState.mock.calls.at(-1)?.[0] as { added?: number; removed?: number };
+    expect(lastSidebar.added).toBeUndefined();
+    expect(lastSidebar.removed).toBeUndefined();
+    // The summary screen draws the header's counts elsewhere; it says the same once and shows none.
+    await toSummary(h, ['i1', 'i2']);
+    expect(occurrences(panel.webview.html, UNAVAILABLE_LINE)).toBe(1);
+    expect(panel.webview.html).not.toMatch(/\d+ files?, \+\d+/);
+  });
+
+  it('while the reviewed diff is loading it shows no counts and no diff lines, and no unavailable text; the counts arrive when it lands', async () => {
+    const pending = deferred<ReviewedDiff>();
+    reviewedByHead.set('aaaa', pending.promise);
+    const h = await harness(retainedRecord(['i1']));
+    await h.open();
+    await h.post({ type: 'setMode', mode: 'diff' });
+
+    let html = panel.webview.html;
+    expect(html).toContain('data-reviewed-diff="loading"');
+    expect(html).not.toContain('<div class="diff-line');
+    expect(html).not.toContain(UNAVAILABLE_LINE);
+    expect(html).not.toContain('FORGE_ONLY');
+    await toSummary(h, ['i1']);
+    expect(panel.webview.html).toContain('data-reviewed-diff="loading"');
+    expect(panel.webview.html).not.toMatch(/\d+ files?, \+\d+/);
+    expect(panel.webview.html).not.toContain(UNAVAILABLE_LINE);
+
+    pending.resolve({ state: 'ready', baseSha: 'base-aaaa', headSha: 'aaaa', files: DIFF.files });
+    await settle(h);
+    html = panel.webview.html;
+    expect(html).toContain('3 files, +3 −0');
+    expect(html).not.toContain('data-reviewed-diff');
+  });
+
+  it('after Re-anchor the reviewed diff is requested for the new head, and the screen follows it', async () => {
+    reviewedByHead.set('bbbb', {
+      state: 'ready',
+      baseSha: 'base-bbbb',
+      headSha: 'bbbb',
+      files: [{ oldPath: 'src/a.ts', newPath: 'src/a.ts', diff: '@@ -1 +1 @@\n+const REANCHORED = 1;' }],
+    });
+    const h = await harness(retainedRecord(['i1']));
+    const onSidebarState = vi.fn();
+    h.deps.onSidebarState = onSidebarState;
+    await h.open();
+    await h.post({ type: 'setMode', mode: 'diff' });
+    expect(reviewedDiffs.mock.calls.map(([request]) => request.headSha)).toEqual(['aaaa']);
+
+    await h.post({ type: 'reanchor' });
+    await settle(h);
+
+    expect(reviewedDiffs.mock.calls.map(([request]) => request.headSha)).toEqual(['aaaa', 'bbbb']);
+    expect(reviewedReleases).toContain('7@aaaa');
+    expect(panel.webview.html).toContain(diffLine('const REANCHORED = 1;'));
+    expect(onSidebarState.mock.calls.at(-1)?.[0]).toMatchObject({ added: 1, removed: 0 });
+  });
+
+  it('comment drafts still carry the forge diff’s refs, not anything from the reviewed diff', async () => {
+    const h = await harness(retainedRecord(['i1']));
+    await h.open();
+    let captured: ReviewCommentDraft[] = [];
+    world.submitReview = (submission) => {
+      captured = (submission as unknown as ReviewSubmission).comments;
+      return defaultSubmitReview(submission);
+    };
+
+    await h.post({ type: 'verdict', itemId: 'i1', verdict: 'accepted' });
+    await h.post({ type: 'generateSummary' });
+    await h.post({ type: 'submit' });
+
+    expect(captured).toHaveLength(1);
+    expect(captured[0]?.anchor.refs).toEqual(refs);
+  });
+
+  it('never draws one change request’s slow reviewed diff under another', async () => {
+    const slow = deferred<ReviewedDiff>();
+    reviewedByHead.set('aaaa', slow.promise);
+    reviewedByHead.set('head-8', {
+      state: 'ready',
+      baseSha: 'base-aaaa',
+      headSha: 'head-8',
+      files: [{ oldPath: 'src/a.ts', newPath: 'src/a.ts', diff: '@@ -1 +1 @@\n+const B_ONLY = 8;' }],
+    });
+    const h = await harness(retainedRecord(['i1']));
+    await h.workspaceState.update(draftKeyFor(REF_B), {
+      ...retainedRecord(['b1']),
+      review: { ...review(['b1']), crNumber: REF_B.number, headSha: 'head-8' },
+    });
+    await h.open();
+    await h.open(REF_B);
+    await h.post({ type: 'setMode', mode: 'diff' });
+
+    slow.resolve({
+      state: 'ready',
+      baseSha: 'base-aaaa',
+      headSha: 'aaaa',
+      files: [{ oldPath: 'src/a.ts', newPath: 'src/a.ts', diff: '@@ -1 +1 @@\n+const A_ONLY = 1;' }],
+    });
+    await settle(h);
+
+    expect(panel.webview.html).not.toContain('A_ONLY');
+    expect(panel.webview.html).toContain(diffLine('const B_ONLY = 8;'));
+    // The late result is dropped, and the lease it carried is given back.
+    expect(reviewedReleases).toContain('7@aaaa');
+  });
+
+  it('does not read the reviewed diff again for a verdict, a move or a skip', async () => {
+    const h = await harness(retainedRecord(['i1', 'i2', 'i3']));
+    await h.open();
+    await settle(h);
+    expect(reviewedDiffs).toHaveBeenCalledTimes(1);
+
+    await h.post({ type: 'verdict', itemId: 'i1', verdict: 'accepted' });
+    await h.post({ type: 'move', delta: 1 });
+    await h.post({ type: 'verdict', itemId: 'i2', verdict: 'skipped' });
+
+    expect(reviewedDiffs).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives its lease back when the panel is left', async () => {
+    const h = await harness(retainedRecord(['i1']));
+    await h.open();
+    await settle(h);
+    expect(reviewedReleases).toEqual([]);
+
+    handlers.dispose?.();
+
+    expect(reviewedReleases).toEqual(['7@aaaa']);
+  });
+
+  it('keeps the forge’s own numbers on the agent screen, where no review exists yet, and asks for no reviewed diff', async () => {
+    const h = await harness();
+    await h.open();
+    await settle(h);
+
+    expect(panel.webview.html).toContain('2 files, +5 −0');
+    expect(reviewedDiffs).not.toHaveBeenCalled();
   });
 });

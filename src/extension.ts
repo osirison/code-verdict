@@ -47,6 +47,7 @@ import { getSignInOptions, needsSignInChoice, type SignInOption } from './signIn
 import { createDemoInvestigationSource, registerBuiltInProviders, SAMPLE_DATA_PROVIDER_ID } from './registry';
 import { DashboardPanel } from './ui/dashboard';
 import { ChangesetPanel } from './ui/changeset';
+import { createReviewedDiffReader } from './app/reviewedDiff';
 import { ChangesetReviewPanel } from './ui/changesetReview';
 import { OnboardingPanel } from './ui/onboarding';
 import { PostedReviewsPanel } from './ui/postedReviews';
@@ -637,6 +638,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     return detectChangesets(pod, data.changeRequests, data.workItems, changesetOptions());
   };
 
+  /**
+   * What the review screens draw their diff from (issue #70): the revision the
+   * review read, taken from local git through the same source selection a run
+   * uses — the shared object cache, and the demo pod's own supplied sample
+   * source — and never the forge's current diff.
+   */
+  const reviewedDiffs = createReviewedDiffReader({
+    objectCache: () => objectCache(),
+    suppliedSource: ({ providerId }) => (providerId === SAMPLE_DATA_PROVIDER_ID ? createDemoInvestigationSource() : undefined),
+  });
+
   const flowDeps = {
     podStore,
     appStore,
@@ -644,6 +656,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     workspaceState: context.workspaceState,
     globalState: context.globalState,
     runs: runManager,
+    reviewedDiffs,
     onSubmitted: () => repaintReviewSurfaces(),
     onSidebarState: (state?: SidebarActiveReview) => {
       sidebar.setActiveReview(state);
@@ -730,6 +743,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     workspaceState: context.workspaceState,
     globalState: context.globalState,
     runs: runManager,
+    reviewedDiffs,
     openSingle: (ref: { repoId: string; number: string }) => void ReviewFlowPanel.open(flowDeps, ref),
     openDashboard: () => void openDashboard(),
     onSubmitted: () => repaintReviewSurfaces(),

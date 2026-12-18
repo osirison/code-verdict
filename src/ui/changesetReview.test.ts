@@ -18,7 +18,8 @@ import type { PodStore } from '../app/pods';
 import type { KeyValueStore } from '../app/storage';
 import { DEFAULT_CRITERIA } from '../domain/criteria';
 import type { Pod, Review } from '../domain/types';
-import type { ChangeRequest, ChangeRequestRef, ReviewSubmission } from '../platform/types';
+import type { ReviewedDiff, ReviewedDiffReader } from '../app/reviewedDiff';
+import type { ChangeRequest, ChangeRequestDiff, ChangeRequestRef, ReviewSubmission } from '../platform/types';
 
 const world = vi.hoisted(() => ({
   calls: { changeRequests: 0, workItems: 0, ciRuns: 0, diffs: 0 },
@@ -28,6 +29,8 @@ const world = vi.hoisted(() => ({
   /** C68: set to make every connection attempt fail, and to hold the platform's submit reply. */
   connectionError: undefined as Error | undefined,
   submitGate: undefined as Promise<void> | undefined,
+  /** What the forge says a member's diff is right now, by change request number, when a test needs it to differ from the default empty one. */
+  forgeDiffs: {} as Record<string, ChangeRequestDiff>,
 }));
 
 /** The one `AppSurface` panel, with every full `webview.html` assignment logged. */
@@ -94,7 +97,7 @@ vi.mock('../app/connections', () => ({
       },
       getChangeRequestDiff: async (ref: { repoId: string; number: string }) => {
         world.calls.diffs += 1;
-        return { ref, headSha: 'head', files: [], anchorRefs: undefined };
+        return world.forgeDiffs[ref.number] ?? { ref, headSha: 'head', files: [], anchorRefs: undefined };
       },
       submitReview: async (ref: ChangeRequestRef, submission: ReviewSubmission) => {
         world.submissions.push({ ref, submission });
@@ -276,6 +279,20 @@ function controllableRuns() {
   };
 }
 
+/**
+ * The reviewed-diff dependency, stubbed (there is no git here), by `<number>@<head>`.
+ * Unlisted pairs read as an empty but ready diff, so every test that is not
+ * about this behaviour sees the screen it always saw.
+ */
+const reviewedByMember = new Map<string, ReviewedDiff>();
+const reviewedReleases: string[] = [];
+const reviewedDiffs = vi.fn<ReviewedDiffReader>((request) =>
+  Promise.resolve({
+    diff: reviewedByMember.get(`${request.ref.number}@${request.headSha}`) ?? { state: 'ready', baseSha: 'base', headSha: request.headSha, files: [] },
+    release: () => void reviewedReleases.push(`${request.ref.number}@${request.headSha}`),
+  }),
+);
+
 async function openPanel(
   seed: ChangesetDraft = retainedChangesetRecord(),
   runs: ReviewRunManager = fakeRuns(),
@@ -305,6 +322,7 @@ async function openPanel(
       workspaceState,
       globalState,
       runs,
+      reviewedDiffs,
       openSingle: () => undefined,
       openDashboard,
     },
@@ -325,6 +343,10 @@ beforeEach(async () => {
   clearProviders();
   registerBuiltInProviders();
   world.calls = { changeRequests: 0, workItems: 0, ciRuns: 0, diffs: 0 };
+  world.forgeDiffs = {};
+  reviewedByMember.clear();
+  reviewedReleases.length = 0;
+  reviewedDiffs.mockClear();
   world.submissions = [];
   world.crs = [
     changeRequest('7', 'Add per-tenant rate limiting'),
@@ -383,12 +405,16 @@ describe('the changeset review screen patches in place (tasks 7.2, 7.7)', () => 
 
     // First paint (task 7.6): the loading document, named after the
     // changeset, assigned before the store read and the member diffs.
-    expect(panel.state.htmlLog.length).toBe(2);
+    expect(panel.state.htmlLog.length).toBe(2 + MEMBER_REFS.length);
     expect(panel.state.htmlLog[0]).toContain(CHANGESET_ID);
     expect(panel.state.htmlLog[0]).toContain('Platform squad');
     // Then the retained review, still a full assignment — the page has not
     // signalled `verdictReady`, so a patch has nothing armed to receive it.
     expect(panel.state.htmlLog[1]).toContain('Rate limit window is per instance');
+    // And one repaint more for each member's reviewed diff landing (issue #70):
+    // the screen is drawn first, with no counts or diff lines, and again once
+    // each member's reviewed revision has been read.
+    expect(panel.state.htmlLog.slice(2)).toHaveLength(MEMBER_REFS.length);
     // One pod fetch plus one diff per member.
     expect(world.calls).toEqual({ changeRequests: 1, workItems: 1, ciRuns: 1, diffs: 2 });
   });
@@ -1072,5 +1098,104 @@ describe('the combined review header is not one change request (C70)', () => {
     await flush();
     expect(panel.webview.html).toContain('data-flow-screen="summary"');
     expect(headerLinks('.subline')).toBe(0);
+  });
+});
+
+// ---- #70: each member draws the revision that was reviewed ---------------------
+//
+// The composite head on the retained review says which head each member was read
+// at. The forge is still asked for its current diff, for staleness and for where
+// a comment lands; what the screen draws and sums comes from the reviewed diffs.
+
+const UNAVAILABLE_LINE = "The reviewed version of this change isn't available on this computer, so its diff can't be shown.";
+
+/** Member 8 was force-pushed: the forge now says head `bbbb` with other lines, while the review read it at `head`. */
+function forcePushMemberEight(): void {
+  world.forgeDiffs['8'] = {
+    ref: { repoId: 'acme/repo', number: '8' },
+    baseSha: 'base-b',
+    headSha: 'bbbb',
+    files: [{ oldPath: 'src/gateway.ts', newPath: 'src/gateway.ts', diff: '@@ -1 +1,2 @@\n+const FORGE_ONLY = 1;\n+retry()' }],
+    anchorRefs: { commitId: 'bbbb' },
+  };
+  reviewedByMember.set('7@head', {
+    state: 'ready',
+    baseSha: 'base-a',
+    headSha: 'head',
+    files: [{ oldPath: 'src/limits.ts', newPath: 'src/limits.ts', diff: '@@ -1 +1,3 @@\n+const first = 1;\n+const second = 2;\n+const w = 1;' }],
+  });
+  reviewedByMember.set('8@head', {
+    state: 'ready',
+    baseSha: 'base-b',
+    headSha: 'head',
+    files: [{ oldPath: 'src/gateway.ts', newPath: 'src/gateway.ts', diff: '@@ -1 +1,2 @@\n+retry()\n+const REVIEWED_GATEWAY = 1;' }],
+  });
+}
+
+async function showMemberEightDiff(): Promise<void> {
+  panel.state.messageHandler?.({ type: 'select', itemId: 'i2' });
+  await flush();
+  panel.state.messageHandler?.({ type: 'setMode', mode: 'diff' });
+  await flush();
+}
+
+/** The summary screen is where the header's file count and line totals are drawn. */
+async function toSummary(): Promise<void> {
+  for (const itemId of ['i1', 'i2']) {
+    panel.state.messageHandler?.({ type: 'verdict', itemId, verdict: 'accepted' });
+    await flush();
+  }
+  panel.state.messageHandler?.({ type: 'generateSummary' });
+  await flush();
+}
+
+describe('the changeset review screen draws each member at the head it was reviewed at', () => {
+  it('with one member force-pushed, drawing and summed stats come from the reviewed diffs, and that member is still flagged stale', async () => {
+    forcePushMemberEight();
+    await openPanel();
+    await showMemberEightDiff();
+
+    expect(reviewedDiffs.mock.calls.map(([request]) => `${request.ref.number}@${request.headSha}`).sort()).toEqual(['7@head', '8@head']);
+    const html = panel.webview.html;
+    expect(html).toContain('<span class="diff-text">const REVIEWED_GATEWAY = 1;</span>');
+    expect(html).not.toContain('FORGE_ONLY');
+    // Staleness stays the forge's question: member 8's head moved.
+    expect(html).toContain('New commits on');
+    // The summed header is on the summary screen: two files and +5 across the
+    // members as reviewed, where the forge would say one file and +2.
+    await toSummary();
+    expect(panel.webview.html).toContain('2 files, +5 −0');
+    expect(panel.webview.html).not.toContain('FORGE_ONLY');
+  });
+
+  it('when one member’s reviewed revision cannot be read it shows no counts, says so once, and never draws that member from the forge', async () => {
+    forcePushMemberEight();
+    reviewedByMember.set('8@head', { state: 'unavailable', reason: 'The commit is not in the local store.' });
+    await openPanel();
+    await showMemberEightDiff();
+
+    const html = panel.webview.html;
+    expect(html.split(UNAVAILABLE_LINE).length - 1).toBe(1);
+    expect(html).toContain('data-reviewed-diff="unavailable"');
+    expect(html).not.toContain('FORGE_ONLY');
+    expect(html).not.toContain('<div class="diff-line');
+    expect(html).toContain('Gateway retries without jitter');
+    // No summed total with one member unreadable: a partial sum would be a wrong claim.
+    await toSummary();
+    expect(panel.webview.html.split(UNAVAILABLE_LINE).length - 1).toBe(1);
+    expect(panel.webview.html).not.toMatch(/\d+ files?, \+\d+/);
+  });
+
+  it('reads nothing from the forge for drawing: its diff is fetched once per member, at open, and never again for a verdict', async () => {
+    forcePushMemberEight();
+    await openPanel();
+    const callsBefore = { ...world.calls };
+    const reviewedBefore = reviewedDiffs.mock.calls.length;
+
+    panel.state.messageHandler?.({ type: 'verdict', itemId: 'i1', verdict: 'accepted' });
+    await flush();
+
+    expect(world.calls).toEqual(callsBefore);
+    expect(reviewedDiffs.mock.calls.length).toBe(reviewedBefore);
   });
 });
