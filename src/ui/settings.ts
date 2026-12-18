@@ -151,6 +151,12 @@ export class SettingsPanel {
   private agentsScanError: string | undefined;
   /** Who the Review profile region edits: `'you'`, or a repository's key. Held here, never stored. */
   private editing = 'you';
+  /**
+   * Every read-modify-write of `codeVerdict.repositories` runs through this chain, one after another:
+   * each reads the map inside its own turn, so two quick edits cannot both start from the same map and
+   * the second overwrite the first. A task that fails never breaks the chain for the next one.
+   */
+  private repositoriesWrites: Promise<unknown> = Promise.resolve();
 
   // The Local cache region's own state. `clearRunning` is the guard (it is set
   // from the click, so a second click while the confirm is open is ignored too);
@@ -230,7 +236,9 @@ export class SettingsPanel {
       }
       if (this.disposed) return;
       if (connectionRunning) this.route.stage(stageText('checkingConnection'));
-      this.paint(['set-agents']);
+      // A patch only: before the page is ready a paint assigns a whole document, which loses the open
+      // sections and the filter text, and the paint at the end of this method carries the scan anyway.
+      this.paint(['set-agents'], { patchOnly: true });
     };
     await Promise.all([checkConnection(), scanFolders()]);
     if (this.disposed) return;
@@ -379,7 +387,7 @@ export class SettingsPanel {
    * shape. Never re-runs either live check; callers that need a fresh check
    * go through `testLiveState()` first.
    */
-  private paint(regionIds: readonly SettingsRegionId[]): void {
+  private paint(regionIds: readonly SettingsRegionId[], options: { patchOnly?: boolean } = {}): void {
     if (this.disposed) return;
     const pod = this.deps.podStore.activePod;
     if (!pod) return;
@@ -387,7 +395,7 @@ export class SettingsPanel {
     const all = renderSettingsRegions(state);
     const regions: Record<string, string> = {};
     for (const id of regionIds) regions[id] = all[id];
-    if (!this.route.postRegions(regions)) {
+    if (!this.route.postRegions(regions) && options.patchOnly !== true) {
       this.route.setHtml(renderSettingsHtml(state, crypto.randomBytes(16).toString('hex')));
     }
   }
@@ -396,6 +404,7 @@ export class SettingsPanel {
     const config = vscode.workspace.getConfiguration('codeVerdict');
     switch (message.type) {
       case 'addAgentLocation': {
+        if (this.editedRepository() !== undefined) return;
         const picked = await vscode.window.showOpenDialog({
           canSelectFiles: false,
           canSelectFolders: true,
@@ -415,6 +424,7 @@ export class SettingsPanel {
         return;
       }
       case 'removeAgentLocation': {
+        if (this.editedRepository() !== undefined) return;
         const current = readOwnAgentLocations();
         const remaining = current.filter((entry) => entry.trim() !== message.label);
         // Nothing to take out of the user's own list (the entry may come from a workspace): no write.
@@ -444,20 +454,25 @@ export class SettingsPanel {
         await this.testLiveState();
         return;
       case 'setNotification':
+        // These and the context handlers are You's: nothing is written while a repository is edited.
+        if (this.editedRepository() !== undefined) return;
         await config.update(`notifications.events.${message.key}`, message.mode, vscode.ConfigurationTarget.Global);
         this.paint(['set-notifications', 'set-json']);
         return;
       case 'setQuietMode':
+        if (this.editedRepository() !== undefined) return;
         await config.update('notifications.quietMode', message.value, vscode.ConfigurationTarget.Global);
         this.paint(['set-notifications', 'set-json']);
         return;
       case 'setDigestCadence':
+        if (this.editedRepository() !== undefined) return;
         await config.update('notifications.digestCadence', message.value, vscode.ConfigurationTarget.Global);
         this.paint(['set-notifications', 'set-json']);
         return;
       case 'setContextBudget': {
         const key = CONTEXT_BUDGET_KEYS[message.key];
         if (!key || !Number.isInteger(message.value) || message.value <= 0) return;
+        if (this.editedRepository() !== undefined) return;
         await config.update(key, message.value, vscode.ConfigurationTarget.Global);
         this.paint(['set-context', 'set-json']);
         return;
@@ -465,6 +480,7 @@ export class SettingsPanel {
       case 'setContextToggle': {
         const key = CONTEXT_TOGGLE_KEYS[message.key];
         if (!key || typeof message.value !== 'boolean') return;
+        if (this.editedRepository() !== undefined) return;
         await config.update(key, message.value, vscode.ConfigurationTarget.Global);
         this.paint(['set-context', 'set-json']);
         return;
@@ -554,9 +570,13 @@ export class SettingsPanel {
         const label = PROFILE_LABELS[profile as ProfileName];
         const keep = 'Keep my changes';
         const use = `Use ${label}'s values`;
-        const detail = conflicts
-          .map((key) => `${profiledKeyLabel(key)}: yours ${formatProfiledValue(key, ownValue(input, layer, key))}, ${label} ${formatProfiledValue(key, profileValueOf(profile as ProfileName, key))}`)
-          .join('\n');
+        const lines = conflicts.map((key) => `${profiledKeyLabel(key)}: yours ${formatProfiledValue(key, ownValue(input, layer, key))}, ${label} ${formatProfiledValue(key, profileValueOf(profile as ProfileName, key))}`);
+        // "Use" also clears these keys from the open folder's own settings file, which the list above does not show.
+        const inFolder = layer.kind === 'you'
+          ? conflicts.filter((key) => config.inspect<unknown>(`harness.${key}`)?.workspaceValue !== undefined).length
+          : 0;
+        if (inFolder > 0) lines.push('', `This also removes ${inFolder} value${inFolder === 1 ? '' : 's'} set in this folder's settings file.`);
+        const detail = lines.join('\n');
         const choice = await vscode.window.showWarningMessage(
           `${label} sets ${conflicts.length} setting${conflicts.length === 1 ? '' : 's'} you changed`,
           { modal: true, detail },
@@ -573,11 +593,8 @@ export class SettingsPanel {
       // Read again after the modal: only what is set now is removed, from the scope that holds it.
       for (const key of dropKeys) await this.removeOwnValue(config, key);
     } else {
-      await config.update(
-        'repositories',
-        editRepositories(readRawRepositories(), layer.key, { profile: profile as ProfileName | 'none', dropKeys }),
-        vscode.ConfigurationTarget.Global,
-      );
+      const repository = layer.key;
+      await this.writeRepositories((raw) => editRepositories(raw, repository, { profile: profile as ProfileName | 'none', dropKeys }));
     }
     this.paint(profileRepaint());
   }
@@ -595,13 +612,32 @@ export class SettingsPanel {
    */
   private async writeRepositoryValue(key: string, value: unknown): Promise<boolean> {
     const repository = this.editedRepository();
-    if (repository === undefined || !isProfiledSettingKey(key) || !isUsableProfiledValue(key, value)) return false;
-    await vscode.workspace.getConfiguration('codeVerdict').update(
-      'repositories',
-      editRepositories(readRawRepositories(), repository, { setValues: { [key]: value } }),
-      vscode.ConfigurationTarget.Global,
-    );
+    if (repository === undefined || !isProfiledSettingKey(key)) return false;
+    if (!isUsableProfiledValue(key, value)) {
+      // The field keeps what was typed: put the value in force back, and end the click with the reason.
+      this.paint([...profileRepaint(key), regionOfSetting(`harness.${key}`, 'set-rows')]);
+      throw new Error('That value is not accepted here, so the setting keeps its current value.');
+    }
+    await this.writeRepositories((raw) => editRepositories(raw, repository, { setValues: { [key]: value } }));
     return true;
+  }
+
+  /**
+   * One read-modify-write of `codeVerdict.repositories`, queued behind every earlier one. `change` gets the
+   * raw map as it is when this turn starts, never one read before waiting, and returns what to write
+   * (`undefined` writes nothing). Resolves to whether a write was made; a failure reaches the caller but
+   * leaves the chain usable.
+   */
+  private writeRepositories(change: (raw: unknown) => unknown, skip?: (raw: unknown) => boolean): Promise<boolean> {
+    const turn = async (): Promise<boolean> => {
+      const raw = readRawRepositories();
+      if (skip?.(raw)) return false;
+      await vscode.workspace.getConfiguration('codeVerdict').update('repositories', change(raw), vscode.ConfigurationTarget.Global);
+      return true;
+    };
+    const result = this.repositoriesWrites.then(turn);
+    this.repositoriesWrites = result.catch(() => undefined);
+    return result;
   }
 
   /**
@@ -668,15 +704,16 @@ export class SettingsPanel {
     if (context.layer.kind === 'you') {
       if (!(await this.removeAtYou(config, `harness.${key}`))) return;
     } else {
-      const raw = readRawRepositories();
-      const name = rawRepositoryName(raw, context.layer.key);
-      const entry = name === undefined ? undefined : (raw as Record<string, unknown>)[name];
-      if (typeof entry !== 'object' || entry === null || !(`harness.${key}` in entry)) return;
-      await config.update(
-        'repositories',
-        editRepositories(raw, context.layer.key, { dropKeys: [key] }),
-        vscode.ConfigurationTarget.Global,
+      const repository = context.layer.key;
+      const wrote = await this.writeRepositories(
+        (raw) => editRepositories(raw, repository, { dropKeys: [key] }),
+        (raw) => {
+          const name = rawRepositoryName(raw, repository);
+          const entry = name === undefined ? undefined : (raw as Record<string, unknown>)[name];
+          return typeof entry !== 'object' || entry === null || !(`harness.${key}` in entry);
+        },
       );
+      if (!wrote) return;
     }
     this.paint(profileRepaint(key));
   }

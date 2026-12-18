@@ -21,7 +21,16 @@ const panel = vi.hoisted(() => ({
   title: '',
   reveal: vi.fn(),
   webview: {
-    html: '',
+    // Counts whole-document assignments: each one drops the page's open sections and filter text.
+    assigned: 0,
+    docs: '',
+    get html(): string {
+      return this.docs;
+    },
+    set html(value: string) {
+      this.assigned += 1;
+      this.docs = value;
+    },
     postMessage: vi.fn(),
     onDidReceiveMessage: (handler: (message: unknown) => Promise<void>) => {
       handlers.message = handler;
@@ -131,6 +140,7 @@ beforeEach(() => {
   clearProviders();
   registerProvider(PROVIDER);
   panel.webview.html = '';
+  panel.webview.assigned = 0;
   panel.webview.postMessage.mockClear();
   secretGet.mockClear();
   world.testConnection.mockReset();
@@ -205,11 +215,20 @@ describe('Settings open: the two live checks', () => {
     expect(panel.webview.html).not.toContain('Scanning agent folders…');
   });
 
+  it('sends no more whole documents before the page is ready than before the checks ran side by side', async () => {
+    const { SettingsPanel } = await import('./settings.js');
+    await SettingsPanel.show(makeDeps());
+    // origin/main: the first paint, the connection line, and the final paint. The scan's own partial
+    // paint must not add a fourth, because a whole document loses the open sections and the filter text.
+    expect(panel.webview.assigned).toBeLessThanOrEqual(3);
+  });
+
   it('paints the scan result while the connection check hangs', async () => {
     world.testConnection.mockReturnValue(new Promise(() => undefined));
     world.discoverAgents.mockResolvedValue({ agents: [{}, {}, {}], skipped: [] });
     const { SettingsPanel } = await import('./settings.js');
     void SettingsPanel.show(makeDeps());
+    void handlers.message?.({ type: 'verdictReady' });
     await flush();
 
     expect(shown()).toContain('3 agents');

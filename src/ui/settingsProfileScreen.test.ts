@@ -44,6 +44,8 @@ const cfg = vi.hoisted(() => ({
   global: new Map<string, unknown>(),
   workspace: new Map<string, unknown>(),
   updates: [] as Array<{ key: string; value: unknown; target: number }>,
+  lateMs: 0,
+  failNext: false,
 }));
 
 const ui = vi.hoisted(() => ({
@@ -76,9 +78,18 @@ vi.mock('vscode', () => ({
       }),
       update: (key: string, value: unknown, target: number) => {
         cfg.updates.push({ key, value, target });
+        if (cfg.failNext) {
+          cfg.failNext = false;
+          return Promise.reject(new Error('the settings file is locked'));
+        }
         const store = target === WORKSPACE ? cfg.workspace : cfg.global;
-        if (value === undefined) store.delete(key);
-        else store.set(key, value);
+        const apply = (): void => {
+          if (value === undefined) store.delete(key);
+          else store.set(key, value);
+        };
+        // A late update (the editor's real behaviour): the new value is only readable once it resolves.
+        if (cfg.lateMs > 0) return new Promise<void>((resolve) => setTimeout(() => { apply(); resolve(); }, cfg.lateMs));
+        apply();
         return Promise.resolve();
       },
     }),
@@ -192,6 +203,8 @@ beforeEach(() => {
   cfg.global.clear();
   cfg.workspace.clear();
   cfg.updates.length = 0;
+  cfg.lateMs = 0;
+  cfg.failNext = false;
   for (const [key, value] of Object.entries(STANDARD)) cfg.defaults.set(`harness.${key}`, value);
   ui.openDialog.mockReset();
   ui.warn.mockReset();
@@ -725,5 +738,113 @@ describe('All settings: the layer being edited', () => {
     expect(region('set-harness')).toContain('data-harness-number="maxModelTurnsPerAttempt" type="number" min="1" step="1" value="20"');
     await click({ type: 'setEditingLayer', layer: 'you' });
     expect(region('set-harness')).toContain('data-harness-number="maxModelTurnsPerAttempt" type="number" min="1" step="1" value="64"');
+  });
+});
+
+describe('codeVerdict.repositories: edits that overlap', () => {
+  it('two edits on different keys, sent without waiting, both end up in the map', async () => {
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: APP });
+    cfg.lateMs = 10;
+    await Promise.all([
+      click({ type: 'setHarnessNumber', key: 'maxModelTurnsPerAttempt', value: 20 }),
+      click({ type: 'setHarnessNumber', key: 'maxToolRequestsPerAttempt', value: 30 }),
+    ]);
+    expect(cfg.global.get('repositories')).toEqual({
+      [APP]: { 'harness.maxModelTurnsPerAttempt': 20, 'harness.maxToolRequestsPerAttempt': 30 },
+    });
+  });
+
+  it('a number and a Reset sent together both land', async () => {
+    cfg.global.set('repositories', { [APP]: { 'harness.maxToolRequestsPerAttempt': 30, note: 'mine' } });
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: APP });
+    cfg.lateMs = 10;
+    await Promise.all([
+      click({ type: 'setHarnessNumber', key: 'maxModelTurnsPerAttempt', value: 20 }),
+      click({ type: 'resetProfiledSetting', key: 'maxToolRequestsPerAttempt' }),
+    ]);
+    expect(cfg.global.get('repositories')).toEqual({ [APP]: { 'harness.maxModelTurnsPerAttempt': 20, note: 'mine' } });
+  });
+
+  it('a write that fails does not stop the next one', async () => {
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: APP });
+    cfg.failNext = true;
+    const [first, second] = await Promise.all([
+      click({ type: 'setHarnessNumber', key: 'maxModelTurnsPerAttempt', value: 20 }),
+      click({ type: 'setHarnessNumber', key: 'maxToolRequestsPerAttempt', value: 30 }),
+    ]);
+    expect(done(first)[0]).toMatchObject({ ok: false });
+    expect(done(second)[0]).toMatchObject({ ok: true });
+    expect(cfg.global.get('repositories')).toEqual({ [APP]: { 'harness.maxToolRequestsPerAttempt': 30 } });
+  });
+
+  it('a profile switch and a number sent together both land', async () => {
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: APP });
+    cfg.lateMs = 10;
+    await Promise.all([
+      click({ type: 'setProfile', profile: 'quick' }),
+      click({ type: 'setHarnessNumber', key: 'maxModelTurnsPerAttempt', value: 20 }),
+    ]);
+    expect(cfg.global.get('repositories')).toEqual({ [APP]: { profile: 'quick', 'harness.maxModelTurnsPerAttempt': 20 } });
+  });
+});
+
+describe('writes while a repository is edited', () => {
+  it('the notification, quiet mode, cadence and context handlers write nothing, and the click ends', async () => {
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: APP });
+    cfg.updates.length = 0;
+    const forged: Array<Record<string, unknown>> = [
+      { type: 'setNotification', key: 'ciFailed', mode: 'off' },
+      { type: 'setQuietMode', value: true },
+      { type: 'setDigestCadence', value: 'daily' },
+      { type: 'setContextBudget', key: 'sectionBudget', value: 6000 },
+      { type: 'setContextToggle', key: 'includeTitle', value: false },
+    ];
+    for (const message of forged) {
+      const id = await click(message);
+      expect(done(id)).toHaveLength(1);
+    }
+    expect(cfg.updates).toEqual([]);
+  });
+});
+
+describe('a number the repository entry would not accept', () => {
+  it('repaints the field with the value in force, and ends the click with a reason', async () => {
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: APP });
+    posted();
+    panel.webview.postMessage.mockClear();
+    cfg.updates.length = 0;
+    const id = await click({ type: 'setHarnessNumber', key: 'maxModelTurnsPerAttempt', value: 0 });
+    expect(cfg.updates).toEqual([]);
+    expect(region('set-harness')).toContain('data-harness-number="maxModelTurnsPerAttempt" type="number" min="1" step="1" value="64"');
+    const end = done(id);
+    expect(end).toHaveLength(1);
+    expect(end[0]).toMatchObject({ ok: false, error: 'That value is not accepted here, so the setting keeps its current value.' });
+  });
+});
+
+describe('Switch prompt: values in the folder\'s own settings file', () => {
+  it('says how many values "Use" also removes from this folder\'s settings file', async () => {
+    cfg.global.set('harness.maxModelTurnsPerAttempt', 40);
+    cfg.workspace.set('harness.maxToolRequestsPerAttempt', 100);
+    ui.warn.mockResolvedValue(undefined);
+    await open(makeDeps());
+    await click({ type: 'setProfile', profile: 'thorough' });
+    const options = ui.warn.mock.calls[0]![1] as { detail: string };
+    expect(options.detail).toContain("This also removes 1 value set in this folder's settings file.");
+  });
+
+  it('says nothing about the folder when none of the values is set there', async () => {
+    cfg.global.set('harness.maxModelTurnsPerAttempt', 40);
+    ui.warn.mockResolvedValue(undefined);
+    await open(makeDeps());
+    await click({ type: 'setProfile', profile: 'thorough' });
+    const options = ui.warn.mock.calls[0]![1] as { detail: string };
+    expect(options.detail).not.toContain("settings file");
   });
 });
