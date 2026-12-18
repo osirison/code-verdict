@@ -150,12 +150,31 @@ vi.mock('../app/attachments', async (importOriginal) => {
 
 vi.mock('./inDiffEditor', () => ({
   InDiffEditor: class {
-    show(): Promise<boolean> {
+    constructor(private readonly locate?: (anchor: unknown) => Promise<unknown>) {}
+    show(target?: { item: unknown }): Promise<boolean> {
+      // The real editor asks its locator for the flagged item; the flow's locator is the thing under test.
+      if (target) void this.locate?.(target.item);
       return Promise.resolve(false);
     }
     dispose(): void {}
   },
   locateInWorkspace: () => Promise.resolve(undefined),
+}));
+
+// The locator the flow builds for the editor: what it asks of the flow (which head, which path) is
+// recorded, and nothing here touches an editor.
+vi.mock('./reviewedRevisionDocument', () => ({
+  reviewedRevisions: {},
+  reviewedRevisionLocator: (
+    _documents: unknown,
+    head: () => { repoId: string; headSha: string } | undefined,
+    read: (headSha: string, path: string) => Promise<string | undefined>,
+  ) => async (anchor: { file: string }) => {
+    const at = head();
+    const text = at ? await read(at.headSha, anchor.file) : undefined;
+    world.headFileAsked.push({ repoId: at?.repoId, headSha: at?.headSha, path: anchor.file, text });
+    return undefined;
+  },
 }));
 
 const world = vi.hoisted(() => ({
@@ -170,6 +189,8 @@ const world = vi.hoisted(() => ({
   workItems: [] as WorkItem[],
   /** What the forge says the diff is right now, when a test needs it to differ from `DIFF` (a force-push, a patch-less file). */
   forgeDiff: undefined as ((ref: ChangeRequestRef) => ChangeRequestDiff) | undefined,
+  /** Every file the in-editor view asked the reviewed revision for: at which head, which path, and the text it got. */
+  headFileAsked: [] as Array<{ repoId?: string; headSha?: string; path: string; text?: string }>,
   agentSourcesChanged: undefined as (() => void) | undefined,
   loadAgentSelection: vi.fn(),
   discoverModels: vi.fn(),
@@ -391,7 +412,12 @@ const reviewedDiffs = vi.fn<ReviewedDiffReader>(async (request) => {
     headSha: request.headSha,
     files: DIFF.files,
   });
-  return { diff, release: () => void reviewedReleases.push(`${request.ref.number}@${request.headSha}`) };
+  return {
+    diff,
+    release: () => void reviewedReleases.push(`${request.ref.number}@${request.headSha}`),
+    // The reviewed head's text of a file, which is never the workspace copy's.
+    readHeadFile: (path: string) => Promise.resolve(diff.state === 'ready' ? `reviewed ${request.headSha}: ${path}` : undefined),
+  };
 });
 
 interface Harness {
@@ -460,6 +486,7 @@ beforeEach(() => {
   world.forgeDiff = undefined;
   reviewedByHead.clear();
   reviewedReleases.length = 0;
+  world.headFileAsked = [];
   reviewedDiffs.mockClear();
   statusBarItems.length = 0;
   executeCommand.mockClear();
@@ -2425,6 +2452,42 @@ describe.each(FORGE_SHAPES)('the review screen draws the reviewed revision, not 
     expect(reviewedReleases).toContain('7@aaaa');
     expect(panel.webview.html).toContain(diffLine('const REANCHORED = 1;'));
     expect(onSidebarState.mock.calls.at(-1)?.[0]).toMatchObject({ added: 1, removed: 0 });
+  });
+
+  it('in diff mode the in-editor view asks for the flagged file at the reviewed head, not at the forge’s head or the workspace', async () => {
+    const h = await harness(retainedRecord(['i1']));
+    await h.open();
+    await h.post({ type: 'setMode', mode: 'diff' });
+    await settle(h);
+
+    expect(world.headFileAsked.length).toBeGreaterThan(0);
+    for (const asked of world.headFileAsked) {
+      expect(asked).toMatchObject({ repoId: REF.repoId, headSha: 'aaaa' });
+      expect(asked.text).toBe(`reviewed aaaa: ${asked.path}`);
+    }
+    expect(world.headFileAsked.some((asked) => asked.headSha === 'bbbb')).toBe(false);
+  });
+
+  it('after Re-anchor the in-editor view asks for the file at the new head', async () => {
+    reviewedByHead.set('bbbb', {
+      state: 'ready',
+      baseSha: 'base-bbbb',
+      headSha: 'bbbb',
+      files: [{ oldPath: 'src/a.ts', newPath: 'src/a.ts', diff: '@@ -1 +1 @@\n+const REANCHORED = 1;' }],
+    });
+    const h = await harness(retainedRecord(['i1']));
+    await h.open();
+    await h.post({ type: 'setMode', mode: 'diff' });
+    await settle(h);
+    world.headFileAsked = [];
+
+    await h.post({ type: 'reanchor' });
+    await settle(h);
+
+    expect(world.headFileAsked.length).toBeGreaterThan(0);
+    const last = world.headFileAsked.at(-1);
+    expect(last).toMatchObject({ headSha: 'bbbb' });
+    expect(last?.text).toBe(`reviewed bbbb: ${last?.path}`);
   });
 
   it('comment drafts still carry the forge diff’s refs, not anything from the reviewed diff', async () => {

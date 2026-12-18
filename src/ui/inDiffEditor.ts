@@ -68,7 +68,15 @@ export async function locateInWorkspace(
   return undefined;
 }
 
+/** Where the flagged code is shown: a document and the line of the code in it, or nothing. */
+export type InDiffLocator = (
+  anchor: { file: string; line: number; code: string },
+) => Promise<{ document: vscode.TextDocument; line: number } | undefined>;
+
 export class InDiffEditor {
+  /** `locate` defaults to the workspace; the review screen passes the reviewed revision's (`./reviewedRevisionDocument.ts`). */
+  constructor(private readonly locate: InDiffLocator = locateInWorkspace) {}
+
   private readonly decorations = new Map<ReviewItem['severity'], vscode.TextEditorDecorationType>();
   private controller?: vscode.CommentController;
   private thread?: vscode.CommentThread;
@@ -92,7 +100,7 @@ export class InDiffEditor {
       this.clear();
       return false;
     }
-    const located = await locateInWorkspace(target.item);
+    const located = await this.locate(target.item);
     if (this.disposed || token !== this.showSeq) return false;
     if (!located) {
       // Nothing to decorate — the file is not in this workspace, or the

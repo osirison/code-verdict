@@ -76,6 +76,18 @@ export class ReviewedDiffHolder {
     return loading;
   }
 
+  /**
+   * One file's text at `headSha`, from the read held now, or `undefined` while it
+   * loads, when it could not be read, or when what is held is another head's
+   * (the review moved on and the new read has not landed): never another
+   * revision's text under this head's name.
+   */
+  async readHeadFile(headSha: string, path: string): Promise<string | undefined> {
+    const handle = this.handle;
+    if (!handle || handle.diff.state !== 'ready' || handle.diff.headSha !== headSha) return undefined;
+    return handle.readHeadFile?.(path);
+  }
+
   /** Give the lease back and forget the key; anything still in flight is dropped when it lands. */
   release(): void {
     this.generation += 1;

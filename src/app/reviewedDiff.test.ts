@@ -24,7 +24,7 @@ import { investigationResultValue, type ChangeRequestDiff, type ChangeRequestRef
 import { createDemoInvestigationSource, SAMPLE_DATA_PROVIDER_ID } from '../registry';
 import { fakeInvestigationSource } from '../testing/investigationDouble';
 import { createTwoCommitRepository, gitExecutableVersion, runGit, type LocalGitFixture } from '../testing/localGitRepository';
-import { createReviewedDiffReader, readReviewedDiff, type ReviewedDiff, type ReviewedDiffRequest } from './reviewedDiff';
+import { createReviewedDiffReader, readHeadFileText, readReviewedDiff, type ReviewedDiff, type ReviewedDiffRequest } from './reviewedDiff';
 
 const REF: ChangeRequestRef = { repoId: 'acme/core', number: '7' };
 const HINT = 'refs/pull/7/head';
@@ -291,6 +291,35 @@ describe.skipIf(gitExecutableVersion() === undefined || gitHttpBackend() === und
       }
     });
 
+    it('reads the old head’s file text from the local store while the old head is held, and none of the new head’s', async () => {
+      const run = await cache.acquire({
+        identity: { providerId: 'github', instanceUrl: 'https://github.test', repoId: REF.repoId },
+        descriptor: { fetchUrl: (server as GitHttpRemote).url, refHint: HINT, mergeTargetRef: 'refs/heads/main' },
+        attemptId: 'run-1:1',
+        headCommit: oldHead,
+      });
+      expect(run.state).toBe('acquired');
+      if (run.state === 'acquired') run.lease.release();
+
+      forcePush();
+
+      const { connection, diffCalls } = forge((server as GitHttpRemote).url);
+      const handle = await createReviewedDiffReader({ objectCache: () => cache })(request(connection, oldHead));
+      try {
+        ready(handle.diff);
+        const text = await handle.readHeadFile?.(repo.paths.modified);
+        expect(text).toContain('RATE = 250;');
+        expect(text).not.toContain('999');
+        // A path the old head does not have is not found, never guessed.
+        expect(await handle.readHeadFile?.('no/such/file.ts')).toBeUndefined();
+        expect(diffCalls()).toBe(0);
+      } finally {
+        handle.release();
+      }
+      // Once the lease is given back, the handle no longer reads.
+      expect(await handle.readHeadFile?.(repo.paths.modified)).toBeUndefined();
+    });
+
     it('is unavailable, with a reason and no forge diff, when the old head is neither in the store nor served by the remote', async () => {
       forcePush();
       const { connection, diffCalls } = forge((server as GitHttpRemote).url);
@@ -326,6 +355,26 @@ describe('the reviewed diff, read from any investigation source', () => {
     expect(diff.files.map((file) => file.newPath)).toEqual(['a.ts', 'b.ts']);
     expect(diffStats(diff.files.map((file) => file.diff))).toEqual({ added: 3, removed: 0 });
     expect(diff.files[0]?.diff).toBe('@@ -0,0 +1,2 @@\n+one\n+two');
+  });
+
+  it('reads a head file page by page and rejoins the pages with a newline, and reads nothing for a state that carries no text', async () => {
+    const lines = ['one', 'two', 'three', 'four', 'five'];
+    const source = fakeInvestigationSource({
+      readFile: (req) => {
+        if (req.path === 'big.ts') {
+          expect(req.revision).toBe('head');
+          const end = Math.min(req.startLine + 1, lines.length);
+          const value = { revision: req.revision, path: req.path, startLine: req.startLine, endLine: end, text: lines.slice(req.startLine - 1, end).join('\n') };
+          return Promise.resolve(end < lines.length
+            ? { snapshot: req.snapshot, state: 'truncated', value, knownRemainingUnits: lines.length - end }
+            : { snapshot: req.snapshot, state: 'complete', value });
+        }
+        return Promise.resolve(req.path === 'logo.png' ? { snapshot: req.snapshot, state: 'binary' } : { snapshot: req.snapshot, state: 'notFound', reason: 'No such path.' });
+      },
+    });
+    expect(await readHeadFileText(source, SNAPSHOT, 'big.ts')).toBe(lines.join('\n'));
+    expect(await readHeadFileText(source, SNAPSHOT, 'logo.png')).toBeUndefined();
+    expect(await readHeadFileText(source, SNAPSHOT, 'gone.ts')).toBeUndefined();
   });
 
   it('keeps a binary file, and a file whose name the host will not pass to git, as files of the change with no hunks', async () => {

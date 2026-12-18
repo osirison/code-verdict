@@ -258,7 +258,9 @@ merge-base` of the head and the target branch's current tip), not stored, so a r
 request can differ from the run's base; the head never does. After Re-anchor, `review.headSha` is the
 new head and the screen follows it. A screen holds one store lease per target (per member for a
 changeset), releases it on navigation and on close, and reads every file once so a later eviction
-cannot blank what it already drew.
+cannot blank what it already drew. The in-editor view (`src/ui/reviewedRevisionDocument.ts`) shows
+the flagged file as it was at the reviewed head, read from local git through the same held lease,
+in a read-only document; it stays silent, and never opens the workspace copy, when that cannot be read.
 
 When the reviewed revision cannot be read — git is missing, the fetch failed, the commits are gone
 from the store and the forge will not serve them — the screen shows the findings without diff lines,

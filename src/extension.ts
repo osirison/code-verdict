@@ -48,6 +48,7 @@ import { createDemoInvestigationSource, registerBuiltInProviders, SAMPLE_DATA_PR
 import { DashboardPanel } from './ui/dashboard';
 import { ChangesetPanel } from './ui/changeset';
 import { createReviewedDiffReader } from './app/reviewedDiff';
+import { registerReviewedRevisionDocuments } from './ui/reviewedRevisionDocument';
 import { ChangesetReviewPanel } from './ui/changesetReview';
 import { OnboardingPanel } from './ui/onboarding';
 import { PostedReviewsPanel } from './ui/postedReviews';
@@ -648,6 +649,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     objectCache: () => objectCache(),
     suppliedSource: ({ providerId }) => (providerId === SAMPLE_DATA_PROVIDER_ID ? createDemoInvestigationSource() : undefined),
   });
+
+  // The read-only scheme the in-editor view opens the reviewed head's file through.
+  context.subscriptions.push(registerReviewedRevisionDocuments());
 
   const flowDeps = {
     podStore,

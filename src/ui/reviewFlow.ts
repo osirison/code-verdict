@@ -111,6 +111,7 @@ import { escapeHtml } from './theme';
 import { renderMarkdown } from './markdown';
 import { openWebLink, PageNotOpenedError } from './openPage';
 import { InDiffEditor, locateInWorkspace } from './inDiffEditor';
+import { reviewedRevisionLocator, reviewedRevisions } from './reviewedRevisionDocument';
 import type { SidebarActiveReview, SidebarPendingReview } from './sidebarHtml';
 import { findingFollowUpPrompt, followUpQuestion, type AskPreset } from './findingFollowUp';
 import { modelVisibleRootLabelForProject, providerRelativePath } from '../app/modelVisiblePath';
@@ -312,7 +313,14 @@ export class ReviewFlowPanel {
   /** Items whose anchor no longer resolves against the branch's new head. */
   private staleItemIds = new Set<string>();
   private headPoll?: ReturnType<typeof setInterval>;
-  private readonly inDiff = new InDiffEditor();
+  private readonly inDiff = new InDiffEditor(reviewedRevisionLocator(
+    reviewedRevisions,
+    () => {
+      const headSha = this.review?.headSha ?? this.retained?.draft.review.headSha;
+      return headSha ? { repoId: this.ref.repoId, headSha } : undefined;
+    },
+    (headSha, path) => this.reviewedDiffs.readHeadFile(headSha, path),
+  ));
   private inDiffKey = '';
   private focusWatch?: vscode.Disposable;
   /** Coalesces the panel's draft writes and guards them against a newer run's record (D9). */
@@ -2384,7 +2392,10 @@ export class ReviewFlowPanel {
       this.screen === 'triage' && this.mode === 'diff'
         ? items.find((view) => view.item.id === this.selectedId) ?? items[0]
         : undefined;
-    const key = target ? `${target.item.id}:${target.verdict ?? 'undecided'}` : '';
+    // The reviewed head and whether its read has landed are part of the key: the file shown is that
+    // head's, so Re-anchor, and the read arriving after the first paint, must open it again.
+    const reviewed = this.review?.headSha ?? this.retained?.draft.review.headSha ?? '';
+    const key = target ? `${target.item.id}:${target.verdict ?? 'undecided'}:${reviewed}:${this.reviewedDiffs.view()?.status ?? ''}` : '';
     if (key === this.inDiffKey) return;
     this.inDiffKey = key;
     void this.inDiff.show(

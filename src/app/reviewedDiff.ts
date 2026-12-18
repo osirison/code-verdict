@@ -66,6 +66,14 @@ export interface ReviewedDiffHandle {
   readonly diff: ReviewedDiff;
   /** Gives the store lease back. Safe to call more than once; a handle that holds no lease does nothing. */
   release(): void;
+  /**
+   * One file's whole text at the reviewed head, read from the same held source
+   * while the lease is. `undefined` for a file the head does not have, one that
+   * is not text, a source that cannot answer, and any time after `release`:
+   * never the workspace's copy and never the forge's. Absent on a handle that
+   * holds no source.
+   */
+  readHeadFile?(path: string): Promise<string | undefined>;
 }
 
 /** What a panel is handed: one read of one reviewed revision. Never throws. */
@@ -185,7 +193,30 @@ export async function readReviewedDiff(source: InvestigationSource, snapshot: In
   return { state: 'ready', baseSha: snapshot.baseSha, headSha: snapshot.headSha, files: files as FileDiff[] };
 }
 
-function settled(diff: ReviewedDiff, release: () => void = () => undefined): ReviewedDiffHandle {
+/**
+ * One file's whole text at the head of the pinned pair, or `undefined` when the
+ * source does not give all of it as text. The source serves a file in line
+ * pages; each page ends where the next starts, and the pages are rejoined with
+ * the newline the source split them on, so the text is the file's own.
+ */
+export async function readHeadFileText(source: InvestigationSource, snapshot: InvestigationSnapshotRef, path: string): Promise<string | undefined> {
+  const pages: string[] = [];
+  let startLine = 1;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const result = await source.readFile({ snapshot, revision: 'head', path, startLine, endLine: Number.MAX_SAFE_INTEGER });
+    if (result.state === 'complete') return [...pages, result.value.text].join('\n');
+    if (result.state !== 'truncated' || result.value.endLine < startLine) return undefined;
+    pages.push(result.value.text);
+    startLine = result.value.endLine + 1;
+  }
+  return undefined;
+}
+
+function settled(
+  diff: ReviewedDiff,
+  release: () => void = () => undefined,
+  readHeadFile?: (path: string) => Promise<string | undefined>,
+): ReviewedDiffHandle {
   let released = false;
   return {
     diff,
@@ -194,6 +225,20 @@ function settled(diff: ReviewedDiff, release: () => void = () => undefined): Rev
       released = true;
       release();
     },
+    ...(readHeadFile
+      ? {
+          readHeadFile: async (path: string): Promise<string | undefined> => {
+            if (released) return undefined;
+            try {
+              const text = await readHeadFile(path);
+              // The lease may have been given back while the read was in flight.
+              return released ? undefined : text;
+            } catch {
+              return undefined;
+            }
+          },
+        }
+      : {}),
   };
 }
 
@@ -222,13 +267,14 @@ export function createReviewedDiffReader(host: ReviewedDiffHost): ReviewedDiffRe
       if (selection.outcome === 'unservable') return settled(unavailable(selection.reason));
       const release = (): void => selection.lease?.release();
       try {
-        const diff = await readReviewedDiff(selection.source, { repoId: ref.repoId, baseSha: selection.baseSha, headSha });
+        const snapshot = { repoId: ref.repoId, baseSha: selection.baseSha, headSha };
+        const diff = await readReviewedDiff(selection.source, snapshot);
         // A lease on a diff that could not be read protects nothing: give it back now.
         if (diff.state !== 'ready') {
           release();
           return settled(diff);
         }
-        return settled(diff, release);
+        return settled(diff, release, (path) => readHeadFileText(selection.source, snapshot, path));
       } catch (error) {
         release();
         return settled(unavailable(describe(error)));
