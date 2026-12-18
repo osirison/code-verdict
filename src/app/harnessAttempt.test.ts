@@ -4648,3 +4648,94 @@ describe('HarnessAttempt.run (a planning turn without a plan does not end planni
     expect(seam.calls.some((call) => call.phase === 'investigating')).toBe(false);
   });
 });
+
+// ---- Run screen switches -------------------------------------------------------------------
+
+describe('HarnessAttempt.run (review-context-controls: a title or description switched off on the Run screen is not sent)', () => {
+  const TITLE_MARKER = 'TITLE-MARKER-c127';
+  const BODY_MARKER = 'BODY-MARKER-c127';
+
+  type Switches = { autoContextEnabled: boolean; titleIncluded: boolean; descriptionIncluded: boolean };
+
+  function markedConnection(): Connection & Partial<InvestigationOperations> {
+    return fakeConnection({
+      getChangeRequestDetails: async () => ({
+        snapshot: SNAPSHOT_REF,
+        state: 'complete',
+        value: { title: TITLE_MARKER, body: BODY_MARKER, labels: [], commits: [], discussion: [], checkSummaries: [], relationships: [], unavailableSections: [] },
+      }),
+      listChangedFiles: async () => manifestResult(['file1.ts']),
+      readDiff: async (request) => diffPageResult(request.path),
+      getCurrentHead: async () => currentHeadResult(),
+    });
+  }
+
+  /**
+   * Runs one attempt in which the model also asks for the change request details itself, and
+   * returns what the model was handed: the bootstrap envelope on every call, and the content of
+   * every details tool result. Those are the two routes by which a title or description reaches it.
+   */
+  async function runAndCapture(switches: Switches): Promise<{ envelopes: string; details: string; detailResults: number }> {
+    const scripted = scriptedModelSeam({
+      planning: [PLAN_TURN],
+      investigating: [
+        messages(
+          { kind: 'toolRequest', tool: 'getChangeRequestDetails', memberId: 'm1', request: { snapshot: SNAPSHOT_REF, number: '42' } },
+          readDiffMessage('file1.ts'),
+        ),
+        STOP_TURN,
+      ],
+      verifying: [COMPLETION_TURN],
+    });
+    const envelopes: string[] = [];
+    const details: string[] = [];
+    const seam: HarnessModelSeam = {
+      modelId: scripted.modelId,
+      async askModel(input) {
+        envelopes.push(JSON.stringify(input.envelope ?? null));
+        for (const result of input.toolResults) {
+          if (result.tool === 'getChangeRequestDetails' && 'content' in result) details.push(JSON.stringify(result.content));
+        }
+        return scripted.askModel(input);
+      },
+    };
+    const base = testSnapshot();
+    const snapshot = testSnapshot({ members: base.members.map((entry) => ({ ...entry, context: { ...entry.context, ...switches } })) });
+    await createHarnessAttempt({ ...baseOptions(), snapshot, members: [member(markedConnection())], modelSeam: seam, policy: testPolicy() }).run();
+    return { envelopes: envelopes.join('\n'), details: details.join('\n'), detailResults: details.length };
+  }
+
+  it('control: with both switched on, the title and description reach the model by both routes', async () => {
+    const captured = await runAndCapture({ autoContextEnabled: true, titleIncluded: true, descriptionIncluded: true });
+    expect(captured.detailResults).toBeGreaterThan(0);
+    expect(captured.envelopes).toContain(TITLE_MARKER);
+    expect(captured.envelopes).toContain(BODY_MARKER);
+    expect(captured.details).toContain(TITLE_MARKER);
+    expect(captured.details).toContain(BODY_MARKER);
+  });
+
+  it('description switched off: the description is not sent, the title still is', async () => {
+    const captured = await runAndCapture({ autoContextEnabled: true, titleIncluded: true, descriptionIncluded: false });
+    expect(captured.detailResults).toBeGreaterThan(0);
+    expect(captured.envelopes).toContain(TITLE_MARKER);
+    expect(captured.envelopes).not.toContain(BODY_MARKER);
+    expect(captured.details).not.toContain(BODY_MARKER);
+  });
+
+  it('title switched off: the title is not sent, the description still is', async () => {
+    const captured = await runAndCapture({ autoContextEnabled: true, titleIncluded: false, descriptionIncluded: true });
+    expect(captured.detailResults).toBeGreaterThan(0);
+    expect(captured.envelopes).toContain(BODY_MARKER);
+    expect(captured.envelopes).not.toContain(TITLE_MARKER);
+    expect(captured.details).not.toContain(TITLE_MARKER);
+  });
+
+  it('every item switched off (the Run screen then sends no context at all): neither is sent', async () => {
+    const captured = await runAndCapture({ autoContextEnabled: false, titleIncluded: false, descriptionIncluded: false });
+    expect(captured.detailResults).toBeGreaterThan(0);
+    for (const text of [captured.envelopes, captured.details]) {
+      expect(text).not.toContain(TITLE_MARKER);
+      expect(text).not.toContain(BODY_MARKER);
+    }
+  });
+});
