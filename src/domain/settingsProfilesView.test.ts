@@ -10,6 +10,7 @@ import {
   editRepositories,
   parseRepositories,
   profileScreenView,
+  profiledSettingInForce,
   type KeyLayerMap,
   type ProfileScreenInput,
   type ProfiledSettingKey,
@@ -217,5 +218,34 @@ describe('editing one repository\'s entry in codeVerdict.repositories', () => {
 
   it('removing from an entry that is not there changes nothing and does not invent one', () => {
     expect(editRepositories({ 'b/c': { profile: 'quick' } }, 'gitlab.com/g/a', { dropKeys: ['maxModelTurnsPerAttempt'] })).toEqual({ 'b/c': { profile: 'quick' } });
+  });
+
+  it('sets single changes in the entry, keeping what else it holds, and makes the entry when there is none', () => {
+    const raw = { 'Gitlab.com/g/a': { profile: 'quick', note: 'mine', 'harness.maxModelTurnsPerAttempt': 9 } };
+    expect(editRepositories(raw, 'gitlab.com/g/a', { setValues: { maxToolRequestsPerAttempt: 40, scopeInvestigationToChangedFiles: true } })).toEqual({
+      'Gitlab.com/g/a': { profile: 'quick', note: 'mine', 'harness.maxModelTurnsPerAttempt': 9, 'harness.maxToolRequestsPerAttempt': 40, 'harness.scopeInvestigationToChangedFiles': true },
+    });
+    expect(editRepositories(undefined, 'gitlab.com/g/a', { setValues: { requireInspectionMinRisk: 'high' } })).toEqual({
+      'gitlab.com/g/a': { 'harness.requireInspectionMinRisk': 'high' },
+    });
+  });
+});
+
+describe('what is in force for one profiled key at the edited layer', () => {
+  it('You: the built-in value, then the profile, then your change, then a folder change', () => {
+    const key = 'maxModelTurnsPerAttempt';
+    expect(profiledSettingInForce(input(), YOU, key)).toEqual({ value: 64, from: { kind: 'builtIn' }, resettable: false });
+    expect(profiledSettingInForce(input({ youProfile: 'quick' }), YOU, key)).toEqual({ value: 32, from: { kind: 'profile', name: 'quick' }, resettable: false });
+    expect(profiledSettingInForce(input({ youProfile: 'quick', set: { [key]: { global: 9 } } }), YOU, key)).toEqual({ value: 9, from: { kind: 'you' }, resettable: true });
+    expect(profiledSettingInForce(input({ set: { [key]: { global: 9, workspace: 7 } } }), YOU, key)).toEqual({ value: 7, from: { kind: 'workspace' }, resettable: true });
+  });
+
+  it('a repository: its own change beats its profile, which beats yours; Reset applies only to its own change', () => {
+    const key = 'maxModelTurnsPerAttempt';
+    const withProfile = input({ youProfile: 'thorough', repositories: { 'g.test/a': { profile: 'quick' } } });
+    expect(profiledSettingInForce(withProfile, repo('g.test/a'), key)).toEqual({ value: 32, from: { kind: 'profile', name: 'quick' }, resettable: false });
+    const withChange = input({ youProfile: 'thorough', repositories: { 'g.test/a': { profile: 'quick', 'harness.maxModelTurnsPerAttempt': 11 } } });
+    expect(profiledSettingInForce(withChange, repo('g.test/a'), key)).toEqual({ value: 11, from: { kind: 'repository' }, resettable: true });
+    expect(profiledSettingInForce(withChange, repo('g.test/other'), key)).toEqual({ value: 128, from: { kind: 'profile', name: 'thorough' }, resettable: false });
   });
 });

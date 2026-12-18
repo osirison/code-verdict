@@ -447,6 +447,34 @@ export function profileScreenView(input: ProfileScreenInput, editing: EditedLaye
   };
 }
 
+/** Where the value in force for one key comes from, as the All settings rows say it. */
+export type ValueFrom =
+  | { readonly kind: 'builtIn' | 'you' | 'workspace' | 'repository' }
+  | { readonly kind: 'profile'; readonly name: ProfileName };
+
+/**
+ * The value one profiled key has at the layer being edited, who set it, and whether that layer has a
+ * single change of its own to Reset. Walks the same chain `profileScreenView` does: built-in, your
+ * profile, your change (the folder's value if set, else yours), then, for a repository, its profile and
+ * its own changes.
+ */
+export function profiledSettingInForce(
+  input: ProfileScreenInput,
+  editing: EditedLayer,
+  key: ProfiledSettingKey,
+): { value: unknown; from: ValueFrom; resettable: boolean } {
+  const entry = editing.kind === 'repository' ? input.repositories.get(editing.key) : undefined;
+  const layers = [...lowLayers(input), youLayer({ [key]: youValue(input, key) }), ...(entry && editing.kind === 'repository' ? repositoryLayers(editing.key, entry) : [])];
+  const resolved = resolveProfiledSetting(key, layers, profileValues('standard')[key]);
+  const { workspace, global } = input.keys[key];
+  let from: ValueFrom;
+  if (resolved.kind === 'profile') from = { kind: 'profile', name: sourceOf(resolved) === 'you' ? 'standard' : (sourceOf(resolved) as ProfileName) };
+  else if (resolved.kind === 'you') from = { kind: workspace !== undefined ? 'workspace' : 'you' };
+  else from = { kind: resolved.kind };
+  const resettable = editing.kind === 'you' ? workspace !== undefined || global !== undefined : entry?.values[key] !== undefined;
+  return { value: resolved.value, from, resettable };
+}
+
 /**
  * The keys a switch to `next` would change the value of, among those the edited layer has single
  * changes for. Empty when `next` is already the profile set at that layer, or nothing would differ.
@@ -476,6 +504,8 @@ export interface RepositoryEdit {
   readonly profile?: ProfileName | 'none';
   /** Single changes to remove from the entry. */
   readonly dropKeys?: readonly ProfiledSettingKey[];
+  /** Single changes to set in the entry, by the name after `codeVerdict.harness.`. Applied after `dropKeys`. */
+  readonly setValues?: Readonly<Partial<Record<ProfiledSettingKey, unknown>>>;
 }
 
 /**
@@ -495,6 +525,9 @@ export function editRepositories(raw: unknown, key: string, edit: RepositoryEdit
   if (edit.profile === 'none') delete entry.profile;
   else if (edit.profile !== undefined) entry.profile = edit.profile;
   for (const dropped of edit.dropKeys ?? []) delete entry[`harness.${dropped}`];
+  for (const [setKey, value] of Object.entries(edit.setValues ?? {})) {
+    if (value !== undefined) entry[`harness.${setKey}`] = value;
+  }
   if (Object.keys(entry).length === 0) delete map[name];
   else map[name] = entry;
   return Object.keys(map).length === 0 ? undefined : map;
