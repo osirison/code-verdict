@@ -379,6 +379,8 @@ interface LeaseRecord {
   readonly attemptId: string;
   readonly pid: number;
   readonly refreshedAtMs: number;
+  /** This lease's own stale time; absent in files written before it existed. */
+  readonly staleAfterMs?: number;
 }
 
 export interface CacheLease {
@@ -412,12 +414,16 @@ function leaseFileName(attemptId: string): string {
 export function takeCacheLease(
   paths: CacheEntryPaths,
   attemptId: string,
-  options: { readonly now?: () => number } = {},
+  options: { readonly now?: () => number; readonly staleAfterMs?: number } = {},
 ): CacheLease | undefined {
   const now = options.now ?? Date.now;
   const path = join(paths.leaseDirectory, leaseFileName(attemptId));
+  const staleAfterMs = options.staleAfterMs;
   const write = (): void => {
-    writeFileSync(path, JSON.stringify({ attemptId, pid: process.pid, refreshedAtMs: now() }));
+    writeFileSync(
+      path,
+      JSON.stringify({ attemptId, pid: process.pid, refreshedAtMs: now(), ...(staleAfterMs !== undefined ? { staleAfterMs } : {}) }),
+    );
   };
   try {
     mkdirSync(paths.leaseDirectory, { recursive: true });
@@ -467,7 +473,12 @@ export function liveLeaseCount(paths: CacheEntryPaths, policy: Pick<LocalGitPoli
       if (typeof parsed === 'object' && parsed !== null) {
         const value = parsed as Record<string, unknown>;
         if (typeof value.attemptId === 'string' && typeof value.refreshedAtMs === 'number') {
-          record = { attemptId: value.attemptId, pid: typeof value.pid === 'number' ? value.pid : 0, refreshedAtMs: value.refreshedAtMs };
+          record = {
+            attemptId: value.attemptId,
+            pid: typeof value.pid === 'number' ? value.pid : 0,
+            refreshedAtMs: value.refreshedAtMs,
+            ...(typeof value.staleAfterMs === 'number' && value.staleAfterMs > 0 ? { staleAfterMs: value.staleAfterMs } : {}),
+          };
         }
       }
     } catch {
@@ -476,7 +487,11 @@ export function liveLeaseCount(paths: CacheEntryPaths, policy: Pick<LocalGitPoli
     // The same two questions the lock asks, for the same reason: an attempt
     // whose process is gone is not running, whatever its file says, and a
     // review cannot outlive the harness's own maximum attempt time.
-    const expired = record === undefined || now() - record.refreshedAtMs > policy.leaseStaleMs || !isProcessAlive(record.pid);
+    // The record's own stale time wins: a review on a longer time limit than
+    // the policy's must not look dead to an evictor running on the default. A
+    // record without one (an older file) is judged by the policy, as before.
+    const expired =
+      record === undefined || now() - record.refreshedAtMs > (record.staleAfterMs ?? policy.leaseStaleMs) || !isProcessAlive(record.pid);
     if (!expired) {
       live += 1;
       continue;

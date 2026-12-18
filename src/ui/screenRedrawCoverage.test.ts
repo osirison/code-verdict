@@ -74,6 +74,8 @@ vi.mock('vscode', () => ({
   workspace: {
     getConfiguration: () => ({
       get: (_key: string, fallback?: unknown) => fallback,
+      // The profile reader asks which layer holds a value (`readHarnessPolicy` resolves the "you" level).
+      inspect: () => ({ globalValue: undefined }),
       update: () => Promise.resolve(undefined),
     }),
     onDidChangeConfiguration: () => ({ dispose: vi.fn() }),

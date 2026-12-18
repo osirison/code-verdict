@@ -18,6 +18,7 @@ import { sha256Hex } from './contentDigest';
 import type { ActivityEvent } from '../domain/harnessActivity';
 import type { BudgetConsumption, MemberCoverage } from '../domain/harnessCoverage';
 import { DEFAULT_HARNESS_POLICY } from '../domain/harnessPolicy';
+import { PROFILE_TABLE } from '../domain/settingsProfiles';
 
 const RUN_ID = 'run-1';
 const LINEAGE_ID = 'lineage-1';
@@ -405,6 +406,107 @@ describe('buildCheckpoint (11.3/11.4): activity that cannot legitimately shrink 
 
     expect(checkpoint.compatible).toBe(true);
     expect(checkpoint.activity).toHaveLength(1);
+  });
+});
+
+/** A Thorough attempt's limits, read from the profile table so this test follows the table rather than a copy of it. */
+function thoroughValue(settingKey: string): number {
+  const row = PROFILE_TABLE.find((entry) => entry.settingKey === settingKey);
+  if (row === undefined || typeof row.thorough !== 'number') throw new Error(`No numeric Thorough value for ${settingKey}.`);
+  return row.thorough;
+}
+
+describe('buildCheckpoint (C74): a Thorough attempt at its own limits still writes a usable checkpoint', () => {
+  const thoroughPolicy = {
+    ...DEFAULT_HARNESS_POLICY,
+    maxEvidenceBytesPerAttempt: thoroughValue('maxEvidenceMegabytesPerAttempt') * 1024 * 1024,
+    maxActivityEventsPerAttempt: thoroughValue('maxActivityEventsPerAttempt'),
+  };
+
+  it('holds the full evidence cap (many sources, some cited), 512 tool calls and 128 turns, and stays under the checkpoint cap and resumable', () => {
+    const sourceCount = 512;
+    const sourceBytes = Math.floor(thoroughPolicy.maxEvidenceBytesPerAttempt / sourceCount);
+    const sources = Array.from({ length: sourceCount }, (_, i) => {
+      const id = `ev_${String(i).padStart(29, '0')}`;
+      // Distinct content per source, so every digest differs as real evidence's would.
+      const content = `${String(i)}:`.padEnd(sourceBytes, 'x');
+      return fakeSource(id, content, { sequence: i + 1 });
+    });
+    const held = sources.reduce((sum, source) => sum + source.byteLength, 0);
+    expect(held).toBeGreaterThan(thoroughPolicy.maxEvidenceBytesPerAttempt * 0.99);
+
+    // Twenty-four accepted findings, each citing one primary and two supporting sources.
+    const candidates = Array.from({ length: 24 }, (_, i) =>
+      acceptedCandidate(`cand-${String(i)}`, sources[i * 3] as LedgerEvidenceSource, [sources[i * 3 + 1] as LedgerEvidenceSource, sources[i * 3 + 2] as LedgerEvidenceSource]),
+    );
+
+    const checkpoint = buildCheckpoint(
+      baseInput({
+        evidenceSources: sources,
+        candidates,
+        budget: {
+          ...ZERO_BUDGET,
+          modelTurnsUsed: thoroughValue('maxModelTurnsPerAttempt'),
+          toolCallsUsed: thoroughValue('maxToolRequestsPerAttempt'),
+          evidenceBytesUsed: held,
+        },
+      }),
+      thoroughPolicy,
+    );
+
+    expect(checkpoint.evidence).toHaveLength(sourceCount);
+    expect(checkpoint.evidence.filter((record) => record.exactContent !== undefined)).toHaveLength(72);
+    expect(checkpoint.bytes).toBeLessThanOrEqual(thoroughPolicy.maxCheckpointBytesPerLineage);
+    expect(checkpoint.compatible).toBe(true);
+    expect(checkpoint.incompatibilityReasons).toEqual([]);
+  });
+
+  it('keeps every event of a 2000-event activity log (128 turns, 512 tool calls, the rest protected) within both activity bounds', () => {
+    const eventCap = thoroughPolicy.maxActivityEventsPerAttempt;
+    const toolCalls = thoroughValue('maxToolRequestsPerAttempt');
+    const turns = thoroughValue('maxModelTurnsPerAttempt');
+    // Spread the turns and calls evenly through a log of protected events. A tool completion never sits next to one
+    // of the same tool, so none folds into another: the worst case for compaction.
+    const slots: ('turn' | 'call' | 'protected')[] = Array.from({ length: eventCap }, () => 'protected');
+    const place = (kind: 'turn' | 'call', count: number, offset: number): void => {
+      for (let j = 0; j < count; j += 1) {
+        let at = Math.min(eventCap - 1, Math.floor((j + offset) * (eventCap / count)));
+        while (slots[at] !== 'protected') at = (at + 1) % eventCap;
+        slots[at] = kind;
+      }
+    };
+    place('turn', turns, 0);
+    place('call', toolCalls, 0.5);
+    const facts: Parameters<typeof appendActivityEvent>[1][] = slots.map((slot, i) => {
+      if (slot === 'turn') {
+        return { kind: 'toolCompleted', tool: 'modelTurn', summary: 'Model call: 4096 byte(s) sent, 900 byte(s) received.', durationMs: 900, bytesSent: 4096, bytesReceived: 900 };
+      }
+      if (slot === 'call') {
+        return { kind: 'toolCompleted', tool: `readDiff${String(i % 3)}`, target: `src/file${String(i)}.ts`, summary: '1 unit(s) returned.', durationMs: 60, memberId: 'm1', bytesReceived: 4096, resultState: 'complete' };
+      }
+      return { kind: 'coverageChanged', coverage: { classified: i, inspected: i } };
+    });
+    expect(slots.filter((slot) => slot === 'turn')).toHaveLength(turns);
+    expect(slots.filter((slot) => slot === 'call')).toHaveLength(toolCalls);
+    // `realEvents` stamps seconds from the index and cannot go past 59; this log is longer, so it stamps real minutes.
+    let log = createActivityLog(RUN_ID, LINEAGE_ID, ATTEMPT);
+    facts.forEach((fact, index) => {
+      log = appendActivityEvent(log, fact, {
+        occurredAt: new Date(Date.UTC(2026, 0, 1, 0, 0, 0) + index * 1000).toISOString(),
+        phase: 'investigating',
+        elapsedMs: index * 1000,
+      });
+    });
+    const events = [...log.events];
+    expect(events).toHaveLength(eventCap);
+
+    const checkpoint = buildCheckpoint(baseInput({ activityEvents: events }), thoroughPolicy);
+
+    expect(checkpoint.activity.length).toBeLessThanOrEqual(eventCap);
+    expect(Buffer.byteLength(JSON.stringify(checkpoint.activity), 'utf8')).toBeLessThanOrEqual(thoroughPolicy.maxActivityBytesPerAttempt);
+    expect(checkpoint.bytes).toBeLessThanOrEqual(thoroughPolicy.maxCheckpointBytesPerLineage);
+    expect(checkpoint.compatible).toBe(true);
+    expect(checkpoint.incompatibilityReasons).toEqual([]);
   });
 });
 
