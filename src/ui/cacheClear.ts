@@ -19,7 +19,7 @@ import { clearObjectCache, type ObjectCacheClearOutcome } from '../localgit/obje
 
 export const CLEAR_CACHE_TITLE = 'Clear the local cache?';
 export const CLEAR_CACHE_DETAIL =
-  'This removes the copies of repository history downloaded for reviews. Your settings, pods and sign-in are kept. A review that is running keeps its copy.';
+  'This removes the copies of repository history downloaded for reviews. Your settings, pods and sign-in are kept. A review that is open or running keeps its copy.';
 export const CLEAR_BUTTON = 'Clear cache';
 export const CLEARING_TEXT = 'Clearing the cache…';
 export const CLEAR_FAILED_TEXT = 'The cache could not be cleared. Nothing else was changed.';
@@ -68,8 +68,8 @@ export function describeClearOutcome(outcome: ObjectCacheClearOutcome): string {
   if (inUse > 0) {
     parts.push(
       inUse === 1
-        ? 'Kept 1 repository that a running review is using.'
-        : 'Kept ' + String(inUse) + ' repositories that running reviews are using.',
+        ? 'Kept 1 repository that a review is using.'
+        : 'Kept ' + String(inUse) + ' repositories that reviews are using.',
     );
   }
   if (failed > 0) parts.push('Could not remove ' + count(failed, 'repository', 'repositories') + '.');

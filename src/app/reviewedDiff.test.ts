@@ -18,12 +18,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { diffStats } from '../domain/diffHunks';
 import { createObjectCache, type ObjectCache } from '../localgit/objectAcquisition';
-import { objectCacheRoot } from '../localgit/objectCache';
+import { clearObjectCache, objectCacheRoot } from '../localgit/objectCache';
 import type { Connection } from '../platform/provider';
 import { investigationResultValue, type ChangeRequestDiff, type ChangeRequestRef, type InvestigationSnapshotRef, type ObjectSourceResult } from '../platform/types';
 import { createDemoInvestigationSource, SAMPLE_DATA_PROVIDER_ID } from '../registry';
 import { fakeInvestigationSource } from '../testing/investigationDouble';
 import { createTwoCommitRepository, gitExecutableVersion, runGit, type LocalGitFixture } from '../testing/localGitRepository';
+import { ReviewedDiffHolder } from '../ui/reviewedDiffHolder';
 import { createReviewedDiffReader, readHeadFileText, readReviewedDiff, type ReviewedDiff, type ReviewedDiffRequest } from './reviewedDiff';
 
 const REF: ChangeRequestRef = { repoId: 'acme/core', number: '7' };
@@ -329,6 +330,65 @@ describe.skipIf(gitExecutableVersion() === undefined || gitHttpBackend() === und
       expect(handle.diff).not.toHaveProperty('files');
       expect(diffCalls()).toBe(0);
       handle.release();
+    });
+  });
+
+  describe('the hold on the store while a screen is open', () => {
+    const MINUTE = 60_000;
+
+    beforeEach(() => {
+      // Only the clock and the interval: real git and the real lock wait keep their real timers.
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+      // The cache binds the clock when it is built, so build it under the fake one.
+      cache = createObjectCache({ root: objectCacheRoot(storage) });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('is still held, and Clear Cache keeps the repository, after more than the 30 minutes a lease is trusted without renewal', async () => {
+      await publish({ oversizedDiffLines: 20 });
+      const { connection } = forge((server as GitHttpRemote).url);
+      const handle = await createReviewedDiffReader({ objectCache: () => cache })(request(connection, repo.headSha));
+      try {
+        ready(handle.diff);
+        vi.advanceTimersByTime(45 * MINUTE);
+        const outcome = await clearObjectCache(cache.root, cache.policy);
+        expect(outcome).toMatchObject({ removed: 0, inUse: 1, failed: 0 });
+        expect(await handle.readHeadFile?.(repo.paths.modified)).toContain('RATE');
+      } finally {
+        handle.release();
+      }
+    });
+
+    it('is given back when the panel closes, and Clear Cache then removes the repository and no timer is left', async () => {
+      await publish({ oversizedDiffLines: 20 });
+      const { connection } = forge((server as GitHttpRemote).url);
+      const reader = createReviewedDiffReader({ objectCache: () => cache });
+      const holder = new ReviewedDiffHolder(() => undefined);
+      holder.request('one', () => true, () => reader(request(connection, repo.headSha)));
+      await vi.waitFor(() => expect(holder.view()?.status).toBe('ready'));
+      expect(await clearObjectCache(cache.root, cache.policy)).toMatchObject({ removed: 0, inUse: 1 });
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+      holder.release(); // what both panels do on dispose and on navigating away
+      expect(vi.getTimerCount()).toBe(0);
+      expect(await clearObjectCache(cache.root, cache.policy)).toMatchObject({ removed: 1, inUse: 0, failed: 0 });
+    });
+
+    it('is given back when the extension shuts down, even for a screen that was never closed', async () => {
+      await publish({ oversizedDiffLines: 20 });
+      const { connection } = forge((server as GitHttpRemote).url);
+      const reader = createReviewedDiffReader({ objectCache: () => cache });
+      const handle = await reader(request(connection, repo.headSha));
+      ready(handle.diff);
+      expect(await clearObjectCache(cache.root, cache.policy)).toMatchObject({ removed: 0, inUse: 1 });
+
+      reader.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(await handle.readHeadFile?.(repo.paths.modified)).toBeUndefined();
+      expect(await clearObjectCache(cache.root, cache.policy)).toMatchObject({ removed: 1, inUse: 0, failed: 0 });
     });
   });
 });

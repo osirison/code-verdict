@@ -644,6 +644,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     objectCache: () => objectCache(),
     suppliedSource: ({ providerId }) => (providerId === SAMPLE_DATA_PROVIDER_ID ? createDemoInvestigationSource() : undefined),
   });
+  // Shutdown gives back every hold an open review screen still has on the store.
+  context.subscriptions.push(new vscode.Disposable(() => reviewedDiffs.dispose()));
 
   // The read-only scheme the in-editor view opens the reviewed head's file through.
   context.subscriptions.push(registerReviewedRevisionDocuments());

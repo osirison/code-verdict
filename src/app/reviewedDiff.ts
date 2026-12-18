@@ -27,8 +27,13 @@
  *
  * **Everything is read once and held in memory** (every file, every page of its
  * patch), so a store that is evicted afterwards cannot blank a screen that
- * already drew. The lease stays with the screen until it is left, as a run's
- * does until the attempt ends.
+ * already drew, and the in-editor view, which reads file text from the store,
+ * needs it for as long as the screen is open. So the lease stays with the screen
+ * and is **renewed while the screen is open** (a timer of the handle, a sixth of
+ * the lease's stale time apart, since a screen has no checkpoints as a run does),
+ * and is given back when the panel closes, when it navigates away or reads
+ * another head, and when the extension shuts down (`dispose`). A closed screen
+ * never keeps a repository.
  *
  * What stays on the forge, on purpose: the staleness check and its moved marks,
  * Re-anchor's line moves, comment anchoring and submit (its refs are opaque and
@@ -39,6 +44,7 @@ import type { Connection } from '../platform/provider';
 import type { ChangedFileEntry, ChangeRequestRef, FileDiff, InvestigationSnapshotRef, InvestigationSource } from '../platform/types';
 import type { GitSupport } from '../localgit/gitInvocation';
 import type { ObjectCache } from '../localgit/objectAcquisition';
+import { DEFAULT_LOCAL_GIT_POLICY } from '../localgit/localGitPolicy';
 import { selectInvestigationSource } from './investigationSourceSelection';
 
 export type ReviewedDiff =
@@ -64,7 +70,7 @@ export interface ReviewedDiffRequest {
 
 export interface ReviewedDiffHandle {
   readonly diff: ReviewedDiff;
-  /** Gives the store lease back. Safe to call more than once; a handle that holds no lease does nothing. */
+  /** Stops renewing the store lease and gives it back. Safe to call more than once; a handle that holds no lease does nothing. */
   release(): void;
   /**
    * One file's whole text at the reviewed head, read from the same held source
@@ -242,13 +248,36 @@ function settled(
   };
 }
 
+/** A lease is renewed this many times within the time after which it counts as stale. */
+const RENEWALS_PER_STALE_TIME = 6;
+
+/**
+ * How often an open screen renews its lease: a sixth of the stale time (five
+ * minutes on the default of thirty), so several renewals, or a long pause of
+ * the process, fit inside one stale time before the lease could look dead.
+ */
+export function leaseRenewalIntervalMs(leaseStaleMs: number): number {
+  return Math.max(1_000, Math.floor(leaseStaleMs / RENEWALS_PER_STALE_TIME));
+}
+
+/** The reader the panels are handed, and the way to give back every hold it still has. */
+export type ReviewedDiffReaderHandle = ReviewedDiffReader & {
+  /** Releases every handle still open and stops handing out holds. Called when the extension shuts down. */
+  dispose(): void;
+};
+
 /**
  * The reader the panels are handed. It selects the source the way a run does —
  * so a display and a run agree about which objects a head is — reads the diff
- * whole, and keeps the store lease until the panel gives it back.
+ * whole, and keeps the store lease while the screen is open: renewed on a timer
+ * (the screen has no checkpoints to renew it with, as a run does), and given
+ * back when the panel gives the handle back or when `dispose` runs at shutdown.
+ * The timer lives and dies with the handle, so no release path can leave one.
  */
-export function createReviewedDiffReader(host: ReviewedDiffHost): ReviewedDiffReader {
-  return async (request) => {
+export function createReviewedDiffReader(host: ReviewedDiffHost): ReviewedDiffReaderHandle {
+  const open = new Set<ReviewedDiffHandle>();
+  let disposed = false;
+  const read: ReviewedDiffReader = async (request) => {
     const { ref, headSha } = request;
     try {
       const supplied = host.suppliedSource?.({ providerId: request.providerId });
@@ -265,7 +294,12 @@ export function createReviewedDiffReader(host: ReviewedDiffHost): ReviewedDiffRe
         ...(host.probeGit ? { probeGit: host.probeGit } : {}),
       });
       if (selection.outcome === 'unservable') return settled(unavailable(selection.reason));
-      const release = (): void => selection.lease?.release();
+      let renewal: ReturnType<typeof setInterval> | undefined;
+      const release = (): void => {
+        if (renewal !== undefined) clearInterval(renewal);
+        renewal = undefined;
+        selection.lease?.release();
+      };
       try {
         const snapshot = { repoId: ref.repoId, baseSha: selection.baseSha, headSha };
         const diff = await readReviewedDiff(selection.source, snapshot);
@@ -274,7 +308,27 @@ export function createReviewedDiffReader(host: ReviewedDiffHost): ReviewedDiffRe
           release();
           return settled(diff);
         }
-        return settled(diff, release, (path) => readHeadFileText(selection.source, snapshot, path));
+        // Shut down while this read was in flight: nobody is left to give the hold back.
+        if (disposed) {
+          release();
+          return settled(unavailable('The extension is shutting down.'));
+        }
+        const lease = selection.lease;
+        if (lease) {
+          renewal = setInterval(() => lease.refresh(), leaseRenewalIntervalMs(objectCache?.policy.leaseStaleMs ?? DEFAULT_LOCAL_GIT_POLICY.leaseStaleMs));
+          // A timer must never be what keeps the host process alive.
+          (renewal as { unref?: () => void }).unref?.();
+        }
+        const handle: ReviewedDiffHandle = settled(
+          diff,
+          () => {
+            open.delete(handle);
+            release();
+          },
+          (path) => readHeadFileText(selection.source, snapshot, path),
+        );
+        open.add(handle);
+        return handle;
       } catch (error) {
         release();
         return settled(unavailable(describe(error)));
@@ -283,4 +337,11 @@ export function createReviewedDiffReader(host: ReviewedDiffHost): ReviewedDiffRe
       return settled(unavailable(describe(error)));
     }
   };
+  return Object.assign(read, {
+    dispose: (): void => {
+      disposed = true;
+      for (const handle of [...open]) handle.release();
+      open.clear();
+    },
+  });
 }

@@ -2,7 +2,11 @@
  * What a review screen holds for the diff of the revision that was reviewed
  * (issue #70): one read, keyed by what it is a read of, with the store lease it
  * took, given back whenever the key changes, the screen is navigated away from
- * or the panel is closed.
+ * or the panel is closed. While the holder holds a read, the handle renews that
+ * lease on its own timer (see `createReviewedDiffReader`), so a screen left open
+ * past the lease's stale time keeps its repository; `release` stops the timer
+ * together with the lease, and the extension's own shutdown does the same for
+ * every handle still open.
  *
  * Both review panels use it — one holder for the single change request, one per
  * member for a changeset — so the rules live once:
