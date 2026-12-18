@@ -250,8 +250,8 @@ only the forge can answer:
 **What a review screen draws is not on that list.** The counts, the sidebar totals, the in-diff
 lines and the hunk handed to "Ask agent" are the diff of the revision that was reviewed — the pair
 `(base, review.headSha)` — read from local git (`src/app/reviewedDiff.ts`) through the same
-`selectInvestigationSource` a run uses, so the objects, the merge base and the lease are the run's
-own. After a push the forge's diff is a different change; after a force-push it is one the reviewed
+`selectInvestigationSource` a run uses: the same object store and the same merge-base computation as
+a run, under the screen's own lease. After a push the forge's diff is a different change; after a force-push it is one the reviewed
 commits are not part of; and on GitHub it is incomplete (the files list drops the patch of a large
 file, which the screen would draw as a file with nothing in it). The base is recomputed (`git
 merge-base` of the head and the target branch's current tip), not stored, so a retargeted change
@@ -263,8 +263,8 @@ cannot blank what it already drew.
 When the reviewed revision cannot be read — git is missing, the fetch failed, the commits are gone
 from the store and the forge will not serve them — the screen shows the findings without diff lines,
 shows no file or line counts, and says so once. **It never falls back to the forge's diff**; that
-fallback is the defect this replaced. Reading costs one fetch per screen opened (acquisition always
-refreshes the target branch), so it needs the network and credentials a run needs.
+fallback is the defect this replaced. Reading costs one fetch per screen opened (one per member for a changeset; acquisition
+always refreshes the target branch), so it needs the network and credentials a run needs.
 
 ## The review harness
 

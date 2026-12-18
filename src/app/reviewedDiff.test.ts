@@ -20,7 +20,8 @@ import { diffStats } from '../domain/diffHunks';
 import { createObjectCache, type ObjectCache } from '../localgit/objectAcquisition';
 import { objectCacheRoot } from '../localgit/objectCache';
 import type { Connection } from '../platform/provider';
-import type { ChangeRequestDiff, ChangeRequestRef, InvestigationSnapshotRef, ObjectSourceResult } from '../platform/types';
+import { investigationResultValue, type ChangeRequestDiff, type ChangeRequestRef, type InvestigationSnapshotRef, type ObjectSourceResult } from '../platform/types';
+import { createDemoInvestigationSource, SAMPLE_DATA_PROVIDER_ID } from '../registry';
 import { fakeInvestigationSource } from '../testing/investigationDouble';
 import { createTwoCommitRepository, gitExecutableVersion, runGit, type LocalGitFixture } from '../testing/localGitRepository';
 import { createReviewedDiffReader, readReviewedDiff, type ReviewedDiff, type ReviewedDiffRequest } from './reviewedDiff';
@@ -391,6 +392,39 @@ describe('the reviewed diff, read from any investigation source', () => {
     const diff = ready(handle.diff);
     expect(diff.baseSha).toBe('demo-base');
     expect(diff.files.map((file) => file.newPath)).toEqual(['demo.ts']);
+    expect(probeGit).not.toHaveBeenCalled();
+  });
+
+  it('reads the real demo pod’s sample change through the real supplied source, at the sample’s own head and base', async () => {
+    // The sample change's own pair, as `providers/fixture/demoInvestigationSource.test.ts` pins it
+    // (a test may not import a concrete provider; only the registry may).
+    const sample = { repoId: '9101', number: '2841', baseSha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', headSha: '4f19c2a7b1d3e9f0c5a8b2d4e6f7a9c1b3d5e7f9' };
+    const diff = { ref: { repoId: sample.repoId, number: sample.number }, baseSha: sample.baseSha, headSha: sample.headSha };
+    const probeGit = vi.fn(() => Promise.reject(new Error('git must not be probed')));
+    const reader = createReviewedDiffReader({
+      suppliedSource: ({ providerId }) => (providerId === SAMPLE_DATA_PROVIDER_ID ? createDemoInvestigationSource() : undefined),
+      probeGit,
+    });
+    const handle = await reader({
+      ref: diff.ref,
+      headSha: diff.headSha,
+      connection: {} as Connection,
+      providerId: SAMPLE_DATA_PROVIDER_ID,
+      instanceUrl: 'https://sample.invalid',
+      attemptId: 'display-demo',
+      suppliedBaseSha: diff.baseSha,
+    });
+    const reviewed = ready(handle.diff);
+    expect(reviewed.baseSha).toBe(diff.baseSha);
+    // What a demo run reads is the sample source's own change for this head, which is
+    // not the same file list as the connection's forge-shaped sample diff — so the
+    // screen is checked against the source, the thing a demo review actually read.
+    const source = createDemoInvestigationSource();
+    const listed = await source.listChangedFiles({ snapshot: { repoId: diff.ref.repoId, baseSha: diff.baseSha, headSha: diff.headSha } });
+    const paths = (investigationResultValue(listed) ?? []).map((entry) => entry.path);
+    expect(paths.length).toBeGreaterThan(0);
+    expect(reviewed.files.map((file) => file.newPath)).toEqual(paths);
+    expect(reviewed.files.some((file) => file.diff.includes('@@'))).toBe(true);
     expect(probeGit).not.toHaveBeenCalled();
   });
 
