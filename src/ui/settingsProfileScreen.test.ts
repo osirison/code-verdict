@@ -810,6 +810,20 @@ describe('writes while a repository is edited', () => {
     }
     expect(cfg.updates).toEqual([]);
   });
+
+  it('adding or removing an agent folder writes nothing and opens no folder dialog, and the click ends', async () => {
+    cfg.global.set('agentLocations', ['/mine', '/gone']);
+    ui.openDialog.mockResolvedValue([{ fsPath: '/added' }]);
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: APP });
+    cfg.updates.length = 0;
+    const added = await click({ type: 'addAgentLocation' });
+    expect(done(added)).toHaveLength(1);
+    const removed = await click({ type: 'removeAgentLocation', label: '/gone' });
+    expect(done(removed)).toHaveLength(1);
+    expect(ui.openDialog).not.toHaveBeenCalled();
+    expect(cfg.updates).toEqual([]);
+  });
 });
 
 describe('a number the repository entry would not accept', () => {
