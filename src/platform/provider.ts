@@ -276,6 +276,13 @@ export interface ScmProvider {
    * only what is returned here.
    */
   authModesFor(instanceUrl: string): readonly AuthMode[];
+  /**
+   * The page of a repository on the site, built from the connection's host
+   * setting plus the repository path (C70) — no stored address, so pods saved
+   * before this existed link too. `undefined` when the provider has no site to
+   * point at (the demo data's addresses name a host that does not exist).
+   */
+  repoWebUrl?(instanceUrl: string, path: string): string | undefined;
   connect(config: ConnectionConfig): Connection;
 }
 

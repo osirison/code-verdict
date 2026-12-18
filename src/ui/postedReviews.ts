@@ -9,6 +9,7 @@ import type { PodStore } from '../app/pods';
 import type { PostedReviewView } from '../app/postedReviews';
 import { ThreadFlags, buildPostedReview, composeSecondOpinion, crKey } from '../app/postedReviews';
 import { ReviewHistory } from '../app/reviewHistory';
+import { repoPageUrl, webLinkFor } from '../app/webLinks';
 import type { KeyValueStore, SecretStore } from '../app/storage';
 import { getProvider } from '../platform/registry';
 import { NEUTRAL_VOCABULARY } from '../platform/provider';
@@ -29,6 +30,7 @@ import {
   visiblePostedRows,
 } from './postedReviewsState';
 import { AppSurface, type AppRoute } from './appSurface';
+import { openWebLink, PageNotOpenedError } from './openPage';
 import { stageText } from './vocab';
 import type { SidebarThread, SidebarThreads } from './sidebarHtml';
 import { COMMANDS } from '../commands';
@@ -157,6 +159,12 @@ export class PostedReviewsPanel {
       }
       if (m.type === 'refresh') {
         await this.refresh();
+        return;
+      }
+      // A site link on the page (C70). Not caught here: a page that did not open
+      // ends the click with the error on the stage line (see PageNotOpenedError).
+      if (m.type === 'openWeb') {
+        await openWebLink(this.pod ?? this.deps.podStore.activePod, m.url);
         return;
       }
       // The pod captured at refresh time — never pair a freshly-switched
@@ -297,6 +305,8 @@ export class PostedReviewsPanel {
           return;
       }
     } catch (e) {
+      // Not a failure of the screen: the stage line says it (see PageNotOpenedError).
+      if (e instanceof PageNotOpenedError) throw e;
       const reason = e instanceof Error ? e.message : String(e);
       // On the thread where it happened (C68), as well as the pop-up.
       if (m.type === 'resolve' || m.type === 'concede' || m.type === 'reply') {
@@ -406,8 +416,10 @@ export class PostedReviewsPanel {
           refLabel: vocabulary.formatCrRef(entry.crNumber),
           project: pod.repos?.find((r) => r.id === entry.repoId)?.name ?? entry.repoId,
           age: formatAge(entry.submittedAt, now),
+          projectUrl: repoPageUrl(pod, entry.repoId),
         })),
         crs,
+        (url) => webLinkFor(pod, url),
       );
       if (!canRender()) return;
       this.pod = pod;
@@ -512,6 +524,9 @@ export class PostedReviewsPanel {
       .map(([status, label]) => ({ status, label: `${count(status)} ${label}` }));
     this.deps.onSidebarThreads?.({
       headline: `${row?.refLabel ?? view.crNumber} · ${row?.title ?? ''}`.trim(),
+      // The number links for an open review only; an archived row holds no address (C70).
+      refLabel: row?.refLabel,
+      webUrl: row?.webUrl,
       context: `${row?.project ?? view.repoId} · ${view.agentLabel}`,
       summary,
       threads: view.threads.map((thread) => ({

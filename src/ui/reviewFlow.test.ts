@@ -7,8 +7,10 @@
  * in-memory `KeyValueStore`, the way the reviewer does — the writer is never
  * poked directly.
  */
+import { JSDOM, VirtualConsole } from 'jsdom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppStore } from '../app/appStore';
+import { DEMO_POD_ID } from '../app/demoPod';
 import { BUILTIN_AGENT_DESCRIPTOR } from '../app/agents';
 import { COMMANDS } from '../commands';
 import { DRAFT_WRITE_WINDOW_MS } from '../app/draftWriter';
@@ -315,6 +317,7 @@ const PROVIDER = {
   vocabulary: GITHUB_VOCABULARY,
   capabilities: { requestChanges: true, batchedReview: true },
   authModesFor: () => ['token'],
+  repoWebUrl: (instanceUrl: string, path: string) => `${instanceUrl}/${path}`,
   connect: () => {
     throw new Error('the connection is mocked');
   },
@@ -2041,7 +2044,7 @@ describe('click feedback on the review screen (C68)', () => {
     expect(log.events[0]).toBe('stage:Working…');
   });
 
-  it('openMr: done waits for openExternal, and a page that could not open is said so on the stage line', async () => {
+  it('openWeb: done waits for openExternal, and a page that could not open is said so on the stage line (C70)', async () => {
     const h = await harness();
     await h.open();
     const log = record();
@@ -2049,7 +2052,7 @@ describe('click feedback on the review screen (C68)', () => {
     let settle!: (opened: boolean) => void;
     vi.mocked(vscode.env.openExternal).mockImplementationOnce(() => new Promise<boolean>((resolve) => { settle = resolve; }));
 
-    const dispatched = handlers.message?.({ type: 'openMr', clickId: 'c20' }) as Promise<void>;
+    const dispatched = handlers.message?.({ type: 'openWeb', url: 'https://example.test/pr/7', clickId: 'c20' }) as Promise<void>;
     await vi.waitFor(() => expect(settle).toBeTypeOf('function'));
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(log.sent('verdict:done')).toEqual([]);
@@ -2059,14 +2062,26 @@ describe('click feedback on the review screen (C68)', () => {
     expect(log.sent('verdict:done')).toEqual([{ type: 'verdict:done', clickId: 'c20', ok: false, error: 'Could not open the page' }]);
   });
 
-  it('openMr that opens is done with ok', async () => {
+  it('openWeb on another host never reaches VS Code and ends with the error on the stage line (C70)', async () => {
+    const h = await harness();
+    await h.open();
+    const log = record();
+    const vscode = await import('vscode');
+    vi.mocked(vscode.env.openExternal).mockClear();
+
+    await (handlers.message?.({ type: 'openWeb', url: 'https://example.test.evil.example/pr/7', clickId: 'c22' }) as Promise<void>);
+    expect(vscode.env.openExternal).not.toHaveBeenCalled();
+    expect(log.sent('verdict:done')).toEqual([{ type: 'verdict:done', clickId: 'c22', ok: false, error: 'Could not open the page' }]);
+  });
+
+  it('openWeb that opens is done with ok (C70)', async () => {
     const h = await harness();
     await h.open();
     const log = record();
     const vscode = await import('vscode');
     vi.mocked(vscode.env.openExternal).mockImplementationOnce(() => Promise.resolve(true));
 
-    await (handlers.message?.({ type: 'openMr', clickId: 'c21' }) as Promise<void>);
+    await (handlers.message?.({ type: 'openWeb', url: 'https://example.test/pr/7', clickId: 'c21' }) as Promise<void>);
     expect(log.sent('verdict:done')).toEqual([{ type: 'verdict:done', clickId: 'c21', ok: true }]);
   });
 
@@ -2181,5 +2196,32 @@ describe('opening a review reuses a fresh store instead of listing again', () =>
     const items = (fromHeld as { linkedItems: Array<{ number: string; resolved: boolean }> }).linkedItems;
     expect(items.map((i) => i.number)).toEqual(['7', '3', '1', '6', '2', '5', '4']);
     expect(items.find((i) => i.number === '3')?.resolved).toBe(false);
+  });
+});
+
+describe('the header ref is a site link only for an address on the pod\'s own host (C70)', () => {
+  const headerLinks = (): string[] => {
+    const doc = new JSDOM(panel.webview.html, { virtualConsole: new VirtualConsole() }).window.document;
+    return [...doc.querySelectorAll('.subline a.web-link')].map((a) => a.getAttribute('href') ?? '');
+  };
+
+  it('links the ref when the address is on the pod host', async () => {
+    const h = await harness();
+    await h.open();
+    expect(headerLinks()).toContain(`https://example.test/pr/${REF.number}`);
+  });
+
+  it('is plain text when the address is on another host', async () => {
+    world.changeRequests = [{ ...changeRequest(), webUrl: `https://other.example/pr/${REF.number}` }, changeRequest(REF_B, 'Change B')];
+    const h = await harness();
+    await h.open();
+    expect(headerLinks().filter((href) => href.includes('/pr/'))).toEqual([]);
+  });
+
+  it('is plain text in the demo pod', async () => {
+    const h = await harness();
+    (h.deps.podStore as unknown as { activePod: unknown }).activePod = { ...pod(), id: DEMO_POD_ID };
+    await h.open();
+    expect(headerLinks().filter((href) => href.includes('/pr/'))).toEqual([]);
   });
 });

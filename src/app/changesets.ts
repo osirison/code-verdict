@@ -7,6 +7,12 @@ export interface DetectedChangeset {
   name: string;
   /** Trailer groups carry the issue; branch and manual groups have none. */
   linkedIssue?: string;
+  /**
+   * The linked issue's address (C70), set only when it was matched to a work
+   * item that lives in one of the members' projects. The number-only fallback
+   * can pick the wrong project on GitLab, so it never gets one.
+   */
+  linkedIssueUrl?: string;
   detection: 'trailer' | 'branch' | 'manual';
   detectionDetail: string;
   members: Array<ChangeRequest & { projectPath: string }>;
@@ -61,7 +67,7 @@ function memberKey(ref: { repoId: string; number: string }): string {
 function toChangeset(
   pod: Pod,
   members: ChangeRequest[],
-  identity: Pick<DetectedChangeset, 'id' | 'name' | 'linkedIssue' | 'detection' | 'detectionDetail'>,
+  identity: Pick<DetectedChangeset, 'id' | 'name' | 'linkedIssue' | 'linkedIssueUrl' | 'detection' | 'detectionDetail'>,
 ): DetectedChangeset {
   return {
     ...identity,
@@ -105,14 +111,15 @@ export function detectChangesets(
       // Issue numbers are per-repository on GitLab — prefer a work item that
       // lives in one of the member repos over a bare number collision.
       const memberRepos = new Set(members.map((member) => member.ref.repoId));
-      const issue =
-        workItems.find((candidate) => candidate.number === issueNumber && memberRepos.has(candidate.repoId)) ??
-        workItems.find((candidate) => candidate.number === issueNumber);
+      const inMemberRepo = workItems.find((candidate) => candidate.number === issueNumber && memberRepos.has(candidate.repoId));
+      const issue = inMemberRepo ?? workItems.find((candidate) => candidate.number === issueNumber);
       const linkedIssue = `#${issueNumber}`;
       return toChangeset(pod, members, {
         id: `trailer:${issueNumber}`,
         name: issue?.title ?? `Changeset ${linkedIssue}`,
         linkedIssue,
+        // The name may come from the number-only fallback; the address never does (C70).
+        linkedIssueUrl: inMemberRepo?.webUrl || undefined,
         detection: 'trailer',
         detectionDetail: `${trailerKey}: ${linkedIssue} in every description`,
       });
