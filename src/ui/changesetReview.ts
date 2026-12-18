@@ -11,6 +11,7 @@ import { webLinkFor } from '../app/webLinks';
 import type { ChangesetAgentMember } from '../app/combinedAgent';
 import { changesetHeadSha, changesetMemberForAttachment, parseChangesetHeadSha } from '../app/combinedAgent';
 import { connectionForPod } from '../app/connections';
+import type { FileDiff } from '../platform/types';
 import type { ChangesetSubmitMember, ChangesetSubmitState } from '../app/changesetSubmit';
 import { buildChangesetSubmitPlans, performChangesetSubmit } from '../app/changesetSubmit';
 import { DEMO_AGENT_ID } from '../app/demoAgent';
@@ -53,6 +54,8 @@ import {
 } from '../app/retainedReview';
 import { CoalescedDraftWriter } from '../app/draftWriter';
 import type { ChangesetRunMember, ReviewRunManager, RunInput, RunRecord } from '../app/reviewRunManager';
+import type { ReviewedDiffReader } from '../app/reviewedDiff';
+import { ReviewedDiffHolder, type ReviewedDiffView } from './reviewedDiffHolder';
 import type { KeyValueStore, SecretStore } from '../app/storage';
 import { composeSummaryBody } from '../app/submit';
 import { addedLines, diffAnchorCandidates, diffStats, parseHunks } from '../domain/diffHunks';
@@ -107,6 +110,12 @@ export interface ChangesetReviewDeps {
   globalState: KeyValueStore;
   /** Where runs live — see `ReviewFlowDeps.runs`. The panel watches, never owns. */
   runs: ReviewRunManager;
+  /**
+   * Reads each member's diff at the head the review read it at, from local git.
+   * What the screen draws and sums comes from here, never from the member's
+   * forge diff (docs/ARCHITECTURE.md; issue #70).
+   */
+  reviewedDiffs: ReviewedDiffReader;
   openSingle: (ref: { repoId: string; number: string }) => void;
   openDashboard: () => void;
   onSubmitted?: () => void;
@@ -186,6 +195,13 @@ export class ChangesetReviewPanel {
   private focusWatch?: vscode.Disposable;
   private changeset!: DetectedChangeset;
   private members: ChangesetAgentMember[] = [];
+  /**
+   * One reviewed-diff holder per member (key `<repoId>!<number>`): the diff of
+   * the head the review read that member at, from local git. A member's own
+   * `diff` stays the forge's current one, for staleness and for where a comment
+   * lands.
+   */
+  private readonly reviewedDiffs = new Map<string, ReviewedDiffHolder>();
   // The only agent this panel can name before discovery runs — same reason as
   // `ReviewFlowPanel`: `builtInAgents` needs the pod and the settings, so the
   // real list arrives with the first `applySelection`.
@@ -260,6 +276,8 @@ export class ChangesetReviewPanel {
       this.runWatch = undefined;
       for (const watch of this.agentWatches) watch.dispose();
       this.agentWatches = [];
+      // Every store lease this screen holds goes back with the panel.
+      for (const holder of this.reviewedDiffs.values()) holder.release();
       this.focusWatch?.dispose();
       this.focusWatch = undefined;
       this.contextUsageWatch?.dispose();
@@ -1150,8 +1168,9 @@ export class ChangesetReviewPanel {
       const member = this.members.find((candidate) => (
         candidate.ref.repoId === item.repoId && candidate.ref.number === item.crNumber
       ));
-      const hunk = member?.diff.files.find((file) => (
-        modelVisiblePath(file.newPath, member.workspaceRootLabel) === item.file
+      // The hunk the model is shown is the reviewed code, never the forge's current one.
+      const hunk = (member ? this.drawnFilesOf(member, this.reviewedViews()) : undefined)?.find((file) => (
+        modelVisiblePath(file.newPath, member?.workspaceRootLabel) === item.file
       ))?.diff;
       entry.text = await runFollowUpPrompt(
         this.selectedAgent(),
@@ -1397,6 +1416,67 @@ export class ChangesetReviewPanel {
     return targets.length > 1 ? targets : undefined;
   }
 
+  /**
+   * What each member is drawn from (issue #70): the diff at the head the review
+   * read that member at — its part of the composite `headSha` — held per member,
+   * or `undefined` when there is no review to be faithful to (the agent picker,
+   * a run in flight) and the member's forge diff is the right thing to show.
+   * A member the composite does not name was not reviewed at any head, so it has
+   * nothing to draw: unavailable, never the forge's diff.
+   */
+  private reviewedViews(): Map<string, ReviewedDiffView> | undefined {
+    const composite = this.review?.headSha ?? this.retained?.draft.review.headSha;
+    if (!composite) {
+      for (const holder of this.reviewedDiffs.values()) holder.release();
+      return undefined;
+    }
+    if (this.screen === 'agent' || this.screen === 'running') return undefined;
+    const heads = parseChangesetHeadSha(composite);
+    const views = new Map<string, ReviewedDiffView>();
+    for (const member of this.members) {
+      const memberKey = `${member.ref.repoId}!${member.ref.number}`;
+      let holder = this.reviewedDiffs.get(memberKey);
+      if (!holder) {
+        holder = new ReviewedDiffHolder(() => this.render());
+        this.reviewedDiffs.set(memberKey, holder);
+      }
+      const headSha = heads.get(memberKey);
+      if (!headSha) {
+        holder.release();
+        views.set(memberKey, { status: 'unavailable', reason: 'The review does not record a head for this member.' });
+        continue;
+      }
+      const pod = this.pod();
+      const suppliedBaseSha = member.diff.baseSha;
+      views.set(
+        memberKey,
+        holder.request(
+          `${memberKey}@${headSha}`,
+          () => !this.disposed,
+          async () =>
+            this.deps.reviewedDiffs({
+              ref: member.ref,
+              headSha,
+              connection: await connectionForPod(pod, this.deps.secrets),
+              providerId: pod.providerId,
+              instanceUrl: pod.instanceUrl,
+              // Not a run's attempt: a screen's own claim on the store.
+              attemptId: `display:${crypto.randomUUID()}`,
+              ...(suppliedBaseSha === undefined ? {} : { suppliedBaseSha }),
+            }),
+        ),
+      );
+    }
+    return views;
+  }
+
+  /** A member's files as drawn: the reviewed head's once read, none while it loads or cannot be read, the forge's when no review exists. */
+  private drawnFilesOf(member: ChangesetAgentMember, views: Map<string, ReviewedDiffView> | undefined): readonly FileDiff[] | undefined {
+    if (!views) return member.diff.files;
+    const view = views.get(`${member.ref.repoId}!${member.ref.number}`);
+    return view?.status === 'ready' ? view.files : undefined;
+  }
+
   private render(): void {
     if (this.disposed || !this.changeset) return;
     const pod = this.pod();
@@ -1413,15 +1493,25 @@ export class ChangesetReviewPanel {
     }));
     const selected = items.find((view) => view.item.id === this.selectedId) ?? items[0];
     const selectedMember = this.members.find((member) => member.ref.repoId === selected?.item.repoId && member.ref.number === selected.item.crNumber);
-    const diffLines = this.mode === 'diff'
-      ? selectedMember?.diff.files
-        .filter((file) => modelVisiblePath(file.newPath, selectedMember.workspaceRootLabel) === selected?.item.file)
+    const reviewedViews = this.reviewedViews();
+    const diffLines = this.mode === 'diff' && selectedMember
+      ? this.drawnFilesOf(selectedMember, reviewedViews)
+        ?.filter((file) => modelVisiblePath(file.newPath, selectedMember.workspaceRootLabel) === selected?.item.file)
         .flatMap((file) => parseHunks(file.diff).flatMap((hunk) => hunk.lines))
       : undefined;
     const counts = this.review ? verdictCounts(this.review) : { accepted: 0, rejected: 0, skipped: 0, undecided: 0 };
-    const totalFiles = this.members.reduce((count, member) => count + member.diff.files.length, 0);
+    // A sum over members is a claim about all of them: with one still loading
+    // or unreadable there is no honest total, so none is shown (issue #70).
+    const drawnByMember = this.members.map((member) => this.drawnFilesOf(member, reviewedViews));
+    const allDrawn = drawnByMember.every((files) => files !== undefined);
+    const drawnFiles = allDrawn ? drawnByMember.flatMap((files) => files ?? []) : [];
+    const reviewedStatuses = reviewedViews ? [...reviewedViews.values()].map((view) => view.status) : [];
+    const reviewedNotice = reviewedStatuses.includes('unavailable')
+      ? 'unavailable' as const
+      : reviewedStatuses.includes('loading') ? 'loading' as const : undefined;
+    const totalFiles = drawnFiles.length;
     // "The summed diff stat" (spec §15) — literal sums over the member diffs.
-    const memberStats = diffStats(this.members.flatMap((member) => member.diff.files.map((file) => file.diff)));
+    const memberStats = diffStats(drawnFiles.map((file) => file.diff));
     const acceptRate = acceptRateForPod(new ReviewHistory(this.deps.globalState).list(), pod.id);
     const vocabulary = getProvider(pod.providerId).vocabulary;
     // The same contexts the prompt carries, under labels a human reads instead
@@ -1458,6 +1548,7 @@ export class ChangesetReviewPanel {
         fileCount: totalFiles,
         added: memberStats.added,
         removed: memberStats.removed,
+        ...(reviewedNotice ? { reviewedDiff: reviewedNotice } : {}),
         title: this.changeset.name,
       },
       agents: this.agents,
@@ -1600,8 +1691,8 @@ export class ChangesetReviewPanel {
       changeset: true,
       context: `${abbrev} · ${new Set(this.members.map((member) => member.ref.repoId)).size} repos`,
       agent: this.agentLabel(),
-      added: state.header.added,
-      removed: state.header.removed,
+      // Absent, not zero, while a member's reviewed diff loads or cannot be read.
+      ...(reviewedNotice ? {} : { added: state.header.added, removed: state.header.removed }),
       counts,
       items: this.review.items.map((item) => ({
         id: item.id,

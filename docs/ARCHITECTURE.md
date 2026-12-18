@@ -237,8 +237,44 @@ limit was hit but here is what fits), `unavailable`, `binary`, `tooLarge`, `notF
 never an empty successful payload standing in for "nothing here."
 
 `getChangeRequestDiff` — the whole diff in one call — still exists and is unchanged: the harness no
-longer calls it, but `ui/reviewFlow.ts`, `ui/changesetReview.ts`, and `ui/changeset.ts` still do, for
-display, staleness checks, and submit-time anchoring.
+longer calls it, but `ui/reviewFlow.ts`, `ui/changesetReview.ts`, and `ui/changeset.ts` still do. It
+is the forge's answer about the branch **as it stands now**, and the screens use it only for what
+only the forge can answer:
+
+- staleness (the head poll, the stale banner, and the "line moved" marks);
+- Re-anchor's line moves, and comment drafts and submit-time anchoring (the anchor refs are
+  provider-opaque, and a comment may only land on a line the forge's own diff makes commentable);
+- the pre-run token estimate and the run's pinned head, before any reviewed revision exists;
+- the changeset overview's stats (`ui/changeset.ts`), which describe the change before any review.
+
+**What a review screen draws is not on that list.** The counts, the sidebar totals, the in-diff
+lines and the hunk handed to "Ask agent" are the diff of the revision that was reviewed — the pair
+`(base, review.headSha)` — read from local git (`src/app/reviewedDiff.ts`) through the same
+`selectInvestigationSource` a run uses: the same object store and the same merge-base computation as
+a run, under the screen's own lease. After a push the forge's diff is a different change; after a
+force-push it is one the reviewed commits are not part of; and on GitHub it is incomplete (the files
+list drops the patch of a large file, which the screen would draw as a file with nothing in it). The
+base is recomputed (`git merge-base` of the head and the target branch's current tip), not stored,
+so a retargeted change request can differ from the run's base; the head never does. After
+Re-anchor, `review.headSha` is the new head and the screen follows it. A screen reads every file
+once so a later eviction cannot blank what it already drew, and holds one store lease per target
+(per member for a changeset) for as long as it is open. A screen has no checkpoints to renew the
+lease with, as a run does, so the handle renews it on a timer (every sixth of the lease's stale
+time, five minutes on the default of thirty) and the hold survives a screen left open for hours. It
+is given back when the screen navigates away or reads another head, when the panel closes, and when
+the extension shuts down; the timer is stopped with it, so a closed screen never keeps a repository,
+and Clear Cache keeps only the repositories of screens that are open and of runs. The in-editor view
+(`src/ui/reviewedRevisionDocument.ts`) shows the flagged file as it was at the reviewed head, read
+from local git through the same held lease, in a read-only document; it stays silent, and never
+opens the workspace copy, when that cannot be read. The combined-review (changeset) screen's
+in-editor view still opens the workspace copy, unchanged by this work.
+
+When the reviewed revision cannot be read — git is missing, the fetch failed, the commits are gone
+from the store and the forge will not serve them — the screen shows the findings without diff lines,
+shows no file or line counts, and says so once. **It never falls back to the forge's diff**; that
+fallback is the defect this replaced. Reading costs one fetch per screen opened (one per member for
+a changeset; acquisition always refreshes the target branch), so it needs the network and
+credentials a run needs.
 
 ## The review harness
 

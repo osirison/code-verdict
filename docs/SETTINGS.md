@@ -737,9 +737,10 @@ It asks first, in a dialog, and clears only when you press "Clear cache" there.
 - **Removed:** the downloaded copies of repository history, and nothing else.
 - **Kept, exactly as they were:** your VS Code settings, your pods and the active pod, and your
   sign-in. None of them is stored in the cache.
-- **A review that is running keeps its copy.** That repository is left in place and counted in the
-  message ("Kept 1 repository that a running review is using"), and the review carries on reading
-  from it. Clear again once it ends to free that space too.
+- **A review that is open or running keeps its copy.** That repository is left in place and counted
+  in the message ("Kept 1 repository that a review is using"), and the review carries on reading
+  from it. An open review screen counts too: it renews its hold while it is open and gives it back
+  when it closes. Clear again once the review ends or its screen is closed to free that space too.
 - **The size is approximate.** It adds up the sizes of the files removed, which is not the same as
   the disk blocks they occupied, so the message says "Freed about".
 - **After a clear,** the next review of a repository downloads what it needs again.

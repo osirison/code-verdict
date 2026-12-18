@@ -119,11 +119,12 @@ describe('what it says afterwards', () => {
     expect(describeClearOutcome(outcome({ removed: 3, bytesFreed: 1.2 * 1024 * 1024 * 1024 }))).toBe('Freed about 1.2 GB. Removed 3 repositories.');
   });
 
-  it('counts what a running review kept', () => {
+  it('counts what an open or running review kept, singular for one and plural for more', () => {
     expect(describeClearOutcome(outcome({ removed: 2, inUse: 1, bytesFreed: 1024 }))).toBe(
-      'Freed about 1.0 KB. Removed 2 repositories. Kept 1 repository that a running review is using.',
+      'Freed about 1.0 KB. Removed 2 repositories. Kept 1 repository that a review is using.',
     );
-    expect(describeClearOutcome(outcome({ inUse: 2 }))).toBe('Nothing was removed. Kept 2 repositories that running reviews are using.');
+    expect(describeClearOutcome(outcome({ inUse: 2 }))).toBe('Nothing was removed. Kept 2 repositories that reviews are using.');
+    expect(describeClearOutcome(outcome({ inUse: 7 }))).toBe('Nothing was removed. Kept 7 repositories that reviews are using.');
   });
 
   it('reports a failed delete and a folder it could not identify only when there is one', () => {

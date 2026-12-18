@@ -78,8 +78,9 @@ export interface SidebarActiveReview {
   webUrl?: string;
   context: string;
   agent: string;
-  added: number;
-  removed: number;
+  /** Absent while the diff of the reviewed revision loads or cannot be read: a zero would be a claim. */
+  added?: number;
+  removed?: number;
   counts: { accepted: number; rejected: number; skipped: number; undecided: number };
   items: SidebarReviewItem[];
   /** Changeset scope: ⧉ chrome and the Cross-repo filter pill (spec §15). */
@@ -656,7 +657,7 @@ function renderReviewSection(activeReview: SidebarActiveReview, platformName: st
   const reviewTree = renderReviewTree(activeReview.items);
   const filterPills = renderFilterPills(activeReview.items, activeReview.changeset ?? false);
   return `<section>
-    <div class="review-context"><div class="review-context-head"><span class="review-mark">!</span><span><span class="review-context-title">${renderHeadline(activeReview.headline, activeReview.refLabel, activeReview.webUrl, platformName)}</span><span class="review-context-meta">${e(activeReview.context)} · <span class="ok">+${activeReview.added}</span> · <span class="bad">−${activeReview.removed}</span></span></span></div>
+    <div class="review-context"><div class="review-context-head"><span class="review-mark">!</span><span><span class="review-context-title">${renderHeadline(activeReview.headline, activeReview.refLabel, activeReview.webUrl, platformName)}</span><span class="review-context-meta">${e(activeReview.context)}${activeReview.added === undefined || activeReview.removed === undefined ? '' : ` · <span class="ok">+${activeReview.added}</span> · <span class="bad">−${activeReview.removed}</span>`}</span></span></div>
     <div class="review-agent"><span>Agent · <span class="agent-fg">${e(activeReview.agent)}</span></span><span>${decided}/${activeReview.items.length}</span></div>
     <div class="progress"><span class="progress-accepted w-${acceptedWidth}"></span><span class="progress-rejected w-${rejectedWidth}"></span><span class="progress-skipped w-${skippedWidth}"></span></div>
     <div class="review-counts"><span class="ok">${activeReview.counts.accepted} acc</span><span class="bad">${activeReview.counts.rejected} rej</span><span>${activeReview.counts.skipped} skip</span><span class="left">${activeReview.counts.undecided} left</span></div></div>
