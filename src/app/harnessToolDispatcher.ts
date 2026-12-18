@@ -103,6 +103,7 @@ import type {
   ChangedFileManifestResult,
   ChangeRequestDetailRequest,
   DetailSection,
+  NormalizedDetail,
   DiffPageRequest,
   DiffSearchRequest,
   FileRangeRequest,
@@ -139,6 +140,35 @@ export interface DispatcherMember extends EvidenceLedgerMember {
    * question about a change request.
    */
   readonly investigationSource: InvestigationSource;
+  /**
+   * The reviewer's Run-screen switches for this member (`review-context-controls`,
+   * "Removing an auto-derived item"), read from the run snapshot. A switched-off
+   * title or description is not sent on this run, whichever route it would have
+   * taken: the host's own bootstrap fetch and the model's own
+   * `getChangeRequestDetails` call both land in `handleGetChangeRequestDetails`.
+   *
+   * **Required, not defaulted.** A default of "included" is how the switches
+   * were silently ignored; a member built without them must fail to compile.
+   */
+  readonly titleIncluded: boolean;
+  readonly descriptionIncluded: boolean;
+}
+
+/** What the model sees in place of a title the reviewer switched off; `title` is a required string on the normalised detail. */
+export const OMITTED_TITLE_TEXT = '(title left out by the reviewer)';
+
+/**
+ * Drops what the reviewer switched off from one change-request detail, before
+ * the ledger registers it, so the evidence record is exactly what the model
+ * saw. The removed field is not listed under `unavailableSections`: that list
+ * means "the provider could not populate this", which would be false here.
+ */
+function withoutSwitchedOffFields(detail: NormalizedDetail, member: DispatcherMember): NormalizedDetail {
+  if (member.titleIncluded && member.descriptionIncluded) return detail;
+  const filtered: NormalizedDetail = { ...detail };
+  if (!member.descriptionIncluded) delete filtered.body;
+  if (!member.titleIncluded) filtered.title = OMITTED_TITLE_TEXT;
+  return filtered;
 }
 
 /**
@@ -1305,7 +1335,8 @@ export function createHostToolDispatcher(options: HostToolDispatcherOptions): Ho
       case 'truncated': {
         const cancelled = cancelledBeforeRegistration(request);
         if (cancelled) return cancelled;
-        const registration = options.ledger.registerChangeRequestDetail(member.memberId, result);
+        const shown = { ...result, value: withoutSwitchedOffFields(result.value, member) };
+        const registration = options.ledger.registerChangeRequestDetail(member.memberId, shown);
         if (!registration.ok) return registrationRefusal(request, registration);
         const source = registration.source;
         if (result.state === 'paginated') cursorRegistry.issue(cursorScopeKey(request), result.cursor);

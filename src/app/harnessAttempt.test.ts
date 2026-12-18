@@ -4739,3 +4739,48 @@ describe('HarnessAttempt.run (review-context-controls: a title or description sw
     }
   });
 });
+
+describe('HarnessAttempt.run (review-context-controls: a title switched off is not sent in the summary the opening message falls back to)', () => {
+  const TITLE_MARKER = 'TITLE-MARKER-summary-c127';
+
+  /** A provider answer that is not complete, so the opening message carries the bounded summary, which names the title, instead of the whole details. */
+  function truncatedConnection(): Connection & Partial<InvestigationOperations> {
+    return fakeConnection({
+      getChangeRequestDetails: async () => ({
+        snapshot: SNAPSHOT_REF,
+        state: 'truncated',
+        value: { title: TITLE_MARKER, body: 'a long description', labels: [], commits: [], discussion: [], checkSummaries: [], relationships: [], unavailableSections: [] },
+        knownRemainingUnits: 3,
+      }),
+      listChangedFiles: async () => manifestResult(['file1.ts']),
+      readDiff: async (request) => diffPageResult(request.path),
+      getCurrentHead: async () => currentHeadResult(),
+    });
+  }
+
+  async function envelopesFor(titleIncluded: boolean): Promise<string> {
+    const scripted = scriptedModelSeam({ planning: [PLAN_TURN], investigating: [messages(readDiffMessage('file1.ts')), STOP_TURN], verifying: [COMPLETION_TURN] });
+    const envelopes: string[] = [];
+    const seam: HarnessModelSeam = {
+      modelId: scripted.modelId,
+      async askModel(input) {
+        envelopes.push(JSON.stringify(input.envelope ?? null));
+        return scripted.askModel(input);
+      },
+    };
+    const base = testSnapshot();
+    const snapshot = testSnapshot({ members: base.members.map((entry) => ({ ...entry, context: { ...entry.context, autoContextEnabled: true, titleIncluded, descriptionIncluded: true } })) });
+    await createHarnessAttempt({ ...baseOptions(), snapshot, members: [member(truncatedConnection())], modelSeam: seam, policy: testPolicy() }).run();
+    return envelopes.join('\n');
+  }
+
+  it('control: with the title switched on, the summary names it', async () => {
+    expect(await envelopesFor(true)).toContain(`Title: ${TITLE_MARKER}`);
+  });
+
+  it('with the title switched off, the summary does not name it', async () => {
+    const sent = await envelopesFor(false);
+    expect(sent).toContain('Title: ');
+    expect(sent).not.toContain(TITLE_MARKER);
+  });
+});

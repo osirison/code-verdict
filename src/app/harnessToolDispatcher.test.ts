@@ -13,6 +13,7 @@ import {
   type HostToolDispatcherOptions,
   type HostToolRequest,
   type HostToolResult,
+  OMITTED_TITLE_TEXT,
 } from './harnessToolDispatcher';
 import { DEFAULT_CRITERIA } from '../domain/criteria';
 import { parseModelTurn } from '../domain/harnessProtocol';
@@ -103,8 +104,8 @@ function fullCapabilities(overrides: Partial<MemberCapabilities['reviewInvestiga
   };
 }
 
-function makeMember(connection: Connection & Partial<InvestigationOperations>, capabilities: MemberCapabilities = fullCapabilities()): DispatcherMember {
-  return { memberId: 'm1', repositoryId: SNAPSHOT.repoId, baseSha: SNAPSHOT.baseSha, headSha: SNAPSHOT.headSha, changeRequestNumber: '42', connection, capabilities, investigationSource: fakeInvestigationSource(connection) };
+function makeMember(connection: Connection & Partial<InvestigationOperations>, capabilities: MemberCapabilities = fullCapabilities(), switches: Pick<DispatcherMember, 'titleIncluded' | 'descriptionIncluded'> = { titleIncluded: true, descriptionIncluded: true }): DispatcherMember {
+  return { memberId: 'm1', repositoryId: SNAPSHOT.repoId, baseSha: SNAPSHOT.baseSha, headSha: SNAPSHOT.headSha, changeRequestNumber: '42', connection, capabilities, investigationSource: fakeInvestigationSource(connection), ...switches };
 }
 
 const NEVER_GRANTED_EVALUATION: CompletionEvaluation = evaluateCompletionGate({
@@ -258,6 +259,8 @@ describe('validation order (task 9.2)', () => {
         connection,
         capabilities: fullCapabilities(),
         investigationSource: fakeInvestigationSource(operations),
+        titleIncluded: true,
+        descriptionIncluded: true,
       };
     }
 
@@ -938,6 +941,39 @@ describe('search and detail tools echo the exact ledger content (D8)', () => {
     expect(result.content.detailJson).toBe(source!.exactContent);
   });
 
+  describe('Run-screen switches (review-context-controls)', () => {
+    const marked: NormalizedDetail = { title: 'TITLE-MARKER', body: 'BODY-MARKER', labels: [], commits: [], discussion: [], checkSummaries: [], relationships: [], unavailableSections: [] };
+    const markedResult: ChangeRequestDetailResult = { snapshot: SNAPSHOT, state: 'complete', value: marked };
+
+    async function fetchDetails(switches: { titleIncluded: boolean; descriptionIncluded: boolean }) {
+      const { dispatcher, ledger } = setup(makeMember(fakeConnection({ getChangeRequestDetails: async () => markedResult }), fullCapabilities(), switches));
+      const result = await dispatcher.dispatch('investigating', { tool: 'getChangeRequestDetails', requestId: nextRequestId(), memberId: 'm1', elapsedMs: 0, request: { number: '42' } });
+      if (result.state !== 'complete' || result.content.tool !== 'getChangeRequestDetails') throw new Error('expected getChangeRequestDetails content');
+      const [source] = ledger.sources();
+      return { detailJson: result.content.detailJson, exactContent: source!.exactContent };
+    }
+
+    it('a switched-off description is absent from the tool result and from the ledger source, and not reported as unavailable', async () => {
+      const { detailJson, exactContent } = await fetchDetails({ titleIncluded: true, descriptionIncluded: false });
+      for (const text of [detailJson, exactContent]) {
+        expect(text).not.toContain('BODY-MARKER');
+        expect(text).toContain('TITLE-MARKER');
+      }
+      expect(detailJson).toBe(exactContent);
+      expect((JSON.parse(detailJson) as NormalizedDetail).unavailableSections).toEqual([]);
+    });
+
+    it('a switched-off title is replaced by a neutral text in the tool result and the ledger source', async () => {
+      const { detailJson, exactContent } = await fetchDetails({ titleIncluded: false, descriptionIncluded: true });
+      for (const text of [detailJson, exactContent]) {
+        expect(text).not.toContain('TITLE-MARKER');
+        expect(text).toContain('BODY-MARKER');
+      }
+      expect(detailJson).toBe(exactContent);
+      expect((JSON.parse(detailJson) as NormalizedDetail).title).toBe(OMITTED_TITLE_TEXT);
+    });
+  });
+
   it('getIssueDetails', async () => {
     const detail: NormalizedDetail = { title: 'Issue', labels: [], commits: [], discussion: [], checkSummaries: [], relationships: [], unavailableSections: [] };
     const detailResult: IssueDetailResult = { snapshot: SNAPSHOT, state: 'complete', value: detail };
@@ -974,8 +1010,8 @@ function twoMemberSetup(
   connections: { m1: Connection & Partial<InvestigationOperations>; m2: Connection & Partial<InvestigationOperations> },
   overrides: Partial<HostToolDispatcherOptions> = {},
 ): DispatcherHarness {
-  const m1: DispatcherMember = { memberId: 'm1', repositoryId: SNAPSHOT.repoId, baseSha: SNAPSHOT.baseSha, headSha: SNAPSHOT.headSha, changeRequestNumber: '42', connection: connections.m1, capabilities: fullCapabilities(), investigationSource: fakeInvestigationSource(connections.m1) };
-  const m2: DispatcherMember = { memberId: 'm2', repositoryId: SNAPSHOT_2.repoId, baseSha: SNAPSHOT_2.baseSha, headSha: SNAPSHOT_2.headSha, changeRequestNumber: '77', connection: connections.m2, capabilities: fullCapabilities(), investigationSource: fakeInvestigationSource(connections.m2) };
+  const m1: DispatcherMember = { memberId: 'm1', repositoryId: SNAPSHOT.repoId, baseSha: SNAPSHOT.baseSha, headSha: SNAPSHOT.headSha, changeRequestNumber: '42', connection: connections.m1, capabilities: fullCapabilities(), investigationSource: fakeInvestigationSource(connections.m1), titleIncluded: true, descriptionIncluded: true };
+  const m2: DispatcherMember = { memberId: 'm2', repositoryId: SNAPSHOT_2.repoId, baseSha: SNAPSHOT_2.baseSha, headSha: SNAPSHOT_2.headSha, changeRequestNumber: '77', connection: connections.m2, capabilities: fullCapabilities(), investigationSource: fakeInvestigationSource(connections.m2), titleIncluded: true, descriptionIncluded: true };
   const ledger = createEvidenceLedger(
     { runId: 'r1', lineageId: 'l1', attempt: 1 },
     [

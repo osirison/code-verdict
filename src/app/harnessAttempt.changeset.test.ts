@@ -188,6 +188,9 @@ function reviewConnection(options: FakeConnectionOptions): Connection & Partial<
 interface MemberSnapshotOverrides {
   readonly rootAgentsPolicy?: ReviewRunMemberSnapshot['rootAgentsPolicy'];
   readonly attachments?: readonly { attachmentId: string; label: string; contentDigest: string }[];
+  /** The Run-screen switches; both default to off, as before. */
+  readonly titleIncluded?: boolean;
+  readonly descriptionIncluded?: boolean;
 }
 
 function memberSnapshot(memberId: string, repo: RepoFixture, overrides: MemberSnapshotOverrides = {}): ReviewRunMemberSnapshot {
@@ -200,7 +203,7 @@ function memberSnapshot(memberId: string, repo: RepoFixture, overrides: MemberSn
     headSha: repo.headSha,
     providerCapabilitySignature: 'sig-1',
     rootAgentsPolicy: overrides.rootAgentsPolicy ?? { present: false },
-    context: { autoContextEnabled: false, titleIncluded: false, descriptionIncluded: false, linkedItemIdsIncluded: [], attachments: overrides.attachments ?? [] },
+    context: { autoContextEnabled: false, titleIncluded: overrides.titleIncluded ?? false, descriptionIncluded: overrides.descriptionIncluded ?? false, linkedItemIdsIncluded: [], attachments: overrides.attachments ?? [] },
   };
 }
 
@@ -738,7 +741,8 @@ describe('HarnessAttempt.run over a real multi-member changeset (tasks 15.1-15.3
 
     const attempt = createHarnessAttempt({
       ...baseOptions(),
-      snapshot: changesetSnapshot([memberSnapshot('core', CORE), memberSnapshot('billing', BILLING)]),
+      // Title and description are switched on here: this test needs them sent to prove they are never citable.
+      snapshot: changesetSnapshot([memberSnapshot('core', CORE, { titleIncluded: true, descriptionIncluded: true }), memberSnapshot('billing', BILLING)]),
       members: [memberInput('core', coreConnection), memberInput('billing', billingConnection)],
       modelSeam: seam,
       policy: testPolicy(),
@@ -902,5 +906,44 @@ describe('HarnessAttempt.run over a real multi-member changeset (tasks 15.1-15.3
     expect(result.outcome.completeness).toBe('none');
     expect(result.outcome.limitations.some((limitation) => limitation.code === 'bootstrapOverflow')).toBe(true);
     expect(result.findings).toHaveLength(0);
+  });
+});
+
+describe('HarnessAttempt.run over a real multi-member changeset (review-context-controls: the Run-screen switches are per member)', () => {
+  it('one member with title and description switched off, one with them on: the off member\'s text is absent from the opening message, the on member\'s present', async () => {
+    const detailsOf = (repo: RepoFixture, tag: string) => async () => changeRequestDetailResult(repo, { title: `TITLE-${tag}`, body: `BODY-${tag}` });
+    const coreConnection = reviewConnection({ repo: CORE, files: ['src/core/main.ts'], getChangeRequestDetails: detailsOf(CORE, 'CORE') });
+    const billingConnection = reviewConnection({ repo: BILLING, files: ['src/billing/webhook.ts'], getChangeRequestDetails: detailsOf(BILLING, 'BILLING') });
+    const seenTexts: string[] = [];
+
+    const attempt = createHarnessAttempt({
+      ...baseOptions(),
+      snapshot: {
+        ...changesetSnapshot([
+          memberSnapshot('core', CORE, { titleIncluded: false, descriptionIncluded: false }),
+          memberSnapshot('billing', BILLING, { titleIncluded: true, descriptionIncluded: true }),
+        ]),
+        modelCapability: { vendor: 'test', family: 'test', maxInputTokens: 1_000_000 },
+      },
+      members: [memberInput('core', coreConnection), memberInput('billing', billingConnection)],
+      modelSeam: scriptedModelSeam({
+        planning: [messages({ kind: 'planCreated', items: [{ id: 'core-1', description: 'Investigate core.', memberId: 'core' }, { id: 'billing-1', description: 'Investigate billing.', memberId: 'billing' }] })],
+        investigating: [STOP_TURN],
+        verifying: [COMPLETION_TURN, STOP_TURN],
+      }),
+      policy: testPolicy(),
+      countTokens: async (text) => {
+        seenTexts.push(text);
+        return 10;
+      },
+    });
+    await attempt.run();
+
+    expect(seenTexts.length).toBeGreaterThan(0);
+    const rendered = seenTexts[0]!;
+    expect(rendered).not.toContain('TITLE-CORE');
+    expect(rendered).not.toContain('BODY-CORE');
+    expect(rendered).toContain('TITLE-BILLING');
+    expect(rendered).toContain('BODY-BILLING');
   });
 });
