@@ -150,6 +150,13 @@ export interface ReviewRunContextSelections {
   descriptionIncluded: boolean;
   /** Individually removable per `review-context-controls`; the ids actually included, not just a count. */
   linkedItemIdsIncluded: readonly string[];
+  /**
+   * The linked-item numbers the reviewer switched off on the Run screen, so the
+   * harness can refuse the model's own lookup of one of them. Written only when
+   * there is at least one; **absent reads as empty** — every record that predates
+   * the field had none to record, and nothing rewrites a stored run to add it.
+   */
+  linkedItemIdsRemoved?: readonly string[];
   attachments: readonly ReviewRunAttachmentSnapshot[];
 }
 

@@ -80,6 +80,12 @@ export interface ReviewRunSnapshotMemberInput {
   rootAgentsPolicy: ReviewRunAgentsPolicySource;
   /** Absent for a member with no auto-derived context at all (e.g. the demo agent). */
   context?: ReviewContext;
+  /**
+   * Linked-item numbers the reviewer switched off on the Run screen. Carried
+   * beside `context`, not inside it: a Run screen with every item off sends no
+   * `context` at all, and the removed numbers must still be recorded then.
+   */
+  removedLinkedItemNumbers?: readonly string[];
   /** Explicit citable evidence selected for this member. */
   attachments?: readonly Attachment[];
 }

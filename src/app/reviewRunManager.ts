@@ -147,6 +147,8 @@ export interface CrRunTarget {
   baseSha: string;
   headSha: string;
   reviewContext?: ReviewContext;
+  /** Linked-item numbers the reviewer switched off on the Run screen; see `ReviewRunSnapshotMemberInput`. */
+  removedLinkedItemNumbers?: readonly string[];
   /** Cached evidence selected before the immutable run snapshot is created. */
   attachments?: readonly Attachment[];
   /** Host-assigned qualification for changed-file paths in a multi-root workspace. */
@@ -165,6 +167,8 @@ export interface ChangesetRunMember {
   baseSha: string;
   headSha: string;
   context?: ReviewContext;
+  /** Linked-item numbers the reviewer switched off on the Run screen; see `ReviewRunSnapshotMemberInput`. */
+  removedLinkedItemNumbers?: readonly string[];
   attachments?: readonly Attachment[];
 }
 

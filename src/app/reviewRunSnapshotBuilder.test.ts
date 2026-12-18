@@ -224,6 +224,23 @@ describe('buildReviewRunSnapshot (task 6.1)', () => {
     expect(captured.attachments[0]!.contentDigest).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it('records the linked items the reviewer removed, including when every item is off and no context is sent', () => {
+    const context: ReviewContext = { title: 'T', description: 'D', linkedItems: [{ number: '8', resolved: false }], includeTitle: true, includeDescription: true };
+    const some = buildReviewRunSnapshot(baseInput({ members: [member({ context, removedLinkedItemNumbers: ['7'] })] }));
+    expect(some.members[0]!.context.linkedItemIdsIncluded).toEqual(['8']);
+    expect(some.members[0]!.context.linkedItemIdsRemoved).toEqual(['7']);
+
+    const allOff = buildReviewRunSnapshot(baseInput({ members: [member({ removedLinkedItemNumbers: ['7', '8'] })] }));
+    expect(allOff.members[0]!.context.autoContextEnabled).toBe(false);
+    expect(allOff.members[0]!.context.linkedItemIdsRemoved).toEqual(['7', '8']);
+  });
+
+  it('writes no removed-items field when nothing was removed, so the stored shape is unchanged', () => {
+    const snapshot = buildReviewRunSnapshot(baseInput({ members: [member({ removedLinkedItemNumbers: [] })] }));
+    expect(snapshot.members[0]!.context).not.toHaveProperty('linkedItemIdsRemoved');
+    expect(buildReviewRunSnapshot(baseInput()).members[0]!.context).not.toHaveProperty('linkedItemIdsRemoved');
+  });
+
   it('reports no auto-context at all for a member with no ReviewContext', () => {
     const snapshot = buildReviewRunSnapshot(baseInput());
     const captured = snapshot.members[0]!.context;

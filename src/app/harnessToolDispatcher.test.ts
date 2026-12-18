@@ -104,8 +104,8 @@ function fullCapabilities(overrides: Partial<MemberCapabilities['reviewInvestiga
   };
 }
 
-function makeMember(connection: Connection & Partial<InvestigationOperations>, capabilities: MemberCapabilities = fullCapabilities(), switches: Pick<DispatcherMember, 'titleIncluded' | 'descriptionIncluded'> = { titleIncluded: true, descriptionIncluded: true }): DispatcherMember {
-  return { memberId: 'm1', repositoryId: SNAPSHOT.repoId, baseSha: SNAPSHOT.baseSha, headSha: SNAPSHOT.headSha, changeRequestNumber: '42', connection, capabilities, investigationSource: fakeInvestigationSource(connection), ...switches };
+function makeMember(connection: Connection & Partial<InvestigationOperations>, capabilities: MemberCapabilities = fullCapabilities(), switches: Partial<Pick<DispatcherMember, 'titleIncluded' | 'descriptionIncluded'>> & { linkedItemIdsRemoved?: readonly string[] } = {}): DispatcherMember {
+  return { memberId: 'm1', repositoryId: SNAPSHOT.repoId, baseSha: SNAPSHOT.baseSha, headSha: SNAPSHOT.headSha, changeRequestNumber: '42', connection, capabilities, investigationSource: fakeInvestigationSource(connection), titleIncluded: true, descriptionIncluded: true, ...switches };
 }
 
 const NEVER_GRANTED_EVALUATION: CompletionEvaluation = evaluateCompletionGate({
@@ -971,6 +971,46 @@ describe('search and detail tools echo the exact ledger content (D8)', () => {
       }
       expect(detailJson).toBe(exactContent);
       expect((JSON.parse(detailJson) as NormalizedDetail).title).toBe(OMITTED_TITLE_TEXT);
+    });
+  });
+
+  describe('a linked item removed on the Run screen is not looked up for the model (review-context-controls)', () => {
+    const issue: NormalizedDetail = { title: 'ISSUE-MARKER', labels: [], commits: [], discussion: [], checkSummaries: [], relationships: [], unavailableSections: [] };
+    const issueResult: IssueDetailResult = { snapshot: SNAPSHOT, state: 'complete', value: issue };
+
+    async function lookup(issueNumber: string, removed: readonly string[]) {
+      let providerCalls = 0;
+      const connection = fakeConnection({ getIssueDetails: async () => { providerCalls += 1; return issueResult; } });
+      const { dispatcher, ledger } = setup(makeMember(connection, fullCapabilities(), { linkedItemIdsRemoved: removed }));
+      const result = await dispatcher.dispatch('investigating', { tool: 'getIssueDetails', requestId: nextRequestId(), memberId: 'm1', elapsedMs: 0, request: { issueRepoId: 'repo-1', issueNumber } });
+      return { result, providerCalls, sources: ledger.sources() };
+    }
+
+    it('a removed item is refused without calling the provider, and nothing is registered', async () => {
+      const { result, providerCalls, sources } = await lookup('7', ['7', '9']);
+      expect(result.state).toBe('contentDeclined');
+      expect(JSON.stringify(result)).toContain('removed this item on the Run screen');
+      expect(JSON.stringify(result)).not.toContain('ISSUE-MARKER');
+      expect(providerCalls).toBe(0);
+      expect(sources).toHaveLength(0);
+    });
+
+    it('an item the reviewer kept is looked up as before', async () => {
+      const { result, providerCalls } = await lookup('8', ['7']);
+      expect(result.state).toBe('complete');
+      expect(providerCalls).toBe(1);
+    });
+
+    it('an issue that was never linked is looked up as before', async () => {
+      const { result, providerCalls } = await lookup('555', ['7']);
+      expect(result.state).toBe('complete');
+      expect(providerCalls).toBe(1);
+    });
+
+    it('with nothing removed, every lookup is as before', async () => {
+      const { result, providerCalls } = await lookup('7', []);
+      expect(result.state).toBe('complete');
+      expect(providerCalls).toBe(1);
     });
   });
 
