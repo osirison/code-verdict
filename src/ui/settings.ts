@@ -88,6 +88,8 @@ export class SettingsPanel {
   private agentLocations: AgentLocationView[] = [];
   /** True while a folder scan runs; the Agents section names it (C68). */
   private agentsScanning = false;
+  /** Why the last folder scan failed, shown in the Agents region in place of a stale list. */
+  private agentsScanError: string | undefined;
 
   // The Local cache region's own state. `clearRunning` is the guard (it is set
   // from the click, so a second click while the confirm is open is ignored too);
@@ -126,33 +128,50 @@ export class SettingsPanel {
     this.connected = false;
     this.connectionStatus = stageText('checkingConnection');
     this.agentsScanning = true;
+    this.agentsScanError = undefined;
     this.paint(SETTINGS_REGION_IDS);
-    try {
-      const token = await readToken(this.deps.secrets, pod.providerId, pod.instanceUrl);
-      if (this.disposed) return;
-      this.hasToken = token !== undefined;
+    // Side by side (C75 item 7): the two checks do not depend on each other, so neither waits for
+    // the other, and each paints its own region the moment it is done. Each has its own catch, so one
+    // failing or hanging never takes the other's result away. The click ends when both have.
+    let connectionRunning = true;
+    let scanRunning = true;
+    const checkConnection = async (): Promise<void> => {
       try {
-        const status = await (await connectionForPod(pod, this.deps.secrets)).testConnection();
+        // Read once, and handed on: the connection would otherwise read it a second time.
+        const token = await readToken(this.deps.secrets, pod.providerId, pod.instanceUrl);
+        if (this.disposed) return;
+        this.hasToken = token !== undefined;
+        const status = await (await connectionForPod(pod, this.deps.secrets, { token })).testConnection();
         this.connected = status.ok;
         this.connectionStatus = status.ok
           ? formatConnectionStatus(status, pod.username)
           : status.error?.message ?? 'connection failed';
       } catch (error) {
+        // Shown where the person is looking, not thrown into the void.
         this.connected = false;
         this.connectionStatus = error instanceof Error ? error.message : String(error);
+      } finally {
+        connectionRunning = false;
       }
       if (this.disposed) return;
-      // The connection line is done; the scan is what is left.
-      this.route.stage(stageText('scanningAgentFolders'));
+      // The connection line is done; if the scan is what is left, the status line says so.
+      if (scanRunning) this.route.stage(stageText('scanningAgentFolders'));
       this.paint(['set-connection']);
-      this.agentLocations = await this.agentLocationViews();
-    } catch (error) {
-      // Shown where the person is looking, not thrown into the void.
-      this.connected = false;
-      this.connectionStatus = error instanceof Error ? error.message : String(error);
-    } finally {
-      this.agentsScanning = false;
-    }
+    };
+    const scanFolders = async (): Promise<void> => {
+      try {
+        this.agentLocations = await this.agentLocationViews();
+      } catch (error) {
+        this.agentsScanError = error instanceof Error ? error.message : String(error);
+      } finally {
+        scanRunning = false;
+        this.agentsScanning = false;
+      }
+      if (this.disposed) return;
+      if (connectionRunning) this.route.stage(stageText('checkingConnection'));
+      this.paint(['set-agents']);
+    };
+    await Promise.all([checkConnection(), scanFolders()]);
     if (this.disposed) return;
     // Every region, not just connection/agents: `show()` reaches this method
     // on an already-open panel too (e.g. the reviewer edited settings.json
@@ -186,9 +205,12 @@ export class SettingsPanel {
   /** The scan after a folder was added or removed: the Agents section says it is scanning until the result is in. */
   private async rescanAgentLocations(): Promise<void> {
     this.agentsScanning = true;
+    this.agentsScanError = undefined;
     this.paint(['set-agents']);
     try {
       this.agentLocations = await this.agentLocationViews();
+    } catch (error) {
+      this.agentsScanError = error instanceof Error ? error.message : String(error);
     } finally {
       this.agentsScanning = false;
     }
@@ -223,6 +245,7 @@ export class SettingsPanel {
       },
       agentLocations: this.agentLocations,
       agentsScanning: this.agentsScanning,
+      ...(this.agentsScanError !== undefined ? { agentsScanError: this.agentsScanError } : {}),
       cache: this.cacheLine === undefined ? { busy: this.cacheBusy } : { busy: this.cacheBusy, line: this.cacheLine },
       notifications: NOTIFICATION_EVENTS.map((event) => ({
         key: event.key,

@@ -70,6 +70,8 @@ export interface SettingsViewState {
   agentLocations: AgentLocationView[];
   /** True while the folder scan runs (C68): the Agents section says so instead of showing a stale list or an empty one. */
   agentsScanning?: boolean;
+  /** Why the last folder scan failed; the Agents section says so instead of listing nothing. */
+  agentsScanError?: string;
   /** The Local cache section: whether a clear is running, and the line to show under the button. */
   cache: { busy: boolean; line?: string };
 }
@@ -209,6 +211,7 @@ function agentsRegion(state: SettingsViewState): string {
   return `<section class="section"><div class="settings-head"><span class="label">Agents</span><button class="link" id="add-location">Add a location…</button></div>
       <p class="subnote">Agents are <code>*.agent.md</code> files. The folders listed below are searched already; add more to search elsewhere.</p>
       ${state.agentsScanning ? `<span class="subnote" role="status">${e(stageText('scanningAgentFolders'))}</span>` : ''}
+      ${state.agentsScanError !== undefined && !state.agentsScanning ? `<span class="location-status bad" role="status">Could not scan the agent folders: ${e(state.agentsScanError)}</span>` : ''}
       ${state.agentLocations
         .map((location) => `<div class="location">
           <span class="location-path">${e(location.label)}</span>
