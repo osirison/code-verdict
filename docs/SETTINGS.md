@@ -295,6 +295,64 @@ Add the repository's key, written `<host>/<repository path>`, and what you want 
   review path does not apply them today. A later change wires them into the review and into
   profiles.
 
+### The Settings screen
+
+Run **Verdict: Settings** to see all of this in one place. Opening the screen, looking around it and
+choosing who to edit write nothing; only a control you change does.
+
+**Review profile.** Right under the connection line. The **Editing** switch picks who you are
+changing: **You** (every repository you review) or one repository of the active pod, shown in the
+provider's word for it. The three profiles sit below it, with the one in force marked and where it
+comes from (built-in, you, or the repository). Choosing a profile for a repository writes that
+repository's entry in `codeVerdict.repositories`; "None: use your own" removes the entry's profile.
+
+- **Switching over changes you made.** If the new profile would give a different value to a setting
+  you changed at that layer, the screen asks first: *Keep my changes* sets the profile and leaves your
+  changes in place, *Use the profile's values* also removes those changes at that layer, and closing the
+  question changes nothing.
+- **Changed here.** Lists the single changes the edited layer has, each with its value, where it is
+  stored (you, this folder's settings, or the repository) and a **Reset** that removes it at that layer
+  only and says what the setting then falls back to. A line says when your own value is hidden by a
+  nearer one, for example a folder value or a repository's profile.
+- **The settings.json preview** at the bottom shows what the edited layer holds, exactly as it would
+  be typed: for You, the `codeVerdict.*` values in your own user settings (never a default shown as if
+  you had set it); for a repository, its entry in `codeVerdict.repositories`.
+- **Agent folders** edit only your own list. A folder listed by a workspace is shown but is never
+  copied into your user settings, and Remove only removes what you added.
+- **First run.** The first time the extension finds that review limits you changed are being kept on top of
+  the Standard profile, it says so once, in a notice. Showing it writes no setting; it is remembered
+  in the extension's own storage.
+
+**All settings (48).** A folded section, under the Review profile, that lists every setting once, in
+twelve groups. The filter box at its top narrows the rows by name as you type, in the page only, and
+keeps working when a row is redrawn.
+
+| group | settings |
+| --- | --- |
+| Review depth (set by the profile) | 7: the seven the profiles set, including the switch for reading only the changed files |
+| Model timeouts and concurrency | 5: the prompt size per turn and the four `agentRun.*` settings |
+| Budget split | 2: the high-risk and final-verification reserves |
+| Recovery and history | 5: retries, checkpoint cadence and count, attempt history count and age |
+| Context | 7: the six context settings and the usage meter |
+| Triage and summary | 2: `autoAdvance` and `agentVoice` |
+| Notifications | 10: quiet hours, the seven events, the digest cadence and the poll interval |
+| Agents | 1: the agent folders |
+| Changesets | 2: the trailer and branch-name detection |
+| Connection setup | 1: `instanceUrl` |
+| Debugging | 4: the demo agent and the three trace switches; for diagnosing problems only, because raw payloads can hold code and secrets |
+| Profile settings | 2: `profile` and `repositories`, shown with where they are edited (the Review profile section) and not repeated as controls |
+
+- A row that had no control before shows the value in force and **from:** where it comes from
+  (built-in, you, this folder's settings, or, for the seven profiled settings, a profile or the
+  repository). An editable row has a **Reset** that removes the value at the layer being edited.
+- **Editing a repository.** The seven profiled settings write that repository's entry in
+  `codeVerdict.repositories` and show what the repository gets. Every other row is disabled and says
+  "Applies to you only"; choose **You** to change it. Editing You writes to your user settings, as before.
+- **Reserve pair.** If the high-risk reserve and the final-verification reserve add up to more than 100,
+  both rows say "These add up to more than 100, so both fall back to 20 and 15."
+- **Opening the screen** checks the connection and scans the agent folders side by side, reading the
+  token once; neither waits for the other, and each part of the screen fills in when its own check is done.
+
 ### The two lists below are generated
 
 <!-- settings-table:buckets:begin -->
