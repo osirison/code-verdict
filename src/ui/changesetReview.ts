@@ -7,6 +7,7 @@ import { loadAgentSelection, watchAgentSources, type AgentSelectionState } from 
 import { preferredModelFor, selectionFromPod } from '../app/podSelection';
 import type { DetectedChangeset } from '../app/changesets';
 import { detectChangesets } from '../app/changesets';
+import { webLinkFor } from '../app/webLinks';
 import type { ChangesetAgentMember } from '../app/combinedAgent';
 import { changesetHeadSha, changesetMemberForAttachment, parseChangesetHeadSha } from '../app/combinedAgent';
 import { connectionForPod } from '../app/connections';
@@ -94,7 +95,7 @@ import { AppSurface, type AppRoute } from './appSurface';
 import { locateInWorkspace } from './inDiffEditor';
 import type { SidebarActiveReview } from './sidebarHtml';
 import { renderMarkdown } from './markdown';
-import { openPage, PageNotOpenedError } from './openPage';
+import { openWebLink, PageNotOpenedError } from './openPage';
 import { findingFollowUpPrompt, followUpQuestion, type AskPreset } from './findingFollowUp';
 
 export interface ChangesetReviewDeps {
@@ -1102,12 +1103,11 @@ export class ChangesetReviewPanel {
       // approve; renderClean stops offering the button once `changeset` is set.
       // This stays as the fallback for a stale page that still posts 'approve'.
       case 'backToDashboard': case 'approve': this.deps.openDashboard(); return;
-      case 'openMr': {
-        const item = this.review?.items.find((candidate) => candidate.id === this.selectedId);
-        const member = this.changeset.members.find((candidate) => candidate.ref.repoId === item?.repoId && candidate.ref.number === item.crNumber) ?? this.changeset.members[0];
-        if (member) await openPage(member.webUrl);
+      case 'openWeb':
+        // A site link on the page (C70). Not caught here: a page that did not
+        // open ends the click with the error on the stage line.
+        await openWebLink(this.deps.podStore.activePod, message.url);
         return;
-      }
       case 'trackReplies': this.deps.openDashboard(); return;
       case 'openTuning': await vscode.commands.executeCommand('codeVerdict.selectAgent'); return;
       case 'reconnect': await vscode.commands.executeCommand('codeVerdict.signIn'); return;
@@ -1408,6 +1408,7 @@ export class ChangesetReviewPanel {
       askDraft: this.askDrafts[item.id],
       projectLabel: pod.repos?.find((repository) => repository.id === item.repoId)?.name ?? item.repoId,
       refLabel: item.crNumber ? `!${item.crNumber}` : undefined,
+      refUrl: webLinkFor(pod, this.changeset.members.find((member) => member.ref.repoId === item.repoId && member.ref.number === item.crNumber)?.webUrl),
       crossTargets: this.crossTargets(item),
     }));
     const selected = items.find((view) => view.item.id === this.selectedId) ?? items[0];
@@ -1439,6 +1440,12 @@ export class ChangesetReviewPanel {
         id: this.changeset.id,
         name: this.changeset.name,
         linkedIssue: this.changeset.linkedIssue,
+        // Only an issue matched to a work item in a member's project has an address (C70).
+        linkedIssueUrl: webLinkFor(pod, this.changeset.linkedIssueUrl),
+        members: this.changeset.members.map((member) => ({
+          label: `${member.projectPath} · ${vocabulary.formatCrRef(member.ref.number)}`,
+          url: webLinkFor(pod, member.webUrl),
+        })),
         memberCount: this.members.length,
         projectCount: new Set(this.members.map((member) => member.ref.repoId)).size,
         refs: this.members.map((member) => vocabulary.formatCrRef(member.ref.number)),
@@ -1535,6 +1542,11 @@ export class ChangesetReviewPanel {
             open: this.contextOpen,
             truncated: reviewContextTruncatedForPrompt(changesetContextEntries(this.members), this.contextBudgets),
             entries: contextEntries,
+            // A read linked item links by number (C70); index and number match `reviewFlowHtml`'s key.
+            itemUrls: Object.fromEntries(contextEntries.flatMap((entry, index) => entry.context.linkedItems.flatMap((item) => {
+              const url = item.resolved ? webLinkFor(pod, item.webUrl) : undefined;
+              return url === undefined ? [] : [[`${index}:${item.number}`, url]];
+            }))),
           }
         : undefined,
       stale: this.stale,
@@ -1551,7 +1563,8 @@ export class ChangesetReviewPanel {
       submitError: this.submitError,
       username: pod.username ?? 'you',
       doneSentence: this.doneSentence,
-      crWebUrl: this.changeset.members[0]?.webUrl ?? '',
+      // A combined review is not one change request: no address, so the header ref is plain text (C70).
+      crWebUrl: '',
     };
     const abbrev = `${this.members.length} ${vocabulary.changeRequestAbbrev}s`;
     this.panel.title = this.screen === 'done' ? `Verdict: Posted · ${abbrev}` : `Verdict: Review · ${abbrev}`;

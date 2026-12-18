@@ -1,4 +1,4 @@
-import { renderPage, escapeHtml, type CodiconAssets } from './theme';
+import { renderPage, renderWebLink, escapeHtml, type CodiconAssets } from './theme';
 import { cap, elapsedClock, runLifecycleLabel, type Vocabulary } from './vocab';
 import type { AttentionState, ProgressMode } from '../domain/harnessActivity';
 import { isActiveLifecycle, type RunLifecycle } from '../domain/harnessLifecycle';
@@ -40,6 +40,9 @@ export interface SidebarMergeRequest {
   title: string;
   project: string;
   waiting: boolean;
+  /** Site addresses (C70); absent means plain text — none at hand, or the demo pod. */
+  webUrl?: string;
+  projectUrl?: string;
 }
 
 export interface SidebarIssue {
@@ -71,6 +74,8 @@ export interface SidebarActiveReview {
   headline: string;
   /** "!2841" on its own — the status bar shows this without the title. */
   refLabel?: string;
+  /** Where `refLabel` opens on the site (C70); with it the number in the headline is a link. */
+  webUrl?: string;
   context: string;
   agent: string;
   added: number;
@@ -93,6 +98,8 @@ export interface SidebarSetup {
 export interface SidebarPendingReview {
   headline: string;
   refLabel?: string;
+  /** As on `SidebarActiveReview`. */
+  webUrl?: string;
   context: string;
   agent: string;
   added: number;
@@ -135,6 +142,9 @@ export interface SidebarThread {
 
 export interface SidebarThreads {
   headline: string;
+  /** The number the headline starts with, and where it opens on the site (C70). */
+  refLabel?: string;
+  webUrl?: string;
   context: string;
   summary: Array<{ status: SidebarThread['status']; label: string }>;
   threads: SidebarThread[];
@@ -196,7 +206,8 @@ type SidebarClick =
   | { type: 'useDemoPod' }
   | { type: 'openReviewTab' }
   | { type: 'openCr'; repoId: string; number: string }
-  | { type: 'openIssue'; webUrl: string };
+  | { type: 'openIssue'; webUrl: string }
+  | { type: 'openWeb'; url: string };
 
 const CSS = `
 body { min-height: 100vh; background: var(--bg2); color: var(--fg); font-size: 12.5px; }
@@ -252,6 +263,7 @@ body { min-height: 100vh; background: var(--bg2); color: var(--fg); font-size: 1
 .review { display: grid; grid-template-columns: 7px minmax(0, 1fr); column-gap: 8px; width: 100%; border: none; background: none; color: var(--fg); padding: 8px 12px; cursor: pointer; text-align: left; }
 .review > span:last-child, .issue > span { min-width: 0; }
 .review:hover { background: var(--hover); }
+.review:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .review-dot { width: 7px; height: 7px; border-radius: 50%; margin-top: 4px; background: var(--fg-dimmer); }
 .review-dot.waiting { background: var(--sev-major); }
 .review-title { color: var(--fg-hi); font: 500 12px/1.3 var(--font-ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -423,11 +435,24 @@ function renderSetup(setup: SidebarSetup): string {
   return `<div class="divider"></div><div class="section">Setup</div><div class="checklist">${rows}</div>`;
 }
 
+/**
+ * A review header's "!2841 · title" with the number as a site link (C70). A
+ * headline that does not start with the number it names (a changeset's
+ * "⧉ name") or has no address stays plain text.
+ */
+function renderHeadline(headline: string, refLabel: string | undefined, webUrl: string | undefined, platformName: string): string {
+  if (refLabel && refLabel !== '' && headline.startsWith(refLabel)) {
+    const link = renderWebLink(refLabel, webUrl, platformName);
+    return `${link}${escapeHtml(headline.slice(refLabel.length))}`;
+  }
+  return escapeHtml(headline);
+}
+
 /** Spec §3: identity and agent, and explicitly no triage UI. */
-function renderPending(pending: SidebarPendingReview): string {
+function renderPending(pending: SidebarPendingReview, platformName: string): string {
   const e = escapeHtml;
   return `<section><div class="review-context">
-    <div class="review-context-head"><span class="review-mark">!</span><span><span class="review-context-title">${e(pending.headline)}</span><span class="review-context-meta">${e(pending.context)} · <span class="ok">+${pending.added}</span> · <span class="bad">−${pending.removed}</span></span></span></div>
+    <div class="review-context-head"><span class="review-mark">!</span><span><span class="review-context-title">${renderHeadline(pending.headline, pending.refLabel, pending.webUrl, platformName)}</span><span class="review-context-meta">${e(pending.context)} · <span class="ok">+${pending.added}</span> · <span class="bad">−${pending.removed}</span></span></span></div>
     <div class="review-agent"><span>Agent · <span class="agent-fg">${e(pending.agent)}</span></span></div>
   </div>
   <div class="empty">No review items yet. Pick an agent and run the review.</div></section>`;
@@ -524,7 +549,7 @@ function renderActiveRuns(runs: readonly SidebarActiveRun[]): string {
 }
 
 /** Spec §9: status summary over the thread list. No counters, no filter pills. */
-function renderThreads(threads: SidebarThreads): string {
+function renderThreads(threads: SidebarThreads, platformName: string): string {
   const e = escapeHtml;
   const summary = threads.summary
     .map((row) => `<div class="thread-summary-row"><span class="thread-dot ${row.status}"></span><span>${e(row.label)}</span></div>`)
@@ -538,7 +563,7 @@ function renderThreads(threads: SidebarThreads): string {
     )
     .join('');
   return `<section>
-    <div class="review-context"><div class="review-context-head"><span class="review-mark">!</span><span><span class="review-context-title">${e(threads.headline)}</span><span class="review-context-meta">${e(threads.context)}</span></span></div>
+    <div class="review-context"><div class="review-context-head"><span class="review-mark">!</span><span><span class="review-context-title">${renderHeadline(threads.headline, threads.refLabel, threads.webUrl, platformName)}</span><span class="review-context-meta">${e(threads.context)}</span></span></div>
     <div class="thread-summary">${summary}</div></div>
     <div class="list">${rows || '<div class="empty">No threads on this review yet.</div>'}</div>
   </section>`;
@@ -596,7 +621,7 @@ function renderNavRows(state: SidebarViewState, screen: SidebarScreen): string {
 }
 
 /** Spec §5 — the triage screen: counts, progress bar, filter pills, tree. */
-function renderReviewSection(activeReview: SidebarActiveReview): string {
+function renderReviewSection(activeReview: SidebarActiveReview, platformName: string): string {
   const e = escapeHtml;
   const decided = activeReview.items.length - activeReview.counts.undecided;
   /**
@@ -631,7 +656,7 @@ function renderReviewSection(activeReview: SidebarActiveReview): string {
   const reviewTree = renderReviewTree(activeReview.items);
   const filterPills = renderFilterPills(activeReview.items, activeReview.changeset ?? false);
   return `<section>
-    <div class="review-context"><div class="review-context-head"><span class="review-mark">!</span><span><span class="review-context-title">${e(activeReview.headline)}</span><span class="review-context-meta">${e(activeReview.context)} · <span class="ok">+${activeReview.added}</span> · <span class="bad">−${activeReview.removed}</span></span></span></div>
+    <div class="review-context"><div class="review-context-head"><span class="review-mark">!</span><span><span class="review-context-title">${renderHeadline(activeReview.headline, activeReview.refLabel, activeReview.webUrl, platformName)}</span><span class="review-context-meta">${e(activeReview.context)} · <span class="ok">+${activeReview.added}</span> · <span class="bad">−${activeReview.removed}</span></span></span></div>
     <div class="review-agent"><span>Agent · <span class="agent-fg">${e(activeReview.agent)}</span></span><span>${decided}/${activeReview.items.length}</span></div>
     <div class="progress"><span class="progress-accepted w-${acceptedWidth}"></span><span class="progress-rejected w-${rejectedWidth}"></span><span class="progress-skipped w-${skippedWidth}"></span></div>
     <div class="review-counts"><span class="ok">${activeReview.counts.accepted} acc</span><span class="bad">${activeReview.counts.rejected} rej</span><span>${activeReview.counts.skipped} skip</span><span class="left">${activeReview.counts.undecided} left</span></div></div>
@@ -648,10 +673,11 @@ function renderListsSection(state: SidebarViewState): string {
     return `<div class="divider"></div><div class="section">${e(cap(state.vocabulary.changeRequestNounPlural))}</div><div class="list"><div class="empty" role="status">${e(state.listLoading)}</div></div>`;
   }
   const mergeRequestRows = state.mergeRequests.length > 0
-    ? state.mergeRequests.map((mr) => `<button class="review" data-cr-repo="${e(mr.repoId)}" data-cr-number="${e(mr.number)}" data-busy-key="${e(`cr:${mr.repoId}#${mr.number}`)}">
+    // A box, not a button: the number and the project name inside it are links, and a link cannot sit in a button (C70).
+    ? state.mergeRequests.map((mr) => `<div class="review" role="button" tabindex="0" data-cr-repo="${e(mr.repoId)}" data-cr-number="${e(mr.number)}" data-busy-key="${e(`cr:${mr.repoId}#${mr.number}`)}">
         <span class="review-dot ${mr.waiting ? 'waiting' : ''}"></span>
-        <span><span class="review-title">${e(mr.title)}</span><span class="review-meta">${e(mr.label)} · ${e(mr.project)}</span></span>
-      </button>`).join('')
+        <span><span class="review-title">${e(mr.title)}</span><span class="review-meta">${renderWebLink(mr.label, mr.webUrl, state.vocabulary.platformName)} · ${renderWebLink(mr.project, mr.projectUrl, state.vocabulary.platformName)}</span></span>
+      </div>`).join('')
     : `<div class="empty">No open ${e(state.vocabulary.changeRequestNounPlural)}</div>`;
   const issueRows = state.issues.length > 0
     ? state.issues.map((issue) => `<button class="issue" data-issue-repo="${e(issue.repoId)}" data-issue-number="${e(issue.number)}" data-issue-url="${e(issue.webUrl)}" data-busy-key="${e(`issue:${issue.repoId}#${issue.number}`)}">
@@ -670,8 +696,8 @@ function renderListsSection(state: SidebarViewState): string {
  * actually showing.
  */
 function renderActiveReviewRegion(state: SidebarViewState, screen: SidebarScreen): string {
-  if (screen === 'triage') return renderReviewSection(state.activeReview as SidebarActiveReview);
-  if (screen === 'pending') return renderPending(state.pendingReview as SidebarPendingReview);
+  if (screen === 'triage') return renderReviewSection(state.activeReview as SidebarActiveReview, state.vocabulary.platformName);
+  if (screen === 'pending') return renderPending(state.pendingReview as SidebarPendingReview, state.vocabulary.platformName);
   if (screen === 'lists') return renderListsSection(state);
   return '';
 }
@@ -719,7 +745,7 @@ export function renderSidebarRegions(state: SidebarViewState): Record<string, st
     'sidebar-notice': renderNotice(state.notice),
     'sidebar-nav': renderNavRows(state, screen),
     'sidebar-active-runs': renderActiveRuns(state.activeRuns ?? []),
-    'sidebar-threads': screen === 'threads' ? renderThreads(state.threads as SidebarThreads) : '',
+    'sidebar-threads': screen === 'threads' ? renderThreads(state.threads as SidebarThreads, state.vocabulary.platformName) : '',
     'sidebar-active-review': renderActiveReviewRegion(state, screen),
     'sidebar-footer': renderFooterRegion(state, screen),
   };
@@ -838,6 +864,24 @@ export function renderSidebarHtml(state: SidebarViewState, nonce: string): strin
     }, true);
     applyBusy();
     const post = (message) => vscode.postMessage(clickKey ? Object.assign({}, message, { busyKey: clickKey }) : message);
+    // A site link (C70): after the busy mark above, so the link is the pressed
+    // control, and ahead of every row handler below, which it must not reach.
+    document.addEventListener('click', (ev) => {
+      const link = ev.target.closest('a.web-link');
+      if (!link) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      post({ type: 'openWeb', url: link.getAttribute('href') });
+    }, true);
+    document.addEventListener('auxclick', (ev) => { if (ev.target.closest('a.web-link')) ev.preventDefault(); }, true);
+    // The change request row is a box with role=button: Enter and Space press it
+    // like the button it replaced. Only when the row itself has focus, never a link inside it.
+    document.addEventListener('keydown', (ev) => {
+      const row = ev.target.closest('[data-cr-repo]');
+      if (!row || ev.target !== row || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+      ev.preventDefault();
+      row.click();
+    });
     document.addEventListener('click', (ev) => { if (ev.target.closest('#refresh')) post({ type: 'refresh' }); });
     document.addEventListener('click', (ev) => {
       const el = ev.target.closest('[data-cancel-run]');

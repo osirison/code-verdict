@@ -11,6 +11,7 @@ import { toViewState } from './dashboardState';
 import { AppSurface, type AppRoute } from './appSurface';
 import { tryGetProvider } from '../platform/registry';
 import { NEUTRAL_VOCABULARY } from '../platform/provider';
+import { openWebLink } from './openPage';
 import { repoCountOf, stageText, UP_TO_DATE_MS } from './vocab';
 
 export class DashboardPanel {
@@ -109,6 +110,11 @@ export class DashboardPanel {
           break;
         case 'openChangeset':
           this.deps.openChangeset?.(message.changesetId);
+          break;
+        case 'openWeb':
+          // Not caught here: a page that did not open ends the click with the
+          // error on the stage line (see PageNotOpenedError).
+          await openWebLink(this.podStore.activePod, message.url);
           break;
         case 'newChangeset':
           this.deps.createChangeset?.();

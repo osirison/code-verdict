@@ -37,6 +37,8 @@ import { NEUTRAL_VOCABULARY } from '../platform/provider';
 import type { Pod } from '../domain/types';
 import type { ChangeRequestRef, ReviewThread } from '../platform/types';
 import { AppSurface } from './appSurface';
+import { openOwnLink } from './openPage';
+import { stageText } from './vocab';
 
 /**
  * A focus flurry (Alt-Tab ping-pong) must not fan out extra requests.
@@ -411,8 +413,17 @@ export class VerdictNotifier implements vscode.Disposable {
           : undefined;
       case 'pipelineFailed':
         return n.webUrl
-          ? { label: `Open ${vocabulary.ciNoun}`, run: () => void vscode.env.openExternal(vscode.Uri.parse(n.webUrl as string)) }
+          ? { label: `Open ${vocabulary.ciNoun}`, run: () => void this.openPipeline(n.webUrl as string) }
           : undefined;
+    }
+  }
+
+  /** The pop-up's button has no stage line to fail on, so a page that did not open gets a warning (C70). */
+  private async openPipeline(webUrl: string): Promise<void> {
+    try {
+      await openOwnLink(webUrl);
+    } catch {
+      void vscode.window.showWarningMessage(`Verdict: ${stageText('couldNotOpenPage')}`);
     }
   }
 

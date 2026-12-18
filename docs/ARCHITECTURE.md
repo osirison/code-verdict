@@ -590,6 +590,25 @@ its page; it has a smaller script of its own (`src/ui/sidebarHtml.ts`) and one h
 - **Open issue** goes through `openPage` and stays pressed until `openExternal` answers; `false`
   shows "Could not open the page" in the notice line.
 
+### Site links: `openWeb` and the site-host rule (C70)
+
+An item word (number, project name, pipeline status word) that has a web address is an
+`a.web-link` made by `renderWebLink` in `src/ui/theme.ts`; without an address it is the escaped
+plain label, never a dead link. The shell's page script catches the click, posts
+`{ type: 'openWeb', url }` and stops, so the row around the link does not also fire; Enter on a
+link stops before the row's Enter handler. `openWeb` is an `external` click on every screen, and
+each screen's host handler calls `openWebLink(pod, url)` and does not catch `PageNotOpenedError`,
+so a refusal ends the click with "Could not open the page" on the stage line.
+
+Review screens show text other people wrote, so a page-sent address may open only when it is
+http(s) and its host (host and port) is the site host of the pod the screen belongs to
+(`podSiteHost` / `isPodWebAddress` in `src/app/webLinks.ts`, derived from the provider's
+`repoWebUrl`). The demo pod, the fixture provider and a missing pod have no site host. `webLinkFor`
+applies the same check when state is built, so an off-host address renders as plain text. The
+pipeline-failed pop-up's address is the extension's own data and goes through `openOwnLink`
+(http and https only, no pod). A row that holds a link is a `div` with `role="button"` and
+`tabindex="0"`, not a `button`, and answers click, Enter and Space itself.
+
 ### Clicks outside the panel
 
 A palette command, key chord or status-bar segment has no page of its own to mark, so VS Code's

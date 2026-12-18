@@ -7,6 +7,7 @@ import type { PodData } from '../app/podQuery';
 import { detectChangesets } from '../app/changesets';
 import type { ChangesetDetectionOptions } from '../app/changesets';
 import { runKeyForChangeset } from '../app/retainedReview';
+import { repoPageUrl, webLinkFor } from '../app/webLinks';
 import type { ReviewRun } from '../app/reviewRuns';
 import { getProvider } from '../platform/registry';
 import type { RunProjection } from '../domain/harnessActivity';
@@ -217,35 +218,49 @@ export function toViewState(
       submitted,
       ciStatus: cr.ci?.status,
       age: formatAge(cr.updatedAt, now),
+      webUrl: webLinkFor(pod, cr.webUrl),
+      projectUrl: repoPageUrl(pod, cr.ref.repoId),
+      ciUrl: webLinkFor(pod, cr.ci?.webUrl),
     };
   });
 
   const activity: Array<ActivityEntry & { at: string }> = [];
   for (const run of data.ciRuns) {
     if (!run.createdAt) continue;
+    const before = `${cap(vocabulary.ciNoun)} `;
+    const label = `#${run.id}`;
+    const url = webLinkFor(pod, run.webUrl);
     if (run.status === 'failed') {
+      const after = ` failed${run.failedJobName ? ` · ${run.failedJobName}` : ''}`;
       activity.push({
         glyph: '✕',
         cls: 'bad',
-        text: `${cap(vocabulary.ciNoun)} #${run.id} failed${run.failedJobName ? ` · ${run.failedJobName}` : ''}`,
+        text: `${before}${label}${after}`,
+        ref: { before, label, url, after },
         meta: `${repoLabel(pod, run.repoId)} · ${formatAge(run.createdAt, now)} ago`,
         at: run.createdAt,
       });
     } else if (run.status === 'success') {
+      const after = ' passed';
       activity.push({
         glyph: '✓',
         cls: 'ok',
-        text: `${cap(vocabulary.ciNoun)} #${run.id} passed`,
+        text: `${before}${label}${after}`,
+        ref: { before, label, url, after },
         meta: `${repoLabel(pod, run.repoId)} · ${formatAge(run.createdAt, now)} ago`,
         at: run.createdAt,
       });
     }
   }
   for (const cr of data.changeRequests.slice(0, 4)) {
+    const before = `@${cr.author.username} updated `;
+    const label = vocabulary.formatCrRef(cr.ref.number);
+    const after = ` — ${cr.title}`;
     activity.push({
       glyph: '⚑',
       cls: 'warn',
-      text: `@${cr.author.username} updated ${vocabulary.formatCrRef(cr.ref.number)} — ${cr.title}`,
+      text: `${before}${label}${after}`,
+      ref: { before, label, url: webLinkFor(pod, cr.webUrl), after },
       meta: `${cr.sourceBranch} · ${repoLabel(pod, cr.ref.repoId)} · ${formatAge(cr.updatedAt, now)} ago`,
       at: cr.updatedAt,
     });
@@ -303,6 +318,8 @@ export function toViewState(
       assignee: wi.assignee ? `@${wi.assignee.username}` : '—',
       milestone: wi.milestone ?? '—',
       age: formatAge(wi.updatedAt, now),
+      webUrl: webLinkFor(pod, wi.webUrl),
+      projectUrl: repoPageUrl(pod, wi.repoId),
     })),
     activity: activity.slice(0, 5).map(({ at: _at, ...entry }) => entry),
     pipelines: [...data.ciRuns]
@@ -313,6 +330,7 @@ export function toViewState(
         status: run.status,
         job: run.failedJobName ?? run.ref ?? '',
         age: run.createdAt ? formatAge(run.createdAt, now) : '',
+        webUrl: webLinkFor(pod, run.webUrl),
       })),
   };
 }

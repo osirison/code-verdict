@@ -58,6 +58,7 @@ import { CoalescedDraftWriter } from '../app/draftWriter';
 import type { ReviewRunManager, RunInput, RunRecord } from '../app/reviewRunManager';
 import type { KeyValueStore, SecretStore } from '../app/storage';
 import { composeCommentDrafts, composeSummaryBody, performSubmit } from '../app/submit';
+import { repoPageUrl, webLinkFor } from '../app/webLinks';
 import { type AnchorCandidate, movedAnchors, resolveAnchor } from '../domain/anchor';
 import { diffAnchorCandidates, diffStats, parseHunks } from '../domain/diffHunks';
 import {
@@ -106,7 +107,7 @@ import { changesetTrailer } from './changesetOptions';
 import { readAutoAdvance } from './reviewPanelOptions';
 import { escapeHtml } from './theme';
 import { renderMarkdown } from './markdown';
-import { openPage, PageNotOpenedError } from './openPage';
+import { openWebLink, PageNotOpenedError } from './openPage';
 import { InDiffEditor, locateInWorkspace } from './inDiffEditor';
 import type { SidebarActiveReview, SidebarPendingReview } from './sidebarHtml';
 import { findingFollowUpPrompt, followUpQuestion, type AskPreset } from './findingFollowUp';
@@ -1573,9 +1574,10 @@ export class ReviewFlowPanel {
       case 'backToDashboard':
         void vscode.commands.executeCommand(COMMANDS.openDashboard);
         return;
-      case 'openMr':
-        // Reachable from the loading page, where cr is not fetched yet.
-        if (this.cr) await openPage(this.cr.webUrl);
+      case 'openWeb':
+        // A site link on the page (C70). Not caught here: a page that did not
+        // open ends the click with the error on the stage line.
+        await openWebLink(this.deps.podStore.activePod, m.url);
         return;
       case 'trackReplies':
         void vscode.commands.executeCommand('codeVerdict.internal.postedReviews', {
@@ -2190,6 +2192,11 @@ export class ReviewFlowPanel {
             open: this.contextOpen,
             truncated: reviewContextTruncatedForPrompt(contextEntries, this.contextBudgets),
             entries: contextEntries,
+            // A read linked item links by number; one known by number alone has no address (C70).
+            itemUrls: Object.fromEntries(contextEntries.flatMap((entry, index) => entry.context.linkedItems.flatMap((item) => {
+              const url = item.resolved ? webLinkFor(pod, item.webUrl) : undefined;
+              return url === undefined ? [] : [[`${index}:${item.number}`, url]];
+            }))),
           }
         : undefined,
       stale: this.staleHead
@@ -2218,7 +2225,8 @@ export class ReviewFlowPanel {
       submitError: this.submitError,
       username: pod.username ?? 'you',
       doneSentence: this.doneSentence,
-      crWebUrl: this.cr.webUrl,
+      crWebUrl: webLinkFor(pod, this.cr.webUrl) ?? '',
+      projectUrl: repoPageUrl(pod, this.ref.repoId),
     };
     this.panel.title =
       this.screen === 'agent'
@@ -2253,6 +2261,7 @@ export class ReviewFlowPanel {
     this.deps.onSidebarState?.(this.review ? {
       headline: `${state.header.refLabel} · ${state.header.title}`,
       refLabel: state.header.refLabel,
+      webUrl: webLinkFor(pod, this.cr.webUrl),
       context: state.header.branch,
       agent: this.agentLabel(),
       added: state.header.added,
@@ -2276,6 +2285,7 @@ export class ReviewFlowPanel {
     this.deps.onSidebarPending?.(this.review || this.screen !== 'agent' ? undefined : {
       headline: `${state.header.refLabel} · ${state.header.title}`,
       refLabel: state.header.refLabel,
+      webUrl: webLinkFor(pod, this.cr.webUrl),
       context: state.header.branch,
       agent: this.agentLabel(),
       added: state.header.added,

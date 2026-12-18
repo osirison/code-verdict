@@ -27,6 +27,10 @@ const world = vi.hoisted(() => ({
   focus: undefined as undefined | ((state: { focused: boolean }) => void),
   crs: [] as unknown[],
   settings: {} as Record<string, unknown>,
+  /** What the next information pop-up resolves to (the button the person pressed). */
+  pick: undefined as string | undefined,
+  opened: [] as string[],
+  openAnswer: true as boolean,
 }));
 
 vi.mock('vscode', () => ({
@@ -37,7 +41,7 @@ vi.mock('vscode', () => ({
     },
     showInformationMessage: (message: string) => {
       world.infos.push(message);
-      return Promise.resolve(undefined);
+      return Promise.resolve(world.pick);
     },
     showWarningMessage: (message: string) => {
       world.warnings.push(message);
@@ -52,8 +56,13 @@ vi.mock('vscode', () => ({
       get: (key: string, fallback: unknown) => (key in world.settings ? world.settings[key] : fallback),
     }),
   },
-  env: { openExternal: () => undefined },
-  Uri: { parse: () => undefined },
+  env: {
+    openExternal: (uri: string) => {
+      world.opened.push(uri);
+      return Promise.resolve(world.openAnswer);
+    },
+  },
+  Uri: { parse: (value: string) => value },
   ViewColumn: { One: 1 },
   commands: { executeCommand: () => undefined },
 }));
@@ -614,5 +623,49 @@ describe('notification preference read path', () => {
     expect(prefs.modes.mentioned).toBe('Interrupt');
     expect(prefs.quietMode).toBe(false);
     expect(prefs.digestCadence).toBe('Hourly');
+  });
+});
+
+describe('the pipeline-failed pop-up (C70)', () => {
+  beforeEach(() => {
+    world.warnings = [];
+    world.infos = [];
+    world.opened = [];
+    world.openAnswer = true;
+    world.pick = 'Open pipeline';
+    clearProviders();
+    registerProvider({ ...PROVIDER, vocabulary: { ...GITHUB_VOCABULARY, ciNoun: 'pipeline' } } as unknown as ScmProvider);
+  });
+
+  afterEach(() => {
+    dispose?.();
+    dispose = undefined;
+    world.pick = undefined;
+    clearProviders();
+  });
+
+  async function showPipelinePopup(webUrl = 'https://example.test/acme/repo/actions/runs/9') {
+    const { notifier } = await notifierFor();
+    (notifier as unknown as { toast(n: unknown): void }).toast({ key: 'pipelineFailed', title: 'Pipeline failed · e2e', webUrl });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  it('keeps the Open pipeline button and opens the page', async () => {
+    await showPipelinePopup();
+    expect(world.infos).toEqual(['Pipeline failed · e2e']);
+    expect(world.opened).toEqual(['https://example.test/acme/repo/actions/runs/9']);
+    expect(world.warnings).toEqual([]);
+  });
+
+  it('warns "Could not open the page" when VS Code did not open it', async () => {
+    world.openAnswer = false;
+    await showPipelinePopup();
+    expect(world.warnings).toEqual(['Verdict: Could not open the page']);
+  });
+
+  it('warns the same way for an address that is not a web address, without asking VS Code', async () => {
+    await showPipelinePopup('javascript:alert(1)');
+    expect(world.opened).toEqual([]);
+    expect(world.warnings).toEqual(['Verdict: Could not open the page']);
   });
 });
