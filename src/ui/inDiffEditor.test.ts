@@ -323,4 +323,62 @@ describe('InDiffEditor', () => {
     expect(rendered).toMatch(/^```suggestion$/m);
     inDiff.dispose();
   });
+
+  describe('with a locator for the reviewed revision (issue #70)', () => {
+    /** The reviewed head's text, which differs from the workspace copy: the flagged line sits on line 2 there. */
+    const REVIEWED_URI = { scheme: 'code-verdict-reviewed', path: '/src/auth/token.ts', query: 'head=abc' };
+    const REVIEWED_LINES = ['// at the reviewed commit', '  return cache.get(key);', '}'];
+
+    function reviewedLocator(found: boolean) {
+      return vi.fn(async (_anchor: { file: string; line: number; code: string }) =>
+        found
+          ? {
+              document: {
+                uri: REVIEWED_URI,
+                getText: () => REVIEWED_LINES.join('\n'),
+                lineCount: REVIEWED_LINES.length,
+                lineAt: (index: number) => ({ range: { line: index + 1, text: REVIEWED_LINES[index] } }),
+              },
+              line: 2,
+            }
+          : undefined,
+      );
+    }
+
+    it('opens the reviewed revision’s document, never the workspace file, and marks the flagged line there', async () => {
+      const locate = reviewedLocator(true);
+      const { InDiffEditor } = await import('./inDiffEditor.js');
+      const inDiff = new InDiffEditor(locate as never);
+
+      const shown = await inDiff.show({ item: ITEM, agentLabel: 'agent' });
+
+      expect(shown).toBe(true);
+      expect(locate).toHaveBeenCalledWith(ITEM);
+      expect(showTextDocument).toHaveBeenCalledOnce();
+      expect((showTextDocument.mock.calls[0]?.[0] as { uri: unknown }).uri).toBe(REVIEWED_URI);
+      // The reviewed head's line, not the workspace copy's line 3.
+      expect(editor.setDecorations.mock.calls.at(-1)?.[1]).toEqual([{ line: 2, text: '  return cache.get(key);' }]);
+      // The thread sits on the shown document.
+      expect(createCommentThread).toHaveBeenCalledOnce();
+      expect(createCommentThread.mock.calls[0]?.[0]).toBe(REVIEWED_URI);
+      expect(inDiff.isShowing('f1')).toBe(true);
+      inDiff.dispose();
+    });
+
+    it('stays silent when the reviewed revision has nothing to show, and does not fall back to the workspace file', async () => {
+      // The workspace holds the file, with the flagged code on its line.
+      expect(state.files.get('/repo/src/auth/token.ts')).toBe(FILE_TEXT);
+      const locate = reviewedLocator(false);
+      const { InDiffEditor } = await import('./inDiffEditor.js');
+      const inDiff = new InDiffEditor(locate as never);
+
+      const shown = await inDiff.show({ item: ITEM, agentLabel: 'agent' });
+
+      expect(shown).toBe(false);
+      expect(inDiff.isShowing('f1')).toBe(false);
+      expect(showTextDocument).not.toHaveBeenCalled();
+      expect(createCommentThread).not.toHaveBeenCalled();
+      inDiff.dispose();
+    });
+  });
 });

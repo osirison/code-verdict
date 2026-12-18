@@ -6,6 +6,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { changesetDraftKeyFor, draftKeyFor } from '../app/retainedReview';
 import type { PodData } from '../app/podQuery';
+import type { ReviewedDiffReader } from '../app/reviewedDiff';
 import type { Pod } from '../domain/types';
 import { clearProviders } from '../platform/registry';
 import { renderShellDocument } from '../ui/appShell';
@@ -92,6 +93,10 @@ const noObjectCache = (): never => {
   throw new Error('the click timing suite never clears the cache');
 };
 
+/** The reviewed-diff dependency, stubbed as in the screen tests: the world has no git, and the rows time clicks, not a clone (#70). */
+const reviewedDiffs: ReviewedDiffReader = (request) =>
+  Promise.resolve({ diff: { state: 'ready', baseSha: 'base', headSha: request.headSha, files: [] }, release: () => undefined });
+
 /** The wiring `extension.ts` gives each panel, over this world. */
 function wire(world: World) {
   const sidebarHost = createFakeSidebarView();
@@ -102,6 +107,7 @@ function wire(world: World) {
     globalState: world.globalState,
     runs: world.runs,
     appStore: world.appStore,
+    reviewedDiffs,
   };
   const dashboardDeps = {
     submittedRefs: () => world.reviewHistory.submittedRefs(),
@@ -135,6 +141,7 @@ function wire(world: World) {
     workspaceState: world.workspaceState,
     globalState: world.globalState,
     runs: world.runs,
+    reviewedDiffs,
     openSingle: (ref: { repoId: string; number: string }) => void ReviewFlowPanel.open(flowDeps, ref),
     openDashboard: () => void openDashboard(),
   };

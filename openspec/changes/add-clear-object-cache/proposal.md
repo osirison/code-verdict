@@ -21,7 +21,7 @@ eviction that runs at every start and after every fetch.
 - The clear removes only cache entries: whole repository folders under the object cache folder
   that carry a record of ours. VS Code settings, pods, the active pod and stored sign-in are
   never touched; none of them lives in that folder.
-- An entry a running review holds a lease on, or another process is acquiring into, is kept and
+- An entry an open or running review holds a lease on, or another process is acquiring into, is kept and
   counted, through the cache's existing per-entry lock-then-lease-check-then-delete. The result
   line says how much space was freed (apparent size, so "about") and what was kept or left.
 - The shared entry scan now skips anything that is not a real folder inside the cache: a link, a
