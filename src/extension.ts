@@ -257,7 +257,11 @@ async function removeDeadSettingsAtActivation(now: () => number): Promise<void> 
 async function announceProfilesAtActivation(state: vscode.Memento): Promise<void> {
   await announceProfilesOnce(state, {
     notify: (message, ...actions) => vscode.window.showInformationMessage(`Verdict: ${message}`, ...actions),
-    openSettings: () => void vscode.commands.executeCommand(COMMANDS.editCriteria),
+    // `editCriteria` is the command that opens the Settings screen. A refusal is swallowed: the notice is
+    // housekeeping, and a rejection nobody awaits would otherwise be an unhandled one.
+    openSettings: () => {
+      Promise.resolve(vscode.commands.executeCommand(COMMANDS.editCriteria)).catch(() => undefined);
+    },
   });
 }
 
