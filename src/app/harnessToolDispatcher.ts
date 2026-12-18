@@ -161,6 +161,15 @@ export interface DispatcherMember extends EvidenceLedgerMember {
   readonly linkedItemIdsRemoved: readonly string[];
 }
 
+/**
+ * One spelling for a linked-item number, so "#012", " 12 " and "12" name the same removed item.
+ * A linked number is the digits the description's trailer wrote; the model may add a `#`, spaces
+ * or leading zeros, and a provider may still resolve that spelling to the same item.
+ */
+function linkedItemKey(value: string): string {
+  return value.trim().replace(/^#/, '').trim().replace(/^0+(?=\d)/, '');
+}
+
 /** What the model sees in place of a title the reviewer switched off; `title` is a required string on the normalised detail. */
 export const OMITTED_TITLE_TEXT = '(title left out by the reviewer)';
 
@@ -1376,7 +1385,8 @@ export function createHostToolDispatcher(options: HostToolDispatcherOptions): Ho
     const method = member.connection.getIssueDetails;
     if (!method) return { result: nonContent(request, 'unavailable', 'This connection cannot fetch issue details.'), evidenceBytes: 0 };
     // Before the provider is asked: what the reviewer removed is not fetched, not registered, not shown.
-    if (member.linkedItemIdsRemoved.includes(String(request.request.issueNumber).trim().replace(/^#/, ''))) {
+    const asked = linkedItemKey(String(request.request.issueNumber));
+    if (member.linkedItemIdsRemoved.some((removed) => linkedItemKey(removed) === asked)) {
       return { result: nonContent(request, 'contentDeclined', 'The reviewer removed this item on the Run screen, so it is not sent on this run.'), evidenceBytes: 0 };
     }
     const result = await execute(() => method.call(member.connection, { ...request.request, snapshot: snapshotOf(member) }));

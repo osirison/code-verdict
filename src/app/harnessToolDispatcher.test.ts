@@ -996,6 +996,14 @@ describe('search and detail tools echo the exact ledger content (D8)', () => {
       expect(sources).toHaveLength(0);
     });
 
+    it('a removed item is refused however the model spells its number (a leading #, spaces, leading zeros)', async () => {
+      for (const [asked, removed] of [['#012', ['12']], [' 12 ', ['012']], ['0', ['00']]] as const) {
+        const { result, providerCalls } = await lookup(asked, removed);
+        expect(result.state, `asked "${asked}" with "${removed[0]}" removed`).toBe('contentDeclined');
+        expect(providerCalls).toBe(0);
+      }
+    });
+
     it('an item the reviewer kept is looked up as before', async () => {
       const { result, providerCalls } = await lookup('8', ['7']);
       expect(result.state).toBe('complete');
