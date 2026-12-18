@@ -889,13 +889,27 @@ const SCRIPT = `
       group.classList.toggle('filtered-out', query !== '' && !shown);
     }
   };
+  // This script is in the shell for every screen, so the observer is not started with it: it starts
+  // when something is first typed in the filter box, and watches only the All settings section (a
+  // route change replaces that element, and the next typing watches the new one).
+  let filterObserver = null;
+  let filterWatched = null;
+  const watchSettingsFilter = () => {
+    const section = document.getElementById('all-settings');
+    if (!section || section === filterWatched) return;
+    if (filterObserver) filterObserver.disconnect();
+    filterWatched = section;
+    filterObserver = filterObserver || new MutationObserver(() => {
+      const box = document.getElementById('settings-search');
+      if (box && box.value.trim() !== '') applySettingsFilter();
+    });
+    filterObserver.observe(section, { childList: true, subtree: true });
+  };
   document.addEventListener('input', (ev) => {
-    if (ev.target.closest('#settings-search')) applySettingsFilter();
+    if (!ev.target.closest('#settings-search')) return;
+    watchSettingsFilter();
+    applySettingsFilter();
   });
-  new MutationObserver(() => {
-    const box = document.getElementById('settings-search');
-    if (box && box.value.trim() !== '') applySettingsFilter();
-  }).observe(document.body, { childList: true, subtree: true });
   on('open-json', 'openSettingsJson');
   on('add-location', 'addAgentLocation');
   on('clear-cache', 'clearCache');

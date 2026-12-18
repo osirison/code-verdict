@@ -322,8 +322,13 @@ describe('the first-paint size bound (task 8.7)', () => {
    * ride in the shell, and the section adds the generic row controls' handlers, the filter box and
    * the observer that re-applies it after a patch (about 3,000 characters of script) and the
    * section's CSS (about 1,000). 142,865 after, so the ~5% margin (7,100) is restored.
+   *
+   * Set to 150,700 after review of that change: the observer now starts on first typing and watches
+   * only the All settings section instead of the whole body from load, which costs about 700 more
+   * characters of script. 143,597 measured, plus the same 7,100 margin the previous limit had over
+   * its measured size, so the limit is a measure plus a margin, not a round number left standing.
    */
-  const BUDGET_CHARS = 150_000;
+  const BUDGET_CHARS = 150_700;
 
   it(`the shell document stays under ${BUDGET_CHARS} characters`, () => {
     const doc = renderShellDocument({

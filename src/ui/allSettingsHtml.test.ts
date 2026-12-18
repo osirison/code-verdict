@@ -308,6 +308,27 @@ describe('All settings: the filter box, run in jsdom against the real page scrip
     expect(hidden(dom, 'agentVoice')).toBe(false);
   });
 
+  it('starts no observer with the page, and then watches only the All settings section', () => {
+    const watched: Element[] = [];
+    posted.length = 0;
+    const dom = new JSDOM(renderSettingsHtml(baseState(), 'nonce'), {
+      runScripts: 'dangerously',
+      virtualConsole: new VirtualConsole(),
+      beforeParse(window) {
+        (window as unknown as { acquireVsCodeApi: () => unknown }).acquireVsCodeApi = () => ({ postMessage: () => undefined });
+        window.scrollTo = (() => undefined) as typeof window.scrollTo;
+        window.MutationObserver = class {
+          constructor(readonly callback: () => void) {}
+          observe(target: Element): void { watched.push(target); }
+          disconnect(): void { watched.length = 0; }
+        } as unknown as typeof window.MutationObserver;
+      },
+    });
+    expect(watched).toEqual([]);
+    type(dom, 'voice');
+    expect(watched).toEqual([dom.window.document.getElementById('all-settings')]);
+  });
+
   it('keeps the details open state and the typed text across a patch, since neither is inside a region', () => {
     const dom = page();
     const details = dom.window.document.getElementById('all-settings') as HTMLDetailsElement;
