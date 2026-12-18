@@ -57,7 +57,7 @@ describe('settings fidelity (spec §11)', () => {
     expect(html).toContain('Connection');
     expect(html).toContain('Notifications');
     expect(html).toContain('Context');
-    expect(html).toContain('Harness');
+    expect(html).toContain('Review depth');
     expect(html).toContain('Data &amp; privacy');
     expect(html).toContain('settings.json');
     expect(html).toContain('Agent finished a review');
@@ -202,7 +202,8 @@ describe('no-reconnect wording on the settings screen (D13, task 14.6)', () => {
   });
 
   it('the retained-checkpoints hint still says what those checkpoints are for, in the words the control that spends them uses', () => {
-    const harness = renderSettingsRegions(state)['set-harness'];
+    // Recovery and history is its own group inside All settings.
+    const harness = renderSettingsRegions(state)['set-harness-recovery'];
     expect(harness).toContain('Retained checkpoints');
     expect(harness).toContain('a new attempt can be started from one an earlier attempt left');
   });

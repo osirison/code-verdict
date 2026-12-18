@@ -110,6 +110,8 @@ export const CLICK_ACTIONS: Readonly<Record<string, ClickAction>> = {
   'settings:setEditingLayer': { kind: 'local' },
   'settings:setProfile': { kind: 'local', stage: 'saving' },
   'settings:resetProfiledSetting': { kind: 'local', stage: 'saving' },
+  'settings:setSetting': { kind: 'local', stage: 'saving' },
+  'settings:resetSetting': { kind: 'local', stage: 'saving' },
   'settings:addAgentLocation': { kind: 'work', stage: 'scanningAgentFolders' },
   'settings:removeAgentLocation': { kind: 'work', stage: 'scanningAgentFolders' },
   'settings:clearCache': { kind: 'work', stage: 'clearingCache' },

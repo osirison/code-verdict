@@ -6,6 +6,7 @@ import {
 } from '../domain/notifications';
 import {
   PROFILE_LABELS,
+  isProfiledSettingKey,
   type ChangeFrom,
   type ChangedRow,
   type HiddenValue,
@@ -13,11 +14,33 @@ import {
   type ProfileScreenView,
   type ProfiledSettingKey,
   type ResetSource,
+  type ValueFrom,
 } from '../domain/settingsProfiles';
+import {
+  SETTING_GROUPS,
+  SETTING_ROWS,
+  genericRows,
+  reservePairWarning,
+  rowsInGroup,
+  type GenericSettingRow,
+  type SettingGroupId,
+} from './allSettings';
 import { escapeHtml, renderPage, type RouteAssets } from './theme';
 import { cap, stageText, type Vocabulary } from './vocab';
 
 export type { DigestCadence, NotificationMode };
+
+/** What one All settings row shows besides its control: the value in force, who set it, and whether the edited layer has its own value to Reset. */
+export interface RowFacts {
+  value: unknown;
+  from: ValueFrom;
+  resettable: boolean;
+}
+
+/** The All settings section: facts per setting key. A key with none shows its declared default, from built-in. */
+export interface AllSettingsState {
+  rows: Readonly<Record<string, RowFacts>>;
+}
 
 /** The Review profile region: what the edited layer shows, and the repositories that can be picked to edit. */
 export interface ProfileRegionState {
@@ -91,6 +114,7 @@ export interface SettingsViewState {
   harness: HarnessSettingsView;
   profile: ProfileRegionState;
   preview: PreviewState;
+  allSettings: AllSettingsState;
   notifications: NotificationSettingView[];
   /** Where `*.agent.md` definitions are searched, and what each one yielded. */
   agentLocations: AgentLocationView[];
@@ -154,6 +178,10 @@ export type SettingsMessage =
   | { type: 'setProfile'; profile: ProfileName | 'none' }
   /** Removes the single change of one profiled key at the layer being edited; the host decides which scope from what is set. */
   | { type: 'resetProfiledSetting'; key: ProfiledSettingKey }
+  /** A row of All settings that has no control of its own elsewhere; the host checks the key and the value against the table. */
+  | { type: 'setSetting'; key: string; value: boolean | number | string }
+  /** Removes the value at the layer being edited for one setting. */
+  | { type: 'resetSetting'; key: string }
   | { type: 'addAgentLocation' }
   | { type: 'removeAgentLocation'; label: string }
   | { type: 'openSettingsJson' }
@@ -205,6 +233,17 @@ h1 { color: var(--fg-max); font-size: 19px; font-weight: 600; line-height: 1.25;
 .profile-from { color: var(--accent); font-size: 10.5px; font-weight: 500; margin-left: 6px; }
 .profile-hidden { color: var(--fg-dim); }
 .profile-change .link { flex: none; text-align: right; }
+.you-only { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 11px; }
+.all-settings { display: flex; flex-direction: column; gap: 14px; }
+.all-settings > summary { cursor: pointer; color: var(--fg-hi); font-size: 13px; font-weight: 600; }
+.all-settings-body { display: flex; flex-direction: column; gap: 22px; padding-top: 14px; }
+.settings-group { display: flex; flex-direction: column; gap: 10px; }
+.group-title { color: var(--fg-hi); font-size: 13px; font-weight: 600; line-height: 1.3; }
+.group-count { color: var(--fg-dimmer); font-weight: 400; margin-left: 6px; }
+.text-input { width: 260px; flex: none; padding: 7px 9px; }
+.setting-from { color: var(--fg-dimmer); }
+.setting-warning { color: var(--warn, var(--fg-dim)); font-size: 11px; line-height: 1.4; }
+.filtered-out { display: none !important; }
 pre { margin: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--code); padding: 13px 15px; color: var(--fg); font: 12px/1.75 var(--font-mono); overflow-x: auto; }
 `;
 
@@ -325,16 +364,33 @@ function profileRegion(state: SettingsViewState): string {
     </section>`;
 }
 
+/** Whether the Review profile region is editing one repository: every setting a repository cannot hold is then shown but cannot be changed. */
+function editingRepository(state: SettingsViewState): boolean {
+  return state.profile.view.editing.kind === 'repository';
+}
+
+/**
+ * A region whose settings only You can hold (everything but the seven profiled keys): while a
+ * repository is being edited its controls are disabled by one disabled fieldset, and a line says why.
+ * The region keeps its own container and markup either way, so a patch replaces it like any other.
+ */
+function youOnly(state: SettingsViewState, sectionHtml: string): string {
+  if (!editingRepository(state)) return sectionHtml;
+  return `<fieldset class="you-only" disabled><span class="subnote">${YOU_ONLY_NOTE}</span>${sectionHtml}</fieldset>`;
+}
+
+export const YOU_ONLY_NOTE = 'Applies to you only: choose You next to Editing to change it.';
+
 function notificationsRegion(state: SettingsViewState): string {
-  const notifications = state.notifications.map((setting) => `<div class="notification">
+  const notifications = state.notifications.map((setting) => `<div class="notification" data-setting-row="notifications.events.${escapeHtml(setting.key)}">
     <div class="notification-copy"><span class="notification-name">${escapeHtml(setting.label)}</span><span class="hint">${escapeHtml(setting.hint)}</span></div>
     <div class="segments">${NOTIFICATION_MODES.map((mode) => `<button class="${setting.mode === mode ? `active ${mode === 'Off' ? 'off' : ''}` : ''}" data-notification="${escapeHtml(setting.key)}" data-mode="${mode}">${mode}</button>`).join('')}</div>
   </div>`).join('');
-  return `<section class="section"><div class="label">Notifications</div>${notifications}
-      <button class="toggle" id="quiet" data-checked="${state.quietMode}"><span class="box">${state.quietMode ? '☑' : '☐'}</span><span>Quiet hours</span></button>
+  return youOnly(state, `<section class="section"><div class="label">Notifications</div>${notifications}
+      <button class="toggle" id="quiet" data-setting-row="notifications.quietMode" data-checked="${state.quietMode}"><span class="box">${state.quietMode ? '☑' : '☐'}</span><span>Quiet hours</span></button>
       <span class="subnote">${state.quietMode ? 'Only blockers and direct mentions interrupt you.' : 'All events use their selected delivery mode.'}</span>
-      <div class="cadence"><span class="cadence-label">Digest arrives</span>${DIGEST_CADENCES.map((cadence) => `<button class="chip compact ${state.digestCadence === cadence ? 'active' : ''}" data-cadence="${cadence}">${cadence}</button>`).join('')}</div>
-    </section>`;
+      <div class="cadence" data-setting-row="notifications.digestCadence"><span class="cadence-label">Digest arrives</span>${DIGEST_CADENCES.map((cadence) => `<button class="chip compact ${state.digestCadence === cadence ? 'active' : ''}" data-cadence="${cadence}">${cadence}</button>`).join('')}</div>
+    </section>`);
 }
 
 /**
@@ -348,7 +404,7 @@ function notificationsRegion(state: SettingsViewState): string {
  */
 function agentsRegion(state: SettingsViewState): string {
   const e = escapeHtml;
-  return `<section class="section"><div class="settings-head"><span class="label">Agents</span><button class="link" id="add-location">Add a location…</button></div>
+  return youOnly(state, `<section class="section" data-setting-row="agentLocations" data-setting-label="Agent folders"><div class="settings-head"><span class="label">Agents</span><button class="link" id="add-location">Add a location…</button></div>
       <p class="subnote">Agents are <code>*.agent.md</code> files. The folders listed below are searched already; add more to search elsewhere.</p>
       ${state.agentsScanning ? `<span class="subnote" role="status">${e(stageText('scanningAgentFolders'))}</span>` : ''}
       ${state.agentsScanError !== undefined && !state.agentsScanning ? `<span class="location-status bad" role="status">Could not scan the agent folders: ${e(state.agentsScanError)}</span>` : ''}
@@ -364,31 +420,31 @@ function agentsRegion(state: SettingsViewState): string {
         </div>`)
         .join('')}
       ${state.agentLocations.length === 0 && !state.agentsScanning ? '<span class="subnote">No workspace folder is open, so there is nowhere to search.</span>' : ''}
-    </section>`;
+    </section>`);
 }
 
 function contextRegion(state: SettingsViewState): string {
-  return `<section class="section"><div class="label">Context</div>
+  return youOnly(state, `<section class="section"><div class="label">Context</div>
       <p class="subnote">Set the limits and starting sources for new reviews. Auto-derived context is intent; attachments and diffs are reviewable evidence.</p>
-      <div class="context-setting">
+      <div class="context-setting" data-setting-row="context.sectionBudget">
         <label class="notification-copy" for="context-section-budget"><span class="notification-name">Per-section budget</span><span class="hint">Maximum characters from one auto-derived section.</span></label>
         <input class="input number-input" id="context-section-budget" data-context-budget="sectionBudget" type="number" min="1" step="1" value="${state.context.sectionBudget}">
       </div>
-      <div class="context-setting">
+      <div class="context-setting" data-setting-row="context.totalBudget">
         <label class="notification-copy" for="context-total-budget"><span class="notification-name">Total budget</span><span class="hint">Maximum characters across auto-derived context; attachments and diffs are separate.</span></label>
         <input class="input number-input" id="context-total-budget" data-context-budget="totalBudget" type="number" min="1" step="1" value="${state.context.totalBudget}">
       </div>
-      <div class="context-setting">
+      <div class="context-setting" data-setting-row="context.maxLinkedItems">
         <label class="notification-copy" for="context-max-linked-items"><span class="notification-name">Linked item limit</span><span class="hint">Maximum linked work items included in the prompt.</span></label>
         <input class="input number-input" id="context-max-linked-items" data-context-budget="maxLinkedItems" type="number" min="1" step="1" value="${state.context.maxLinkedItems}">
       </div>
       <div class="context-toggles">
-        <button class="toggle context-toggle" data-context-toggle="includeTitle" data-enabled="${state.context.includeTitle}"><span class="box">${state.context.includeTitle ? '☑' : '☐'}</span><span class="context-toggle-copy"><span class="notification-name">Include title</span><span class="hint">Start new reviews with the change request title.</span></span></button>
-        <button class="toggle context-toggle" data-context-toggle="includeDescription" data-enabled="${state.context.includeDescription}"><span class="box">${state.context.includeDescription ? '☑' : '☐'}</span><span class="context-toggle-copy"><span class="notification-name">Include description</span><span class="hint">Start new reviews with the change request description.</span></span></button>
-        <button class="toggle context-toggle" data-context-toggle="includeLinkedItems" data-enabled="${state.context.includeLinkedItems}"><span class="box">${state.context.includeLinkedItems ? '☑' : '☐'}</span><span class="context-toggle-copy"><span class="notification-name">Include linked work items</span><span class="hint">Start new reviews with linked work items.</span></span></button>
-        <button class="toggle context-toggle" data-context-toggle="usageEnabled" data-enabled="${state.context.usageEnabled}"><span class="box">${state.context.usageEnabled ? '☑' : '☐'}</span><span class="context-toggle-copy"><span class="notification-name">Show context usage</span><span class="hint">Estimate use of the selected model's input capacity.</span></span></button>
+        <button class="toggle context-toggle" data-setting-row="context.includeTitle" data-context-toggle="includeTitle" data-enabled="${state.context.includeTitle}"><span class="box">${state.context.includeTitle ? '☑' : '☐'}</span><span class="context-toggle-copy"><span class="notification-name">Include title</span><span class="hint">Start new reviews with the change request title.</span></span></button>
+        <button class="toggle context-toggle" data-setting-row="context.includeDescription" data-context-toggle="includeDescription" data-enabled="${state.context.includeDescription}"><span class="box">${state.context.includeDescription ? '☑' : '☐'}</span><span class="context-toggle-copy"><span class="notification-name">Include description</span><span class="hint">Start new reviews with the change request description.</span></span></button>
+        <button class="toggle context-toggle" data-setting-row="context.includeLinkedItems" data-context-toggle="includeLinkedItems" data-enabled="${state.context.includeLinkedItems}"><span class="box">${state.context.includeLinkedItems ? '☑' : '☐'}</span><span class="context-toggle-copy"><span class="notification-name">Include linked work items</span><span class="hint">Start new reviews with linked work items.</span></span></button>
+        <button class="toggle context-toggle" data-setting-row="contextUsage.enabled" data-context-toggle="usageEnabled" data-enabled="${state.context.usageEnabled}"><span class="box">${state.context.usageEnabled ? '☑' : '☐'}</span><span class="context-toggle-copy"><span class="notification-name">Show context usage</span><span class="hint">Estimate use of the selected model's input capacity.</span></span></button>
       </div>
-    </section>`;
+    </section>`);
 }
 
 /** One row per `HARNESS_POLICY_SETTINGS` entry (`harnessPolicyOptions.ts`) — key, label, hint, and input bounds, so `min`/`max` on the input always match what `normalizeHarnessPolicy` actually accepts (task 17.2: no hardcoded `> 0` that would make 0 impossible to enter for a field that allows it). */
@@ -497,19 +553,92 @@ const MIN_RISK_LEVELS: ReadonlyArray<{ value: HarnessSettingsView['requireInspec
   { value: 'high', label: 'High' },
 ];
 
-function harnessRegion(state: SettingsViewState): string {
-  const rows = HARNESS_NUMBER_FIELDS.map((field) => `<div class="context-setting">
-        <label class="notification-copy" for="harness-${field.key}"><span class="notification-name">${escapeHtml(field.label)}</span><span class="hint">${escapeHtml(field.hint)}</span></label>
+/** The group each harness number control belongs to, from the All settings table: one list says where a setting sits. */
+function harnessFieldGroup(key: HarnessNumberKey): SettingGroupId | undefined {
+  return SETTING_ROWS.find((row) => row.key === `harness.${key}`)?.group;
+}
+
+/**
+ * The harness number controls of one All settings group (and, in Review depth, the inspection level).
+ * Review depth holds the profiled keys, which can also be edited for one repository; the other groups
+ * are for You only. The two reserve percents warn together when they add up to more than 100.
+ */
+function harnessRegion(state: SettingsViewState, group: SettingGroupId): string {
+  const reserveWarning = group === 'budget'
+    ? reservePairWarning(state.harness.highRiskReservePercent, state.harness.verificationReservePercent)
+    : undefined;
+  const rows = HARNESS_NUMBER_FIELDS.filter((field) => harnessFieldGroup(field.key) === group).map((field) => `<div class="context-setting" data-setting-row="harness.${field.key}">
+        <label class="notification-copy" for="harness-${field.key}"><span class="notification-name">${escapeHtml(field.label)}</span><span class="hint">${escapeHtml(field.hint)}</span>${reserveWarning !== undefined ? `<span class="setting-warning" role="status">${escapeHtml(reserveWarning)}</span>` : ''}</label>
         <input class="input number-input" id="harness-${field.key}" data-harness-number="${field.key}" type="number" min="${field.min}"${field.max !== undefined ? ` max="${field.max}"` : ''} step="1" value="${state.harness[field.key]}">
       </div>`).join('');
-  return `<section class="section"><div class="label">Harness</div>
-      <p class="subnote">Limits for how much work one review attempt does, and how much of its history is kept afterward.</p>
-      ${rows}
-      <div class="context-setting">
+  const minRisk = group !== 'review' ? '' : `<div class="context-setting" data-setting-row="harness.requireInspectionMinRisk">
         <label class="notification-copy"><span class="notification-name">Inspection required from</span><span class="hint">The lowest risk level that must actually be read, not just classified, before a review can be marked complete. Medium (the default) requires every file classified medium or high risk to be read; low-risk files — documentation, specifications, generated output — can be skipped, and real source code is never classified low. Low requires every changed file, regardless of risk, to be read.</span></label>
         <div class="segments">${MIN_RISK_LEVELS.map((level) => `<button class="${state.harness.requireInspectionMinRisk === level.value ? 'active' : ''}" data-min-risk="${level.value}">${level.label}</button>`).join('')}</div>
-      </div>
-    </section>`;
+      </div>`;
+  const note = group === 'review'
+    ? '<p class="subnote">Limits for how much work one review attempt does. The Review profile above sets these seven at once; a value you change here beats it.</p>'
+    : '';
+  const section = `<section class="section">${note}${rows}${minRisk}</section>`;
+  // Review depth is the one group a repository can hold; the rest apply to You only.
+  return group === 'review' ? section : youOnly(state, section);
+}
+
+/** Wording for a value on a row: a switch reads on or off, an empty text reads as empty. */
+function formatRowValue(value: unknown): string {
+  if (typeof value === 'boolean') return value ? 'on' : 'off';
+  if (value === '') return '(empty)';
+  return typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value));
+}
+
+/** "from: ..." for a value in force, in the provider's word for a repository. */
+function valueFromText(from: ValueFrom, vocabulary: Vocabulary): string {
+  return from.kind === 'profile' ? `${PROFILE_LABELS[from.name]} profile` : fromText(from.kind, vocabulary);
+}
+
+function settingControl(row: GenericSettingRow, value: unknown): string {
+  const e = escapeHtml;
+  const id = `setting-${row.key.replace(/\./g, '-')}`;
+  switch (row.kind) {
+    case 'boolean':
+      return `<button class="toggle" id="${id}" data-setting-toggle="${e(row.key)}" data-enabled="${value === true}" aria-pressed="${value === true}"><span class="box">${value === true ? '☑' : '☐'}</span></button>`;
+    case 'number':
+      return `<input class="input number-input" id="${id}" data-setting-number="${e(row.key)}" type="number"${row.min !== undefined ? ` min="${row.min}"` : ''}${row.max !== undefined ? ` max="${row.max}"` : ''} step="1" value="${e(String(value))}">`;
+    case 'enum':
+      return `<div class="segments">${(row.options ?? []).map((option) => `<button class="${option === value ? 'active' : ''}" data-setting-option="${e(row.key)}" data-value="${e(option)}">${e(option)}</button>`).join('')}</div>`;
+    case 'string':
+      return `<input class="input text-input" id="${id}" data-setting-text="${e(row.key)}" type="text" value="${e(String(value))}">`;
+  }
+}
+
+/**
+ * The one renderer for every row the screen had no control for: label and hint, the value in force with
+ * who set it, the control, and a Reset that removes the value at the layer being edited. Repository
+ * layers hold only the seven profiled keys, so any other row is disabled there.
+ */
+function genericRowHtml(state: SettingsViewState, row: GenericSettingRow): string {
+  const e = escapeHtml;
+  const facts = state.allSettings.rows[row.key] ?? { value: row.default, from: { kind: 'builtIn' as const }, resettable: false };
+  const editable = !editingRepository(state) || (row.key.startsWith('harness.') && isProfiledSettingKey(row.key.slice('harness.'.length)));
+  const reset = facts.resettable && editable ? `<button class="link" data-setting-reset="${e(row.key)}">Reset</button>` : '';
+  return `<div class="context-setting setting-row" data-setting-row="${e(row.key)}">
+        <label class="notification-copy" for="setting-${row.key.replace(/\./g, '-')}"><span class="notification-name">${e(row.label)}</span><span class="hint">${e(row.hint)}</span><span class="hint setting-from">${e(`${formatRowValue(facts.value)} · from: ${valueFromText(facts.from, state.vocabulary)}`)}</span></label>
+        ${settingControl(row, facts.value)}${reset}
+      </div>`;
+}
+
+/** The rows of one group that are drawn from the table, as one region; the two profile pointers say where they are edited instead. */
+function rowsRegion(state: SettingsViewState, group: SettingGroupId): string {
+  const e = escapeHtml;
+  if (group === 'profile') {
+    const rows = rowsInGroup('profile').map((row) => row.control === 'pointer'
+      ? `<div class="context-setting setting-row" data-setting-row="${e(row.key)}"><div class="notification-copy"><span class="notification-name">${e(row.label)}</span><span class="hint">${e(row.hint)}</span></div></div>`
+      : '').join('');
+    return `<section class="section">${rows}</section>`;
+  }
+  const rows = genericRows(group).map((row) => genericRowHtml(state, row)).join('');
+  const section = `<section class="section">${rows}</section>`;
+  // Only the scope toggle in Review depth is a profiled key; every other generic row is for You only.
+  return group === 'review' ? section : youOnly(state, section);
 }
 
 /**
@@ -562,10 +691,23 @@ function storageRegion(state: SettingsViewState): string {
 export const SETTINGS_REGION_IDS = [
   'set-connection',
   'set-profile',
-  'set-notifications',
-  'set-agents',
-  'set-context',
+  // Inside the All settings section, in group order. `set-harness` is Review depth; the others
+  // are the regions of the group named in `GROUP_REGIONS`.
   'set-harness',
+  'set-rows-review',
+  'set-harness-timeouts',
+  'set-rows-timeouts',
+  'set-harness-budget',
+  'set-harness-recovery',
+  'set-context',
+  'set-rows-triage',
+  'set-notifications',
+  'set-rows-notifications',
+  'set-agents',
+  'set-rows-changesets',
+  'set-rows-connection',
+  'set-rows-debugging',
+  'set-rows-profile',
   'set-privacy',
   'set-json',
   'set-storage',
@@ -573,15 +715,56 @@ export const SETTINGS_REGION_IDS = [
 
 export type SettingsRegionId = (typeof SETTINGS_REGION_IDS)[number];
 
+/** The regions of each All settings group, in the order they sit under its heading. */
+export const GROUP_REGIONS = {
+  review: ['set-harness', 'set-rows-review'],
+  timeouts: ['set-harness-timeouts', 'set-rows-timeouts'],
+  budget: ['set-harness-budget'],
+  recovery: ['set-harness-recovery'],
+  context: ['set-context'],
+  triage: ['set-rows-triage'],
+  notifications: ['set-notifications', 'set-rows-notifications'],
+  agents: ['set-agents'],
+  changesets: ['set-rows-changesets'],
+  connection: ['set-rows-connection'],
+  debugging: ['set-rows-debugging'],
+  profile: ['set-rows-profile'],
+} as const satisfies Record<SettingGroupId, readonly SettingsRegionId[]>;
+
+/**
+ * The region that holds one setting's row, by what kind it is: `'set-harness'` for the number controls the
+ * screen already had, `'set-rows'` for the rows drawn from the table. Falls back to the preview, which is
+ * repainted with every write anyway.
+ */
+export function regionOfSetting(key: string, kind: 'set-harness' | 'set-rows'): SettingsRegionId {
+  const group = SETTING_ROWS.find((row) => row.key === key)?.group;
+  const regions: readonly SettingsRegionId[] = group === undefined ? [] : GROUP_REGIONS[group];
+  return regions.find((id) => id.startsWith(kind)) ?? 'set-json';
+}
+
+/** Every region inside the All settings section: a change of who is edited repaints all of them, since each row's controls and values follow it. */
+export const ALL_SETTINGS_REGION_IDS: readonly SettingsRegionId[] = SETTING_GROUPS.flatMap((group) => GROUP_REGIONS[group.id]);
+
 /** Every patchable region, from the same helpers the full page uses — one source of markup (issue #39). */
 export function renderSettingsRegions(state: SettingsViewState): Record<SettingsRegionId, string> {
   return {
     'set-connection': connectionRegion(state),
     'set-profile': profileRegion(state),
-    'set-notifications': notificationsRegion(state),
-    'set-agents': agentsRegion(state),
+    'set-harness': harnessRegion(state, 'review'),
+    'set-rows-review': rowsRegion(state, 'review'),
+    'set-harness-timeouts': harnessRegion(state, 'timeouts'),
+    'set-rows-timeouts': rowsRegion(state, 'timeouts'),
+    'set-harness-budget': harnessRegion(state, 'budget'),
+    'set-harness-recovery': harnessRegion(state, 'recovery'),
     'set-context': contextRegion(state),
-    'set-harness': harnessRegion(state),
+    'set-rows-triage': rowsRegion(state, 'triage'),
+    'set-notifications': notificationsRegion(state),
+    'set-rows-notifications': rowsRegion(state, 'notifications'),
+    'set-agents': agentsRegion(state),
+    'set-rows-changesets': rowsRegion(state, 'changesets'),
+    'set-rows-connection': rowsRegion(state, 'connection'),
+    'set-rows-debugging': rowsRegion(state, 'debugging'),
+    'set-rows-profile': rowsRegion(state, 'profile'),
     'set-privacy': privacyRegion(state),
     'set-json': jsonPreviewRegion(state),
     'set-storage': storageRegion(state),
@@ -660,6 +843,59 @@ const SCRIPT = `
     const button = ev.target.closest('[data-reset-key]');
     if (button) post({ type: 'resetProfiledSetting', key: button.dataset.resetKey });
   });
+  // The All settings rows drawn from the table: one delegated handler per control kind, each posting the
+  // same typed message. The host checks the key and the value against the table before it writes.
+  document.addEventListener('click', (ev) => {
+    const toggle = ev.target.closest('[data-setting-toggle]');
+    if (toggle) post({ type: 'setSetting', key: toggle.dataset.settingToggle, value: toggle.dataset.enabled !== 'true' });
+  });
+  document.addEventListener('click', (ev) => {
+    const option = ev.target.closest('[data-setting-option]');
+    if (option) post({ type: 'setSetting', key: option.dataset.settingOption, value: option.dataset.value });
+  });
+  document.addEventListener('click', (ev) => {
+    const button = ev.target.closest('[data-setting-reset]');
+    if (button) post({ type: 'resetSetting', key: button.dataset.settingReset });
+  });
+  document.addEventListener('change', (ev) => {
+    const input = ev.target.closest('[data-setting-number]');
+    if (!input) return;
+    const value = Number(input.value);
+    const min = input.min === '' ? -Infinity : Number(input.min);
+    const max = input.max === '' ? Infinity : Number(input.max);
+    if (input.value !== '' && Number.isFinite(value) && value >= min && value <= max) {
+      post({ type: 'setSetting', key: input.dataset.settingNumber, value });
+    }
+  });
+  document.addEventListener('change', (ev) => {
+    const input = ev.target.closest('[data-setting-text]');
+    if (input) post({ type: 'setSetting', key: input.dataset.settingText, value: input.value.trim() });
+  });
+  // The filter box above All settings: hides the rows whose name does not contain what is typed. It
+  // lives outside every patched region, and a region patch brings back unfiltered rows, so the
+  // observer applies it again after every patch. It only toggles a class (an attribute change, which
+  // the observer does not watch), so it cannot loop.
+  const applySettingsFilter = () => {
+    const box = document.getElementById('settings-search');
+    if (!box) return;
+    const query = box.value.trim().toLowerCase();
+    for (const row of document.querySelectorAll('#all-settings [data-setting-row]')) {
+      const named = row.querySelector('.notification-name, .cadence-label');
+      const label = (row.dataset.settingLabel || (named ? named.textContent : row.textContent) || '').toLowerCase();
+      row.classList.toggle('filtered-out', query !== '' && !label.includes(query));
+    }
+    for (const group of document.querySelectorAll('#all-settings .settings-group')) {
+      const shown = Array.from(group.querySelectorAll('[data-setting-row]')).some((row) => !row.classList.contains('filtered-out'));
+      group.classList.toggle('filtered-out', query !== '' && !shown);
+    }
+  };
+  document.addEventListener('input', (ev) => {
+    if (ev.target.closest('#settings-search')) applySettingsFilter();
+  });
+  new MutationObserver(() => {
+    const box = document.getElementById('settings-search');
+    if (box && box.value.trim() !== '') applySettingsFilter();
+  }).observe(document.body, { childList: true, subtree: true });
   on('open-json', 'openSettingsJson');
   on('add-location', 'addAgentLocation');
   on('clear-cache', 'clearCache');
@@ -674,9 +910,26 @@ export const SETTINGS_ROUTE: RouteAssets = { className: 'route-settings', css: C
 
 export function renderSettingsHtml(state: SettingsViewState, nonce: string): string {
   const regions = renderSettingsRegions(state);
+  const regionDiv = (id: SettingsRegionId): string => `<div id="${id}">${regions[id]}</div>`;
+  // The details element and the filter box are page shell, not regions: a patch replaces only the
+  // region containers inside, so whether the section is open and what was typed in the filter survive it.
+  const groups = SETTING_GROUPS.map((group) => `<div class="settings-group" data-group="${group.id}">
+      <h2 class="group-title">${escapeHtml(group.title)}<span class="group-count">${rowsInGroup(group.id).length}</span></h2>${group.note ? `<span class="subnote">${escapeHtml(group.note)}</span>` : ''}
+      ${GROUP_REGIONS[group.id].map(regionDiv).join('\n      ')}
+    </div>`).join('\n    ');
+  const beforeAll = SETTINGS_REGION_IDS.slice(0, SETTINGS_REGION_IDS.indexOf('set-profile') + 1);
+  const afterAll = SETTINGS_REGION_IDS.slice(SETTINGS_REGION_IDS.indexOf('set-privacy'));
   const body = `<main class="wrap">
     <h1>Settings</h1>
-    ${SETTINGS_REGION_IDS.map((id) => `<div id="${id}">${regions[id]}</div>`).join('\n    ')}
+    ${beforeAll.map(regionDiv).join('\n    ')}
+    <details id="all-settings" class="all-settings">
+      <summary>All settings (${SETTING_ROWS.length})</summary>
+      <div class="all-settings-body">
+        <input class="input" id="settings-search" type="search" placeholder="Filter settings by name" aria-label="Filter settings by name" autocomplete="off">
+        ${groups}
+      </div>
+    </details>
+    ${afterAll.map(regionDiv).join('\n    ')}
   </main>`;
   return renderPage({ title: 'Verdict: Settings', nonce, css: CSS, body, script: SCRIPT, breadcrumb: { current: 'Settings' }, routeClass: SETTINGS_ROUTE.className });
 }

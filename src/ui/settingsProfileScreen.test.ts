@@ -240,7 +240,9 @@ describe('Review profile region: who is being edited', () => {
     expect(done(id)).toEqual([{ type: 'verdict:done', clickId: id, ok: true }]);
     expect(panel.webview.html).toBe(htmlBefore);
     const patch = posted().filter((m) => m.type === 'verdict:regions').at(-1)!;
-    expect(Object.keys(patch.regions as object).sort()).toEqual(['set-json', 'set-profile']);
+    // The Review profile region and the preview, and every row of All settings, whose controls follow who is edited.
+    const { ALL_SETTINGS_REGION_IDS } = await import('./settingsHtml.js');
+    expect(Object.keys(patch.regions as object).sort()).toEqual([...ALL_SETTINGS_REGION_IDS, 'set-json', 'set-profile'].sort());
     expect(region('set-profile')).toContain(`Applies to ${APP} only`);
   });
 
@@ -539,5 +541,189 @@ describe('Agent folders write only the user\'s own list', () => {
     cfg.global.set('agentLocations', 'not a list');
     await click({ type: 'removeAgentLocation', label: '/x' });
     expect(cfg.updates).toEqual([]);
+  });
+});
+
+describe('All settings: the generic rows write and reset like the existing controls', () => {
+  it('a switch writes the user value (Global), the row repaints with where it is from, and the click is done', async () => {
+    await open(makeDeps());
+    const htmlBefore = panel.webview.html;
+    const id = await click({ type: 'setSetting', key: 'autoAdvance', value: false });
+    expect(cfg.updates).toEqual([{ key: 'autoAdvance', value: false, target: GLOBAL }]);
+    expect(done(id)).toEqual([{ type: 'verdict:done', clickId: id, ok: true }]);
+    expect(panel.webview.html).toBe(htmlBefore);
+    const patch = posted().filter((m) => m.type === 'verdict:regions').at(-1)!;
+    expect(Object.keys(patch.regions as object).sort()).toEqual(['set-json', 'set-rows-triage']);
+    expect(region('set-rows-triage')).toContain('off · from: you');
+    expect(region('set-rows-triage')).toContain('data-setting-reset="autoAdvance"');
+    expect(region('set-json')).toContain('codeVerdict.autoAdvance');
+  });
+
+  it('writes a number, a choice and a text value, each only inside what the table allows', async () => {
+    await open(makeDeps());
+    await click({ type: 'setSetting', key: 'notifications.pollIntervalSeconds', value: 120 });
+    await click({ type: 'setSetting', key: 'agentVoice', value: 'blunt' });
+    await click({ type: 'setSetting', key: 'changesets.trailer', value: 'Refs:' });
+    expect(cfg.updates).toEqual([
+      { key: 'notifications.pollIntervalSeconds', value: 120, target: GLOBAL },
+      { key: 'agentVoice', value: 'blunt', target: GLOBAL },
+      { key: 'changesets.trailer', value: 'Refs:', target: GLOBAL },
+    ]);
+  });
+
+  it('ignores a value outside the bounds, a choice not on offer, the wrong type, and a key the table does not edit, and still ends the click', async () => {
+    await open(makeDeps());
+    const ids = [
+      await click({ type: 'setSetting', key: 'notifications.pollIntervalSeconds', value: 5 }),
+      await click({ type: 'setSetting', key: 'agentVoice', value: 'loud' }),
+      await click({ type: 'setSetting', key: 'autoAdvance', value: 'yes' }),
+      await click({ type: 'setSetting', key: 'harness.maxModelTurnsPerAttempt', value: 9 }),
+      await click({ type: 'setSetting', key: 'profile', value: 'quick' }),
+      await click({ type: 'setSetting', key: 'repositories', value: {} }),
+      await click({ type: 'setSetting', key: 'nope', value: 1 }),
+    ];
+    expect(cfg.updates).toEqual([]);
+    for (const id of ids) expect(done(id)).toEqual([{ type: 'verdict:done', clickId: id, ok: true }]);
+  });
+
+  it('shows a folder\'s value as this folder\'s settings, and a user value as you', async () => {
+    cfg.global.set('agentRun.maxConcurrent', 2);
+    cfg.workspace.set('agentRun.maxConcurrent', 5);
+    cfg.global.set('autoAdvance', false);
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: 'you' });
+    expect(region('set-rows-timeouts')).toContain("5 · from: this folder's settings");
+    expect(region('set-rows-triage')).toContain('off · from: you');
+    expect(region('set-rows-triage')).toContain('terse · from: built-in');
+  });
+
+  it('Reset removes the folder\'s value when there is one, else the user\'s, else writes nothing', async () => {
+    cfg.global.set('agentRun.maxConcurrent', 2);
+    cfg.workspace.set('agentRun.maxConcurrent', 5);
+    cfg.global.set('autoAdvance', false);
+    await open(makeDeps());
+    await click({ type: 'resetSetting', key: 'agentRun.maxConcurrent' });
+    expect(cfg.updates).toEqual([{ key: 'agentRun.maxConcurrent', value: undefined, target: WORKSPACE }]);
+    cfg.updates.length = 0;
+    await click({ type: 'resetSetting', key: 'agentRun.maxConcurrent' });
+    expect(cfg.updates).toEqual([{ key: 'agentRun.maxConcurrent', value: undefined, target: GLOBAL }]);
+    cfg.updates.length = 0;
+    await click({ type: 'resetSetting', key: 'agentRun.maxConcurrent' });
+    await click({ type: 'resetSetting', key: 'agentVoice' });
+    await click({ type: 'resetSetting', key: 'profile' });
+    expect(cfg.updates).toEqual([]);
+  });
+
+  it('the scope switch, which had no control, writes the profiled key and Reset removes it', async () => {
+    await open(makeDeps());
+    await click({ type: 'setSetting', key: 'harness.scopeInvestigationToChangedFiles', value: true });
+    expect(cfg.updates).toEqual([{ key: 'harness.scopeInvestigationToChangedFiles', value: true, target: GLOBAL }]);
+    expect(region('set-rows-review')).toContain('on · from: you');
+    expect(region('set-profile')).toContain('Investigate only the changed files: on');
+    cfg.updates.length = 0;
+    await click({ type: 'resetSetting', key: 'harness.scopeInvestigationToChangedFiles' });
+    expect(cfg.updates).toEqual([{ key: 'harness.scopeInvestigationToChangedFiles', value: undefined, target: GLOBAL }]);
+  });
+});
+
+describe('All settings: the reserve pair warning, through the panel', () => {
+  async function budgetAfter(high: number, verification: number): Promise<string> {
+    cfg.global.set('harness.highRiskReservePercent', high);
+    cfg.global.set('harness.verificationReservePercent', verification);
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: 'you' });
+    return region('set-harness-budget');
+  }
+
+  it('over 100: both rows warn', async () => {
+    const html = await budgetAfter(60, 50);
+    expect(html.split('These add up to more than 100, so both fall back to 20 and 15.').length - 1).toBe(2);
+    expect(html).toContain('data-harness-number="highRiskReservePercent" type="number" min="0" max="100" step="1" value="60"');
+  });
+
+  it('exactly 100: no warning', async () => {
+    expect(await budgetAfter(60, 40)).not.toContain('more than 100');
+  });
+
+  it('under 100: no warning', async () => {
+    expect(await budgetAfter(20, 15)).not.toContain('more than 100');
+  });
+
+  it('changing one of them repaints the pair, so the warning follows the edit', async () => {
+    cfg.global.set('harness.highRiskReservePercent', 60);
+    cfg.global.set('harness.verificationReservePercent', 40);
+    await open(makeDeps());
+    await click({ type: 'setHarnessNumber', key: 'verificationReservePercent', value: 50 });
+    expect(region('set-harness-budget')).toContain('more than 100');
+    await click({ type: 'setHarnessNumber', key: 'verificationReservePercent', value: 10 });
+    expect(region('set-harness-budget')).not.toContain('more than 100');
+  });
+});
+
+describe('All settings: the layer being edited', () => {
+  it('choosing who to edit repaints every row of the section, and writes nothing', async () => {
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: APP });
+    expect(cfg.updates).toEqual([]);
+    const patch = posted().filter((m) => m.type === 'verdict:regions').at(-1)!;
+    const { ALL_SETTINGS_REGION_IDS } = await import('./settingsHtml.js');
+    expect(Object.keys(patch.regions as object).sort()).toEqual([...ALL_SETTINGS_REGION_IDS, 'set-json', 'set-profile'].sort());
+    expect(region('set-rows-triage')).toContain('Applies to you only');
+    expect(region('set-rows-triage')).toContain('<fieldset class="you-only" disabled>');
+    expect(region('set-rows-review')).not.toContain('<fieldset');
+  });
+
+  it('the seven profiled controls write the repository\'s entry, never Global, and leave other entries alone', async () => {
+    cfg.global.set('repositories', { [APP]: { profile: 'quick', note: 'mine' }, 'other.test/x/y': { profile: 'thorough' } });
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: APP });
+    await click({ type: 'setHarnessNumber', key: 'maxModelTurnsPerAttempt', value: 20 });
+    await click({ type: 'setHarnessMinRisk', value: 'high' });
+    await click({ type: 'setSetting', key: 'harness.scopeInvestigationToChangedFiles', value: true });
+    expect(cfg.updates.map((update) => update.key)).toEqual(['repositories', 'repositories', 'repositories']);
+    expect(cfg.updates.every((update) => update.target === GLOBAL)).toBe(true);
+    expect(cfg.updates.at(-1)!.value).toEqual({
+      [APP]: {
+        profile: 'quick',
+        note: 'mine',
+        'harness.maxModelTurnsPerAttempt': 20,
+        'harness.requireInspectionMinRisk': 'high',
+        'harness.scopeInvestigationToChangedFiles': true,
+      },
+      'other.test/x/y': { profile: 'thorough' },
+    });
+    expect(region('set-rows-review')).toContain('on · from: this repository');
+    expect(region('set-profile')).toContain('Model turns per attempt: 20');
+  });
+
+  it('refuses a value the profile chain would not accept, and every other setting, while a repository is edited', async () => {
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: APP });
+    cfg.updates.length = 0;
+    await click({ type: 'setHarnessNumber', key: 'maxModelTurnsPerAttempt', value: 0 });
+    await click({ type: 'setHarnessNumber', key: 'maxPromptKilobytesPerTurn', value: 100 });
+    await click({ type: 'setHarnessNumber', key: 'highRiskReservePercent', value: 10 });
+    await click({ type: 'setSetting', key: 'autoAdvance', value: false });
+    await click({ type: 'setSetting', key: 'agentRun.maxConcurrent', value: 1 });
+    await click({ type: 'resetSetting', key: 'autoAdvance' });
+    expect(cfg.updates).toEqual([]);
+  });
+
+  it('Reset on the scope row removes it from the repository\'s entry and drops an entry left empty', async () => {
+    cfg.global.set('repositories', { [APP]: { 'harness.scopeInvestigationToChangedFiles': true } });
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: APP });
+    expect(region('set-rows-review')).toContain('data-setting-reset="harness.scopeInvestigationToChangedFiles"');
+    await click({ type: 'resetSetting', key: 'harness.scopeInvestigationToChangedFiles' });
+    expect(cfg.updates).toEqual([{ key: 'repositories', value: undefined, target: GLOBAL }]);
+  });
+
+  it('the Review depth controls show the value in force for the repository, not for You', async () => {
+    cfg.global.set('repositories', { [APP]: { 'harness.maxModelTurnsPerAttempt': 20 } });
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: APP });
+    expect(region('set-harness')).toContain('data-harness-number="maxModelTurnsPerAttempt" type="number" min="1" step="1" value="20"');
+    await click({ type: 'setEditingLayer', layer: 'you' });
+    expect(region('set-harness')).toContain('data-harness-number="maxModelTurnsPerAttempt" type="number" min="1" step="1" value="64"');
   });
 });

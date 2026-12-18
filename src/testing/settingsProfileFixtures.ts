@@ -10,11 +10,12 @@ import {
   type KeyLayerValues,
   type ProfiledSettingKey,
 } from '../domain/settingsProfiles';
-import type { PreviewState, ProfileRegionState } from '../ui/settingsHtml';
+import type { AllSettingsState, PreviewState, ProfileRegionState } from '../ui/settingsHtml';
 
-export function plainProfileState(): { profile: ProfileRegionState; preview: PreviewState } {
+export function plainProfileState(): { profile: ProfileRegionState; preview: PreviewState; allSettings: AllSettingsState } {
   const keys = {} as Record<ProfiledSettingKey, KeyLayerValues>;
   for (const key of PROFILED_SETTING_KEYS) keys[key] = { builtIn: undefined, global: undefined, workspace: undefined };
   const view = profileScreenView({ youProfile: undefined, keys: keys as KeyLayerMap, repositories: new Map() }, { kind: 'you' });
-  return { profile: { view, repositories: [] }, preview: { values: {}, of: 'you' } };
+  // No facts: every All settings row shows its declared default, from built-in.
+  return { profile: { view, repositories: [] }, preview: { values: {}, of: 'you' }, allSettings: { rows: {} } };
 }

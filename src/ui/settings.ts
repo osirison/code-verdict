@@ -8,17 +8,21 @@ import { NOTIFICATION_EVENTS } from '../domain/notifications';
 import { discoverAgents } from '../app/agentDefinitions';
 import { agentSearchRoots } from './agentLocations';
 import {
+  ALL_SETTINGS_REGION_IDS,
   formatConnectionStatus,
   formatProfiledValue,
   profiledKeyLabel,
+  regionOfSetting,
   renderSettingsHtml,
   renderSettingsRegions,
   SETTINGS_REGION_IDS,
   type AgentLocationView,
+  type RowFacts,
   type SettingsMessage,
   type SettingsRegionId,
   type SettingsViewState,
 } from './settingsHtml';
+import { genericRow, genericRows, isAcceptableRowValue } from './allSettings';
 import { AppSurface, type AppRoute } from './appSurface';
 import { getProvider } from '../platform/registry';
 import { cap } from './vocab';
@@ -36,12 +40,15 @@ import {
 } from './harnessPolicyOptions';
 import { readNotificationPrefs } from './notifier';
 import {
+  PROFILED_SETTING_KEYS,
   PROFILE_LABELS,
   conflictingChanges,
   editRepositories,
   isProfileName,
   isProfiledSettingKey,
+  isUsableProfiledValue,
   profileScreenView,
+  profiledSettingInForce,
   profileValues,
   rawRepositoryName,
   type EditedLayer,
@@ -80,9 +87,19 @@ const HARNESS_NUMBER_SETTING_KEYS = new Set(HARNESS_POLICY_SETTINGS.map((mapping
 
 /**
  * A change to a profiled key, a profile or a repository's entry changes what the Review profile region, the
- * old Harness region (which shows the value in force) and the preview each show.
+ * Review depth region (which shows the value in force) and the preview each show. The scope switch has
+ * its own row, so it, and a profile switch (which may change it), repaint that row too.
  */
-const PROFILE_REPAINT = ['set-profile', 'set-harness', 'set-json'] as const;
+function profileRepaint(key?: ProfiledSettingKey): SettingsRegionId[] {
+  const rows: SettingsRegionId[] = key === undefined || key === 'scopeInvestigationToChangedFiles' ? ['set-rows-review'] : [];
+  return ['set-profile', 'set-harness', ...rows, 'set-json'];
+}
+
+/** The profiled keys that are numbers, which the Review depth controls and the harness view share. */
+const PROFILED_NUMBER_KEYS = PROFILED_SETTING_KEYS.filter(
+  (key): key is Exclude<ProfiledSettingKey, 'requireInspectionMinRisk' | 'scopeInvestigationToChangedFiles'> =>
+    key !== 'requireInspectionMinRisk' && key !== 'scopeInvestigationToChangedFiles',
+);
 
 /** The value the edited layer has set for a key, as typed: the workspace one in force for You, else the user's, or the repository's. */
 function ownValue(input: ProfileScreenInput, layer: EditedLayer, key: ProfiledSettingKey): unknown {
@@ -269,6 +286,35 @@ export class SettingsPanel {
     return { pod, input, layer: resolveEditedLayer(this.editing, pod, input) };
   }
 
+  /**
+   * What each generic All settings row shows: the value in force and who set it. A profiled key follows the
+   * chain at the layer being edited; any other is the folder's value, else yours, else the declared default
+   * (it is not a repository setting, so the layer never changes it). A value that is not one the control
+   * accepts is shown as the default and is still Reset-able, so a hand-typed bad value can be cleared.
+   */
+  private allSettingRows(input: ProfileScreenInput, layer: EditedLayer): Record<string, RowFacts> {
+    const config = vscode.workspace.getConfiguration('codeVerdict');
+    const rows: Record<string, RowFacts> = {};
+    for (const row of genericRows()) {
+      const profiledKey = row.key.startsWith('harness.') ? row.key.slice('harness.'.length) : undefined;
+      if (profiledKey !== undefined && isProfiledSettingKey(profiledKey)) {
+        rows[row.key] = profiledSettingInForce(input, layer, profiledKey);
+        continue;
+      }
+      const inspected = config.inspect<unknown>(row.key);
+      const own = inspected?.workspaceValue !== undefined ? inspected.workspaceValue : inspected?.globalValue;
+      const from = inspected?.workspaceValue !== undefined ? ('workspace' as const) : ('you' as const);
+      rows[row.key] = isAcceptableRowValue(row, own)
+        ? { value: own, from: { kind: from }, resettable: true }
+        : {
+          value: isAcceptableRowValue(row, inspected?.defaultValue) ? inspected?.defaultValue : row.default,
+          from: { kind: 'builtIn' },
+          resettable: own !== undefined,
+        };
+    }
+    return rows;
+  }
+
   private buildState(pod: Pod): SettingsViewState {
     const vocabulary = getProvider(pod.providerId).vocabulary;
     const profileInput = readProfileInput();
@@ -280,6 +326,19 @@ export class SettingsPanel {
     // is what decides that. Reading the keys here as well is how a panel
     // comes to render a mode or a cadence the notifier is not using.
     const prefs = readNotificationPrefs();
+    const harness: SettingsViewState['harness'] = {
+      ...harnessPolicyToSettingValues(readHarnessPolicy()),
+      requireInspectionMinRisk: readRequireInspectionMinRisk(),
+    };
+    // Editing one repository: the Review depth controls show what that repository gets, not what You get.
+    if (layer.kind === 'repository') {
+      for (const key of PROFILED_NUMBER_KEYS) {
+        const value = profiledSettingInForce(profileInput, layer, key).value;
+        if (typeof value === 'number') harness[key] = value;
+      }
+      const risk = profiledSettingInForce(profileInput, layer, 'requireInspectionMinRisk').value;
+      if (isRiskLevel(risk)) harness.requireInspectionMinRisk = risk;
+    }
     return {
       vocabulary,
       instanceUrl: pod.instanceUrl,
@@ -293,11 +352,9 @@ export class SettingsPanel {
         ...contextSources,
         usageEnabled: readContextUsageEnabled(),
       },
-      harness: {
-        ...harnessPolicyToSettingValues(readHarnessPolicy()),
-        requireInspectionMinRisk: readRequireInspectionMinRisk(),
-      },
+      harness,
       profile: { view: profileScreenView(profileInput, layer), repositories: repositoryOptions(pod) },
+      allSettings: { rows: this.allSettingRows(profileInput, layer) },
       preview: { values: readPreview(layer), of: layer.kind === 'you' ? 'you' : 'repository' },
       agentLocations: this.agentLocations,
       agentsScanning: this.agentsScanning,
@@ -419,16 +476,34 @@ export class SettingsPanel {
         // `normalizeHarnessPolicy` (`../domain/harnessPolicy.ts`) is the actual safety net,
         // applied wherever `readHarnessPolicy` is read, regardless of what lands in settings.json.
         if (!HARNESS_NUMBER_SETTING_KEYS.has(message.key) || !Number.isFinite(message.value)) return;
-        await config.update(`harness.${message.key}`, message.value, vscode.ConfigurationTarget.Global);
-        this.paint(PROFILE_REPAINT);
+        const profiled = isProfiledSettingKey(message.key);
+        if (this.editedRepository() !== undefined) {
+          // A repository holds only the seven profiled keys; any other number is You's.
+          if (!profiled || !(await this.writeRepositoryValue(message.key, message.value))) return;
+        } else {
+          await config.update(`harness.${message.key}`, message.value, vscode.ConfigurationTarget.Global);
+        }
+        // A profiled number also changes the Review profile region; any other repaints its own group
+        // (the reserve pair's warning, for one, follows an edit of either percent).
+        this.paint(profiled ? profileRepaint(message.key as ProfiledSettingKey) : [regionOfSetting(`harness.${message.key}`, 'set-harness'), 'set-json']);
         return;
       }
       case 'setHarnessMinRisk': {
         if (!isRiskLevel(message.value)) return;
-        await config.update('harness.requireInspectionMinRisk', message.value, vscode.ConfigurationTarget.Global);
-        this.paint(PROFILE_REPAINT);
+        if (this.editedRepository() !== undefined) {
+          if (!(await this.writeRepositoryValue('requireInspectionMinRisk', message.value))) return;
+        } else {
+          await config.update('harness.requireInspectionMinRisk', message.value, vscode.ConfigurationTarget.Global);
+        }
+        this.paint(profileRepaint('requireInspectionMinRisk'));
         return;
       }
+      case 'setSetting':
+        await this.setSetting(config, message.key, message.value);
+        return;
+      case 'resetSetting':
+        await this.resetSetting(config, message.key);
+        return;
       case 'setEditingLayer': {
         // Choosing who to edit writes nothing. A layer that is not You or one this pod or the
         // settings know of falls back to You, so a forged message cannot point the writes elsewhere.
@@ -436,7 +511,8 @@ export class SettingsPanel {
         if (!context || typeof message.layer !== 'string') return;
         const layer = resolveEditedLayer(message.layer, context.pod, context.input);
         this.editing = layer.kind === 'you' ? 'you' : layer.key;
-        this.paint(['set-profile', 'set-json']);
+        // Every row of All settings follows the layer: which controls are live, and the value in force.
+        this.paint(['set-profile', 'set-json', ...ALL_SETTINGS_REGION_IDS]);
         return;
       }
       case 'setProfile':
@@ -503,7 +579,73 @@ export class SettingsPanel {
         vscode.ConfigurationTarget.Global,
       );
     }
-    this.paint(PROFILE_REPAINT);
+    this.paint(profileRepaint());
+  }
+
+  /** The repository the Review profile region is editing, or `undefined` when it is editing You (or has no pod). */
+  private editedRepository(): string | undefined {
+    const layer = this.layerContext()?.layer;
+    return layer?.kind === 'repository' ? layer.key : undefined;
+  }
+
+  /**
+   * Sets one profiled key in the edited repository's entry, through the same helper Reset and the profile
+   * switch use. Returns whether anything was written: a key that is not profiled, or a value the profile
+   * chain would not accept, is refused.
+   */
+  private async writeRepositoryValue(key: string, value: unknown): Promise<boolean> {
+    const repository = this.editedRepository();
+    if (repository === undefined || !isProfiledSettingKey(key) || !isUsableProfiledValue(key, value)) return false;
+    await vscode.workspace.getConfiguration('codeVerdict').update(
+      'repositories',
+      editRepositories(readRawRepositories(), repository, { setValues: { [key]: value } }),
+      vscode.ConfigurationTarget.Global,
+    );
+    return true;
+  }
+
+  /**
+   * A row of All settings that has no control elsewhere. `key` and `value` come off a webview message, so both
+   * are checked against the table first: a key the table does not edit, or a value outside its kind and
+   * bounds, writes nothing. While a repository is edited only the profiled key (the scope switch) is written,
+   * into that repository's entry; every other row is You's and is refused.
+   */
+  private async setSetting(config: vscode.WorkspaceConfiguration, key: unknown, value: unknown): Promise<void> {
+    if (typeof key !== 'string') return;
+    const row = genericRow(key);
+    if (!row || !isAcceptableRowValue(row, value)) return;
+    const profiledKey = key.startsWith('harness.') ? key.slice('harness.'.length) : undefined;
+    const profiled = profiledKey !== undefined && isProfiledSettingKey(profiledKey);
+    if (this.editedRepository() !== undefined) {
+      if (!profiled || !(await this.writeRepositoryValue(profiledKey, value))) return;
+    } else {
+      await config.update(key, value, vscode.ConfigurationTarget.Global);
+    }
+    this.paint(profiled ? ['set-profile', regionOfSetting(key, 'set-rows'), 'set-json'] : [regionOfSetting(key, 'set-rows'), 'set-json']);
+  }
+
+  /** Reset for an All settings row: a profiled key goes through the Changed list's own Reset, any other is You's. */
+  private async resetSetting(config: vscode.WorkspaceConfiguration, key: unknown): Promise<void> {
+    if (typeof key !== 'string' || !genericRow(key)) return;
+    if (key.startsWith('harness.') && isProfiledSettingKey(key.slice('harness.'.length))) {
+      await this.resetProfiledSetting(config, key.slice('harness.'.length));
+      return;
+    }
+    if (this.editedRepository() !== undefined) return;
+    if (await this.removeAtYou(config, key)) this.paint([regionOfSetting(key, 'set-rows'), 'set-json']);
+  }
+
+  /** Removes the value You has for a setting: the folder's if one is set (it is the one in force), otherwise the user's. */
+  private async removeAtYou(config: vscode.WorkspaceConfiguration, fullKey: string): Promise<boolean> {
+    const inspected = config.inspect<unknown>(fullKey);
+    if (inspected?.workspaceValue !== undefined) {
+      await config.update(fullKey, undefined, vscode.ConfigurationTarget.Workspace);
+    } else if (inspected?.globalValue !== undefined) {
+      await config.update(fullKey, undefined, vscode.ConfigurationTarget.Global);
+    } else {
+      return false;
+    }
+    return true;
   }
 
   /** Removes the user's own value of one profiled key from every scope that holds one: Global, and the open folder's settings. */
@@ -524,14 +666,7 @@ export class SettingsPanel {
     const context = this.layerContext();
     if (!context) return;
     if (context.layer.kind === 'you') {
-      const inspected = config.inspect<unknown>(`harness.${key}`);
-      if (inspected?.workspaceValue !== undefined) {
-        await config.update(`harness.${key}`, undefined, vscode.ConfigurationTarget.Workspace);
-      } else if (inspected?.globalValue !== undefined) {
-        await config.update(`harness.${key}`, undefined, vscode.ConfigurationTarget.Global);
-      } else {
-        return;
-      }
+      if (!(await this.removeAtYou(config, `harness.${key}`))) return;
     } else {
       const raw = readRawRepositories();
       const name = rawRepositoryName(raw, context.layer.key);
@@ -543,7 +678,7 @@ export class SettingsPanel {
         vscode.ConfigurationTarget.Global,
       );
     }
-    this.paint(PROFILE_REPAINT);
+    this.paint(profileRepaint(key));
   }
 
   /**

@@ -22,6 +22,7 @@ import type { ScmProvider } from '../platform/provider';
 import { clearProviders, registerProvider } from '../platform/registry';
 import { GITHUB_VOCABULARY } from '../testing/specFixtures';
 import type { SettingsPanelDeps } from './settings';
+import { SETTINGS_REGION_IDS } from './settingsHtml';
 
 // ---- vscode and module mocks ---------------------------------------------------
 
@@ -373,9 +374,7 @@ describe('SettingsPanel — the connection test and the agent scan run only on o
     // Every region, not just connection/agents — re-test is also the only
     // remaining path that picks up a config edit made outside this page
     // while it was already open (see `testLiveState`'s comment).
-    expect(Object.keys(posted.regions).sort()).toEqual(
-      ['set-agents', 'set-connection', 'set-context', 'set-harness', 'set-json', 'set-notifications', 'set-privacy', 'set-profile', 'set-storage'].sort(),
-    );
+    expect(Object.keys(posted.regions).sort()).toEqual([...SETTINGS_REGION_IDS].sort());
     expect(posted.regions['set-connection']).toContain('connection failed');
   });
 

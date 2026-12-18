@@ -317,8 +317,13 @@ describe('the first-paint size bound (task 8.7)', () => {
    * Paid once per panel lifetime, like the rest of the shell.
    * Every screen the next builder adds to the table grows the JSON by a few
    * dozen characters; the ~5% margin (7,300) is restored for that.
+   *
+   * Raised to 150,000 by the All settings section (C74): the settings route's own script and CSS
+   * ride in the shell, and the section adds the generic row controls' handlers, the filter box and
+   * the observer that re-applies it after a patch (about 3,000 characters of script) and the
+   * section's CSS (about 1,000). 142,865 after, so the ~5% margin (7,100) is restored.
    */
-  const BUDGET_CHARS = 141_000;
+  const BUDGET_CHARS = 150_000;
 
   it(`the shell document stays under ${BUDGET_CHARS} characters`, () => {
     const doc = renderShellDocument({
