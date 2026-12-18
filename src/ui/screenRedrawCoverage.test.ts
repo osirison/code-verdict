@@ -419,6 +419,40 @@ describe('every screen redraws in place on a state change, never a rebuild', () 
     expect(Object.keys(lastPosted().regions ?? {}).length).toBeGreaterThan(0);
   });
 
+  // The Review profile region (C74): each of its controls patches in place, never a new document.
+  it('settings: choosing who the Review profile region edits patches it and the preview without a new document', async () => {
+    const { SettingsPanel } = await import('./settings.js');
+    const podStore = podStoreFor(pod());
+    await SettingsPanel.show({ podStore, secrets, objectCache: () => { throw new Error('never clears the cache'); } });
+    await flush();
+    handlers.message?.({ type: 'verdictReady' });
+    const htmlBefore = panel.webview.html;
+    panel.webview.postMessage.mockClear();
+
+    handlers.message?.({ type: 'setEditingLayer', layer: 'github.example/acme/repo' });
+    await flush();
+
+    expectInPlacePatch(htmlBefore);
+    expect(Object.keys(lastPosted().regions ?? {}).sort()).toEqual(['set-json', 'set-profile']);
+    expect(lastPosted().regions!['set-profile']).toContain('Applies to github.example/acme/repo only');
+  });
+
+  it('settings: choosing a profile patches the profile, harness and preview regions without a new document', async () => {
+    const { SettingsPanel } = await import('./settings.js');
+    const podStore = podStoreFor(pod());
+    await SettingsPanel.show({ podStore, secrets, objectCache: () => { throw new Error('never clears the cache'); } });
+    await flush();
+    handlers.message?.({ type: 'verdictReady' });
+    const htmlBefore = panel.webview.html;
+    panel.webview.postMessage.mockClear();
+
+    handlers.message?.({ type: 'setProfile', profile: 'quick' });
+    await flush();
+
+    expectInPlacePatch(htmlBefore);
+    expect(Object.keys(lastPosted().regions ?? {}).sort()).toEqual(['set-harness', 'set-json', 'set-profile']);
+  });
+
   it('tuning: a repaint (pod switch, or a review landing) patches tune-body without a new document', async () => {
     const { TuningPanel } = await import('./tuning.js');
     const activePod = pod();

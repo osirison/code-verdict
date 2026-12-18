@@ -13,6 +13,7 @@ import { renderDashboardHtml, type DashboardViewState } from './dashboardHtml';
 import { renderPostedReviewsHtml, type PostedViewState } from './postedReviewsHtml';
 import { renderSettingsHtml, type SettingsViewState } from './settingsHtml';
 import { GITHUB_VOCABULARY, GITLAB_VOCABULARY } from '../testing/specFixtures';
+import { plainProfileState } from '../testing/settingsProfileFixtures';
 
 const dashboardState: DashboardViewState = {
   vocabulary: GITLAB_VOCABULARY,
@@ -68,6 +69,7 @@ const settingsState: SettingsViewState = {
   notifications: [{ key: 'reviewReplies', label: 'Replies to your reviews', hint: 'Author replied', mode: 'Badge' }],
   agentLocations: [],
   cache: { busy: false },
+  ...plainProfileState(),
 };
 
 /** A route's content re-hosted in the shell, the way AppSurface does it. */

@@ -4,10 +4,34 @@ import {
   type DigestCadence,
   type NotificationMode,
 } from '../domain/notifications';
+import {
+  PROFILE_LABELS,
+  type ChangeFrom,
+  type ChangedRow,
+  type HiddenValue,
+  type ProfileName,
+  type ProfileScreenView,
+  type ProfiledSettingKey,
+  type ResetSource,
+} from '../domain/settingsProfiles';
 import { escapeHtml, renderPage, type RouteAssets } from './theme';
-import { stageText, type Vocabulary } from './vocab';
+import { cap, stageText, type Vocabulary } from './vocab';
 
 export type { DigestCadence, NotificationMode };
+
+/** The Review profile region: what the edited layer shows, and the repositories that can be picked to edit. */
+export interface ProfileRegionState {
+  view: ProfileScreenView;
+  /** The pod's repositories, each with the key its settings are stored under. Empty when the pod lists none. */
+  repositories: ReadonlyArray<{ key: string; label: string }>;
+}
+
+/** The settings.json preview: only values the user set, for the layer being edited. */
+export interface PreviewState {
+  values: Record<string, unknown>;
+  /** Whether `values` is the user's own settings or one repository's entry; the hint says which. */
+  of: 'you' | 'repository';
+}
 
 export interface NotificationSettingView {
   key: string;
@@ -65,6 +89,8 @@ export interface SettingsViewState {
   digestCadence: DigestCadence;
   context: ContextSettingsView;
   harness: HarnessSettingsView;
+  profile: ProfileRegionState;
+  preview: PreviewState;
   notifications: NotificationSettingView[];
   /** Where `*.agent.md` definitions are searched, and what each one yielded. */
   agentLocations: AgentLocationView[];
@@ -122,6 +148,12 @@ export type SettingsMessage =
   }
   | { type: 'setHarnessNumber'; key: HarnessNumberKey; value: number }
   | { type: 'setHarnessMinRisk'; value: HarnessSettingsView['requireInspectionMinRisk'] }
+  /** Which layer the Review profile region edits: `'you'`, or a repository's key. Writes nothing. */
+  | { type: 'setEditingLayer'; layer: string }
+  /** The profile for the layer being edited; `'none'` (a repository only) removes the repository's own. */
+  | { type: 'setProfile'; profile: ProfileName | 'none' }
+  /** Removes the single change of one profiled key at the layer being edited; the host decides which scope from what is set. */
+  | { type: 'resetProfiledSetting'; key: ProfiledSettingKey }
   | { type: 'addAgentLocation' }
   | { type: 'removeAgentLocation'; label: string }
   | { type: 'openSettingsJson' }
@@ -167,6 +199,12 @@ h1 { color: var(--fg-max); font-size: 19px; font-weight: 600; line-height: 1.25;
 .context-toggles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 18px; padding-top: 4px; }
 .context-toggle { align-items: flex-start; }
 .context-toggle-copy { display: flex; flex-direction: column; gap: 3px; }
+.profile-choices { display: flex; flex-direction: column; gap: 6px; }
+.profile-choice { display: flex; flex-direction: column; gap: 3px; text-align: left; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--fg); cursor: pointer; padding: 9px 12px; font: 12px/1.3 var(--font-ui); }
+.profile-choice.active { border-color: var(--accent); background: var(--bg3); }
+.profile-from { color: var(--accent); font-size: 10.5px; font-weight: 500; margin-left: 6px; }
+.profile-hidden { color: var(--fg-dim); }
+.profile-change .link { flex: none; text-align: right; }
 pre { margin: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--code); padding: 13px 15px; color: var(--fg); font: 12px/1.75 var(--font-mono); overflow-x: auto; }
 `;
 
@@ -183,6 +221,108 @@ function connectionRegion(state: SettingsViewState): string {
       <div class="connection-copy"><span class="instance">${e(state.instanceUrl)}</span><span class="status ${state.connected ? 'ok' : ''}">${e(state.connectionStatus)}</span></div>
       <div class="connection-actions"><span class="masked">${state.hasToken ? '••••••••' : 'no token'}</span><button class="btn" id="test-connection">Test connection</button><button class="btn" id="rotate-token">Rotate token</button></div>
     </div></section>`;
+}
+
+export function profiledKeyLabel(key: ProfiledSettingKey): string {
+  if (key === 'requireInspectionMinRisk') return 'Inspection required from';
+  if (key === 'scopeInvestigationToChangedFiles') return 'Investigate only the changed files';
+  return HARNESS_NUMBER_FIELDS.find((field) => field.key === key)?.label ?? key;
+}
+
+export function formatProfiledValue(key: ProfiledSettingKey, value: unknown): string {
+  if (key === 'scopeInvestigationToChangedFiles' && typeof value === 'boolean') return value ? 'on' : 'off';
+  return typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value));
+}
+
+/** "from: ..." for a value, in the provider's word for a repository. */
+function fromText(from: ChangeFrom | 'builtIn', vocabulary: Vocabulary): string {
+  switch (from) {
+    case 'builtIn':
+      return 'built-in';
+    case 'you':
+      return 'you';
+    case 'workspace':
+      return "this folder's settings";
+    case 'repository':
+      return `this ${vocabulary.repoNoun}`;
+  }
+}
+
+function sourceName(source: ResetSource): string {
+  return source === 'you' ? 'your own setting' : PROFILE_LABELS[source];
+}
+
+function changedRowHtml(row: ChangedRow, vocabulary: Vocabulary): string {
+  const e = escapeHtml;
+  const notes = [
+    `from: ${fromText(row.from, vocabulary)}`,
+    ...(row.sameAs !== undefined ? [`same as ${sourceName(row.sameAs)}`] : []),
+    ...(row.usable ? [] : ['not usable, so it is ignored']),
+  ];
+  return `<div class="context-setting profile-change">
+        <div class="notification-copy"><span class="notification-name">${e(profiledKeyLabel(row.key))}: ${e(formatProfiledValue(row.key, row.value))}</span><span class="hint">${e(notes.join(' · '))}</span></div>
+        <button class="link" data-reset-key="${e(row.key)}">${e(`Reset to ${sourceName(row.resetTo.source)}: ${formatProfiledValue(row.key, row.resetTo.value)}`)}</button>
+      </div>`;
+}
+
+function hiddenNote(hidden: HiddenValue): string {
+  const where = hidden.repository !== undefined ? ` for ${hidden.repository}` : '';
+  const because = hidden.by === 'workspace'
+    ? `this folder's settings set ${formatProfiledValue(hidden.key, hidden.theirs)}`
+    : hidden.by === 'profile' && hidden.byName
+      ? `its ${PROFILE_LABELS[hidden.byName]} sets ${formatProfiledValue(hidden.key, hidden.theirs)}`
+      : `its own setting is ${formatProfiledValue(hidden.key, hidden.theirs)}`;
+  return `your ${formatProfiledValue(hidden.key, hidden.yours)} is not used in ${profiledKeyLabel(hidden.key)}${where}: ${because}`;
+}
+
+/**
+ * The Review profile region (C74): which layer is being edited, the three profiles with the one in
+ * force marked, and the single changes that layer has with a Reset for each. Every control posts a
+ * message and the host patches this region (and the preview) in place; nothing here writes a setting
+ * by itself, and choosing who to edit writes nothing at all.
+ */
+function profileRegion(state: SettingsViewState): string {
+  const e = escapeHtml;
+  const { view, repositories } = state.profile;
+  const vocabulary = state.vocabulary;
+  const editingKey = view.editing.kind === 'repository' ? view.editing.key : undefined;
+  const listed = repositories.some((option) => option.key === editingKey);
+  const layerChips = [
+    `<button class="chip compact ${editingKey === undefined ? 'active' : ''}" data-edit-layer="you">You (all ${e(vocabulary.repoNounPlural)})</button>`,
+    ...repositories.map((option) => `<button class="chip compact ${option.key === editingKey ? 'active' : ''}" data-edit-layer="${e(option.key)}">${e(option.label)}</button>`),
+    // A repository that has an entry but is not in this pod's list is still the one being edited.
+    ...(editingKey !== undefined && !listed ? [`<button class="chip compact active" data-edit-layer="${e(editingKey)}">${e(editingKey)}</button>`] : []),
+    ...(repositories.length === 0 && editingKey === undefined
+      ? [`<button class="chip compact" disabled>One ${e(vocabulary.repoNoun)}</button><span class="subnote">This pod has no ${e(vocabulary.repoNounPlural)} listed, so there is no ${e(vocabulary.repoNoun)} to pick.</span>`]
+      : []),
+  ].join('');
+  const scopeNote = editingKey === undefined
+    ? `Applies to every ${e(vocabulary.repoNoun)} you review, unless a ${e(vocabulary.repoNoun)} has its own settings.`
+    : `Applies to ${e(editingKey)} only. It beats your own profile and your own changes there.`;
+  const forceFrom = fromText(view.inForce.from, vocabulary);
+  const choices = view.choices.map((choice) => `<button class="profile-choice ${choice.active ? 'active' : ''}" data-profile="${choice.name}" aria-pressed="${choice.active}">
+        <span class="notification-name">${e(choice.label)}${choice.active ? ` <span class="profile-from">from: ${e(forceFrom)}</span>` : ''}</span><span class="hint">${e(choice.description)}</span></button>`).join('');
+  const none = view.offerNone
+    ? `<button class="profile-choice ${view.noneActive ? 'active' : ''}" data-profile="none" aria-pressed="${view.noneActive}">
+        <span class="notification-name">None: use your own${view.noneActive ? ` <span class="profile-from">from: ${e(forceFrom)}</span>` : ''}</span><span class="hint">This ${e(vocabulary.repoNoun)} follows your profile (${e(PROFILE_LABELS[view.yours.name])}, from: ${e(fromText(view.yours.from, vocabulary))}) and your own changes.</span></button>`
+    : '';
+  const changes = view.changes.length > 0
+    ? view.changes.map((row) => changedRowHtml(row, vocabulary)).join('')
+    : `<span class="subnote">Nothing changed here: every value comes from ${e(PROFILE_LABELS[view.inForce.name])}.</span>`;
+  const hidden = view.hidden.map((note) => `<span class="subnote profile-hidden">${e(hiddenNote(note))}</span>`).join('');
+  const others = view.repositoriesWithSettings.length > 0
+    ? `<div class="cadence"><span class="cadence-label">${e(cap(vocabulary.repoNounPlural))} with their own settings</span>${view.repositoriesWithSettings.map((key) => `<button class="link" data-edit-layer="${e(key)}">${e(key)}</button>`).join('')}</div>`
+    : '';
+  return `<section class="section"><div class="label">Review profile</div>
+      <p class="subnote">How much a review reads before it reports. A profile sets seven review limits at once; a setting you change yourself still beats it.</p>
+      <div class="cadence"><span class="cadence-label">Editing:</span>${layerChips}</div>
+      <span class="subnote">${scopeNote}</span>
+      <div class="profile-choices">${choices}${none}</div>
+      <div class="label">Changed here</div>
+      ${changes}
+      ${hidden}
+      ${others}
+    </section>`;
 }
 
 function notificationsRegion(state: SettingsViewState): string {
@@ -387,44 +527,28 @@ function privacyRegion(state: SettingsViewState): string {
     </section>`;
 }
 
-/** Derived from notifications/quietMode/digestCadence — every case that changes one of those patches this region alongside its own. */
+/**
+ * What settings.json holds for the layer being edited, as the host read it: the values you set in your
+ * own user settings, or one repository's entry. A value you never set is not listed, so the preview
+ * cannot show a default as if you had typed it. Every control that writes a setting patches this
+ * region alongside its own.
+ */
 function jsonPreviewRegion(state: SettingsViewState): string {
-  const preview = JSON.stringify({
-    'codeVerdict.notifications': Object.fromEntries(state.notifications.map((setting) => [setting.key, setting.mode])),
-    'codeVerdict.notifications.quietMode': state.quietMode,
-    'codeVerdict.notifications.digestCadence': state.digestCadence,
-    'codeVerdict.context.sectionBudget': state.context.sectionBudget,
-    'codeVerdict.context.totalBudget': state.context.totalBudget,
-    'codeVerdict.context.maxLinkedItems': state.context.maxLinkedItems,
-    'codeVerdict.context.includeTitle': state.context.includeTitle,
-    'codeVerdict.context.includeDescription': state.context.includeDescription,
-    'codeVerdict.context.includeLinkedItems': state.context.includeLinkedItems,
-    'codeVerdict.contextUsage.enabled': state.context.usageEnabled,
-    'codeVerdict.harness.maxElapsedSecondsPerAttempt': state.harness.maxElapsedSecondsPerAttempt,
-    'codeVerdict.harness.maxModelTurnsPerAttempt': state.harness.maxModelTurnsPerAttempt,
-    'codeVerdict.harness.maxToolRequestsPerAttempt': state.harness.maxToolRequestsPerAttempt,
-    'codeVerdict.harness.maxPromptKilobytesPerTurn': state.harness.maxPromptKilobytesPerTurn,
-    'codeVerdict.harness.maxEvidenceMegabytesPerAttempt': state.harness.maxEvidenceMegabytesPerAttempt,
-    'codeVerdict.harness.highRiskReservePercent': state.harness.highRiskReservePercent,
-    'codeVerdict.harness.verificationReservePercent': state.harness.verificationReservePercent,
-    'codeVerdict.harness.transientRetriesPerOperation': state.harness.transientRetriesPerOperation,
-    'codeVerdict.harness.checkpointCadenceToolCalls': state.harness.checkpointCadenceToolCalls,
-    'codeVerdict.harness.retainedCheckpointsPerLineage': state.harness.retainedCheckpointsPerLineage,
-    'codeVerdict.harness.maxActivityEventsPerAttempt': state.harness.maxActivityEventsPerAttempt,
-    'codeVerdict.harness.terminalAttemptHistoryCount': state.harness.terminalAttemptHistoryCount,
-    'codeVerdict.harness.terminalAttemptHistoryMaxAgeDays': state.harness.terminalAttemptHistoryMaxAgeDays,
-    'codeVerdict.harness.requireInspectionMinRisk': state.harness.requireInspectionMinRisk,
-  }, null, 2);
+  const { values, of } = state.preview;
+  const preview = JSON.stringify(values, null, 2);
+  const hint = of === 'repository'
+    ? `This ${state.vocabulary.repoNoun}'s entry in codeVerdict.repositories in your user settings.json. A key missing here is not set for it.`
+    : 'The codeVerdict settings you have set in your user settings.json. A setting you have not changed is not listed. The access token is not a setting; it lives in the VS Code secret store.';
   return `<section class="section"><div class="settings-head"><span class="label">settings.json</span><button class="link" id="open-json">Open in editor</button></div>
-      <pre>${escapeHtml(preview)}</pre><span class="hint">Every control above writes here. The access token is not a setting — it lives in the VS Code secret store.</span>
+      <pre>${escapeHtml(preview)}</pre><span class="hint">${escapeHtml(hint)}</span>
     </section>`;
 }
 
 /**
  * The Local cache region. Last on the page, after settings.json: the
- * hint there says every control above writes a setting, and this button does
- * not. Only its own host handler repaints it, so a settings change never
- * touches the line shown here.
+ * preview there is about settings, and this button writes none. Only its own
+ * host handler repaints it, so a settings change never touches the line shown
+ * here.
  */
 function storageRegion(state: SettingsViewState): string {
   const disabled = state.cache.busy ? 'disabled' : '';
@@ -437,6 +561,7 @@ function storageRegion(state: SettingsViewState): string {
 
 export const SETTINGS_REGION_IDS = [
   'set-connection',
+  'set-profile',
   'set-notifications',
   'set-agents',
   'set-context',
@@ -452,6 +577,7 @@ export type SettingsRegionId = (typeof SETTINGS_REGION_IDS)[number];
 export function renderSettingsRegions(state: SettingsViewState): Record<SettingsRegionId, string> {
   return {
     'set-connection': connectionRegion(state),
+    'set-profile': profileRegion(state),
     'set-notifications': notificationsRegion(state),
     'set-agents': agentsRegion(state),
     'set-context': contextRegion(state),
@@ -521,6 +647,18 @@ const SCRIPT = `
   document.addEventListener('click', (ev) => {
     const button = ev.target.closest('[data-min-risk]');
     if (button) post({ type: 'setHarnessMinRisk', value: button.dataset.minRisk });
+  });
+  document.addEventListener('click', (ev) => {
+    const button = ev.target.closest('[data-edit-layer]');
+    if (button) post({ type: 'setEditingLayer', layer: button.dataset.editLayer });
+  });
+  document.addEventListener('click', (ev) => {
+    const button = ev.target.closest('[data-profile]');
+    if (button) post({ type: 'setProfile', profile: button.dataset.profile });
+  });
+  document.addEventListener('click', (ev) => {
+    const button = ev.target.closest('[data-reset-key]');
+    if (button) post({ type: 'resetProfiledSetting', key: button.dataset.resetKey });
   });
   on('open-json', 'openSettingsJson');
   on('add-location', 'addAgentLocation');

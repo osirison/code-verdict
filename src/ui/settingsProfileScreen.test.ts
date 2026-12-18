@@ -1,0 +1,543 @@
+/**
+ * C74 part 2, the Settings screen for review profiles: the Review profile region (who is being
+ * edited, the three profiles, the changed list with Reset), the prompt before a switch overrides
+ * single changes, the settings.json preview, and the agent-folder list that must only ever write the
+ * user's own value. The configuration fake keeps user and workspace values apart, because the bugs
+ * these cover are all about which scope a read or a write touched.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PodStore } from '../app/pods';
+import type { SecretStore } from '../app/storage';
+import type { ObjectCache } from '../localgit/objectAcquisition';
+import type { ScmProvider } from '../platform/provider';
+import { clearProviders, registerProvider } from '../platform/registry';
+import { GITHUB_VOCABULARY, GITLAB_VOCABULARY } from '../testing/specFixtures';
+import type { SettingsPanelDeps } from './settings';
+
+const handlers = vi.hoisted(() => ({
+  message: undefined as ((message: unknown) => Promise<void>) | undefined,
+  dispose: undefined as (() => void) | undefined,
+}));
+
+const panel = vi.hoisted(() => ({
+  title: '',
+  reveal: vi.fn(),
+  webview: {
+    html: '',
+    postMessage: vi.fn(),
+    onDidReceiveMessage: (handler: (message: unknown) => Promise<void>) => {
+      handlers.message = handler;
+      return { dispose: vi.fn() };
+    },
+  },
+  onDidDispose: (handler: () => void) => {
+    handlers.dispose = handler;
+    return { dispose: vi.fn() };
+  },
+}));
+
+const GLOBAL = 1;
+const WORKSPACE = 2;
+
+const cfg = vi.hoisted(() => ({
+  defaults: new Map<string, unknown>(),
+  global: new Map<string, unknown>(),
+  workspace: new Map<string, unknown>(),
+  updates: [] as Array<{ key: string; value: unknown; target: number }>,
+}));
+
+const ui = vi.hoisted(() => ({
+  openDialog: vi.fn(),
+  warn: vi.fn(),
+}));
+
+vi.mock('vscode', () => ({
+  ViewColumn: { One: 1 },
+  ConfigurationTarget: { Global: 1, Workspace: 2 },
+  window: {
+    createWebviewPanel: () => panel,
+    showOpenDialog: ui.openDialog,
+    showWarningMessage: ui.warn,
+    showInformationMessage: vi.fn(),
+  },
+  workspace: {
+    workspaceFolders: [{ name: 'demo', uri: { fsPath: '/ws' } }],
+    getConfiguration: () => ({
+      // What the editor does: the workspace value wins over the user's, which wins over the declared default.
+      get: (key: string, fallback?: unknown) => {
+        if (cfg.workspace.has(key)) return cfg.workspace.get(key);
+        if (cfg.global.has(key)) return cfg.global.get(key);
+        return cfg.defaults.has(key) ? cfg.defaults.get(key) : fallback;
+      },
+      inspect: (key: string) => ({
+        defaultValue: cfg.defaults.get(key),
+        globalValue: cfg.global.get(key),
+        workspaceValue: cfg.workspace.get(key),
+      }),
+      update: (key: string, value: unknown, target: number) => {
+        cfg.updates.push({ key, value, target });
+        const store = target === WORKSPACE ? cfg.workspace : cfg.global;
+        if (value === undefined) store.delete(key);
+        else store.set(key, value);
+        return Promise.resolve();
+      },
+    }),
+  },
+  commands: { executeCommand: vi.fn(() => Promise.resolve(undefined)) },
+  Uri: {
+    joinPath: (base: { fsPath: string }, ...segments: string[]) => ({ fsPath: [base.fsPath, ...segments].join('/') }),
+    file: (p: string) => ({ fsPath: p }),
+  },
+}));
+
+vi.mock('../app/connections', () => ({
+  connectionForPod: () => Promise.resolve({ testConnection: () => Promise.resolve({ ok: true, username: 'you', scopes: ['api'] }) }),
+}));
+
+vi.mock('../app/agentDefinitions', () => ({
+  DEFAULT_AGENT_DIRECTORY: '.github/agents',
+  discoverAgents: () => Promise.resolve({ agents: [], skipped: [] }),
+}));
+
+function provider(vocabulary: typeof GITHUB_VOCABULARY): ScmProvider {
+  return {
+    id: 'test',
+    displayName: 'Test',
+    vocabulary,
+    capabilities: {},
+    authModesFor: () => ['token'],
+    connect: () => {
+      throw new Error('the connection is mocked');
+    },
+  } as unknown as ScmProvider;
+}
+
+const REPOS = [
+  { id: '1', path: 'group/app', name: 'app' },
+  { id: '2', path: 'group/lib', name: 'lib' },
+];
+const APP = 'example.test/group/app';
+
+function makeDeps(repos: Array<{ id: string; path: string; name: string }> | null = REPOS): SettingsPanelDeps {
+  const secrets: SecretStore = { get: () => Promise.resolve('secret-token'), store: () => Promise.resolve(), delete: () => Promise.resolve() };
+  const state = new Map<string, unknown>([
+    ['codeVerdict.pods', [{ id: 'pod-1', name: 'Pod', providerId: 'test', instanceUrl: 'https://example.test', sources: [], ...(repos ? { repos } : {}), username: 'you' }]],
+    ['codeVerdict.activePodId', 'pod-1'],
+  ]);
+  const podStore = new PodStore({
+    get: <T>(key: string) => state.get(key) as T | undefined,
+    update: (key: string, value: unknown) => {
+      state.set(key, value);
+      return Promise.resolve();
+    },
+  });
+  return { podStore, secrets, objectCache: () => ({}) as unknown as ObjectCache };
+}
+
+async function flush(): Promise<void> {
+  for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function posted(): Array<Record<string, unknown>> {
+  return panel.webview.postMessage.mock.calls.map((call) => call[0] as Record<string, unknown>);
+}
+
+/** The latest markup the page was given for one region: the last patch that carried it, else the document. */
+function region(id: string): string {
+  const patches = posted().filter((m) => m.type === 'verdict:regions' && typeof (m.regions as Record<string, string>)[id] === 'string');
+  const last = patches.at(-1);
+  if (last) return (last.regions as Record<string, string>)[id]!;
+  const html = panel.webview.html;
+  const start = html.indexOf(`<div id="${id}">`);
+  return start < 0 ? '' : html.slice(start, html.indexOf('</section>', start));
+}
+
+function done(clickId: string): Array<Record<string, unknown>> {
+  return posted().filter((m) => m.type === 'verdict:done' && m.clickId === clickId);
+}
+
+async function open(deps: SettingsPanelDeps): Promise<void> {
+  const { SettingsPanel } = await import('./settings.js');
+  await SettingsPanel.show(deps);
+  void handlers.message?.({ type: 'verdictReady' });
+  await flush();
+  panel.webview.postMessage.mockClear();
+  cfg.updates.length = 0;
+}
+
+let clicks = 0;
+async function click(message: Record<string, unknown>): Promise<string> {
+  clicks += 1;
+  const clickId = `c${clicks}`;
+  await handlers.message!({ ...message, clickId });
+  return clickId;
+}
+
+const STANDARD: Record<string, unknown> = {
+  maxElapsedSecondsPerAttempt: 1800,
+  maxModelTurnsPerAttempt: 64,
+  maxToolRequestsPerAttempt: 256,
+  maxEvidenceMegabytesPerAttempt: 8,
+  maxActivityEventsPerAttempt: 1000,
+  requireInspectionMinRisk: 'medium',
+  scopeInvestigationToChangedFiles: false,
+};
+
+beforeEach(() => {
+  clearProviders();
+  registerProvider(provider(GITHUB_VOCABULARY));
+  panel.webview.html = '';
+  panel.webview.postMessage.mockClear();
+  cfg.defaults.clear();
+  cfg.global.clear();
+  cfg.workspace.clear();
+  cfg.updates.length = 0;
+  for (const [key, value] of Object.entries(STANDARD)) cfg.defaults.set(`harness.${key}`, value);
+  ui.openDialog.mockReset();
+  ui.warn.mockReset();
+});
+
+afterEach(() => {
+  handlers.dispose?.();
+  handlers.message = undefined;
+});
+
+describe('Review profile region: who is being edited', () => {
+  it('sits right after Connection, and opening the screen writes nothing', async () => {
+    await open(makeDeps());
+    const { SETTINGS_REGION_IDS } = await import('./settingsHtml.js');
+    expect(SETTINGS_REGION_IDS.indexOf('set-profile')).toBe(SETTINGS_REGION_IDS.indexOf('set-connection') + 1);
+    expect(cfg.updates).toEqual([]);
+  });
+
+  it('offers You and each repository of the pod, in the provider\'s word', async () => {
+    clearProviders();
+    registerProvider(provider(GITLAB_VOCABULARY));
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: 'you' });
+    const html = region('set-profile');
+    expect(html).toContain('Editing:');
+    expect(html).toContain(`You (all ${GITLAB_VOCABULARY.repoNounPlural})`);
+    expect(html).toContain('group/app');
+    expect(html).toContain('group/lib');
+    expect(html).toContain(`data-edit-layer="${APP}"`);
+  });
+
+  it('disables the repository option and says why when the pod lists none', async () => {
+    await open(makeDeps(null));
+    await click({ type: 'setEditingLayer', layer: 'you' });
+    const html = region('set-profile');
+    expect(html).toContain(`One ${GITHUB_VOCABULARY.repoNoun}</button>`);
+    expect(html).toMatch(/<button class="chip compact" disabled>/);
+    expect(html).toContain(`no ${GITHUB_VOCABULARY.repoNoun} to pick`);
+  });
+
+  it('choosing who to edit writes nothing and patches only its own region and the preview', async () => {
+    await open(makeDeps());
+    const htmlBefore = panel.webview.html;
+    const id = await click({ type: 'setEditingLayer', layer: APP });
+    expect(cfg.updates).toEqual([]);
+    expect(done(id)).toEqual([{ type: 'verdict:done', clickId: id, ok: true }]);
+    expect(panel.webview.html).toBe(htmlBefore);
+    const patch = posted().filter((m) => m.type === 'verdict:regions').at(-1)!;
+    expect(Object.keys(patch.regions as object).sort()).toEqual(['set-json', 'set-profile']);
+    expect(region('set-profile')).toContain(`Applies to ${APP} only`);
+  });
+
+  it('refuses a layer that is not You or a repository it knows', async () => {
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: 'evil.test/x/y' });
+    expect(region('set-profile')).not.toContain('evil.test');
+  });
+});
+
+describe('Review profile region: the three profiles', () => {
+  it('describes each, and marks Standard "from: built-in" when none is chosen', async () => {
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: 'you' });
+    const html = region('set-profile');
+    for (const label of ['Quick', 'Standard', 'Thorough']) expect(html).toContain(label);
+    expect(html).toContain('Quicker, shallower reviews');
+    expect(html).toContain("Today's behaviour");
+    expect(html).toContain('Slower, deeper reviews');
+    expect(html).toMatch(/profile-choice active" data-profile="standard"[\s\S]*?from: built-in/);
+  });
+
+  it('marks the chosen profile "from: you"', async () => {
+    cfg.global.set('profile', 'thorough');
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: 'you' });
+    expect(region('set-profile')).toMatch(/profile-choice active" data-profile="thorough"[\s\S]*?from: you/);
+  });
+
+  it('choosing one writes only the user\'s profile, and the click is done', async () => {
+    await open(makeDeps());
+    const id = await click({ type: 'setProfile', profile: 'quick' });
+    expect(cfg.updates).toEqual([{ key: 'profile', value: 'quick', target: GLOBAL }]);
+    expect(done(id)).toEqual([{ type: 'verdict:done', clickId: id, ok: true }]);
+    expect(region('set-profile')).toMatch(/profile-choice active" data-profile="quick"/);
+  });
+
+  it('a repository also offers "none: use your own", marked while it has no profile of its own', async () => {
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: APP });
+    expect(region('set-profile')).toMatch(/profile-choice active" data-profile="none"/);
+    expect(region('set-profile')).toContain('None: use your own');
+  });
+
+  it('a repository\'s profile is written into its entry in codeVerdict.repositories, and "none" removes it', async () => {
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: APP });
+    await click({ type: 'setProfile', profile: 'thorough' });
+    expect(cfg.updates).toEqual([{ key: 'repositories', value: { [APP]: { profile: 'thorough' } }, target: GLOBAL }]);
+    expect(region('set-profile')).toMatch(/profile-choice active" data-profile="thorough"[\s\S]*?from: this repository/);
+
+    cfg.updates.length = 0;
+    await click({ type: 'setProfile', profile: 'none' });
+    expect(cfg.updates).toEqual([{ key: 'repositories', value: undefined, target: GLOBAL }]);
+  });
+
+  it('refuses "none" for You, and a name that is not a profile', async () => {
+    await open(makeDeps());
+    await click({ type: 'setProfile', profile: 'none' });
+    await click({ type: 'setProfile', profile: 'extreme' });
+    expect(cfg.updates).toEqual([]);
+  });
+});
+
+describe('Switch prompt', () => {
+  beforeEach(() => {
+    cfg.global.set('harness.maxModelTurnsPerAttempt', 40);
+    cfg.global.set('harness.maxToolRequestsPerAttempt', 100);
+  });
+
+  it('asks first, naming the profile and how many settings you changed', async () => {
+    ui.warn.mockResolvedValue(undefined);
+    await open(makeDeps());
+    await click({ type: 'setProfile', profile: 'thorough' });
+    expect(ui.warn).toHaveBeenCalledTimes(1);
+    const [message, options, keep, use] = ui.warn.mock.calls[0]!;
+    expect(message).toBe('Thorough sets 2 settings you changed');
+    expect(options).toMatchObject({ modal: true });
+    expect([keep, use]).toEqual(['Keep my changes', "Use Thorough's values"]);
+  });
+
+  it('"Keep my changes" sets the profile and leaves the single changes', async () => {
+    ui.warn.mockResolvedValue('Keep my changes');
+    await open(makeDeps());
+    await click({ type: 'setProfile', profile: 'thorough' });
+    expect(cfg.updates).toEqual([{ key: 'profile', value: 'thorough', target: GLOBAL }]);
+    expect(cfg.global.get('harness.maxModelTurnsPerAttempt')).toBe(40);
+  });
+
+  it('"Use Thorough\'s values" sets the profile and removes those single changes at that layer only', async () => {
+    cfg.workspace.set('harness.maxEvidenceMegabytesPerAttempt', 5);
+    ui.warn.mockResolvedValue("Use Thorough's values");
+    await open(makeDeps());
+    await click({ type: 'setProfile', profile: 'thorough' });
+    expect(cfg.updates).toEqual([
+      { key: 'profile', value: 'thorough', target: GLOBAL },
+      { key: 'harness.maxModelTurnsPerAttempt', value: undefined, target: GLOBAL },
+      { key: 'harness.maxToolRequestsPerAttempt', value: undefined, target: GLOBAL },
+      { key: 'harness.maxEvidenceMegabytesPerAttempt', value: undefined, target: WORKSPACE },
+    ]);
+  });
+
+  it('cancelling changes nothing, and the click still ends', async () => {
+    ui.warn.mockResolvedValue(undefined);
+    await open(makeDeps());
+    const id = await click({ type: 'setProfile', profile: 'thorough' });
+    expect(cfg.updates).toEqual([]);
+    expect(done(id)).toEqual([{ type: 'verdict:done', clickId: id, ok: true }]);
+  });
+
+  it('does not ask when no change would get a different value', async () => {
+    cfg.global.clear();
+    cfg.global.set('harness.maxToolRequestsPerAttempt', 512);
+    await open(makeDeps());
+    await click({ type: 'setProfile', profile: 'thorough' });
+    expect(ui.warn).not.toHaveBeenCalled();
+    expect(cfg.updates).toEqual([{ key: 'profile', value: 'thorough', target: GLOBAL }]);
+  });
+
+  it('for a repository, "Use" removes the keys from that entry in one write, leaving the rest of the map', async () => {
+    cfg.global.clear();
+    cfg.global.set('repositories', {
+      [APP]: { 'harness.maxModelTurnsPerAttempt': 9, 'harness.maxToolRequestsPerAttempt': 8 },
+      'other.test/x/y': { profile: 'quick' },
+    });
+    ui.warn.mockResolvedValue("Use Quick's values");
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: APP });
+    await click({ type: 'setProfile', profile: 'quick' });
+    expect(ui.warn.mock.calls[0]![0]).toBe('Quick sets 2 settings you changed');
+    expect(cfg.updates).toEqual([{ key: 'repositories', value: { 'other.test/x/y': { profile: 'quick' }, [APP]: { profile: 'quick' } }, target: GLOBAL }]);
+  });
+});
+
+describe('Changed list', () => {
+  it('shows name, value, from: and Reset to the profile\'s value, for a user value', async () => {
+    cfg.global.set('profile', 'thorough');
+    cfg.global.set('harness.maxModelTurnsPerAttempt', 40);
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: 'you' });
+    const html = region('set-profile');
+    expect(html).toContain('Model turns per attempt: 40');
+    expect(html).toContain('from: you');
+    expect(html).toContain('Reset to Thorough: 128');
+    expect(html).toContain('data-reset-key="maxModelTurnsPerAttempt"');
+  });
+
+  it('Reset removes the user value from Global only, and repaints the list', async () => {
+    cfg.global.set('harness.maxModelTurnsPerAttempt', 40);
+    await open(makeDeps());
+    const htmlBefore = panel.webview.html;
+    const id = await click({ type: 'resetProfiledSetting', key: 'maxModelTurnsPerAttempt' });
+    expect(cfg.updates).toEqual([{ key: 'harness.maxModelTurnsPerAttempt', value: undefined, target: GLOBAL }]);
+    expect(done(id)).toEqual([{ type: 'verdict:done', clickId: id, ok: true }]);
+    // In place: the document is not reassigned, and the profile, harness and preview regions are patched.
+    expect(panel.webview.html).toBe(htmlBefore);
+    const patch = posted().filter((m) => m.type === 'verdict:regions').at(-1)!;
+    expect(Object.keys(patch.regions as object).sort()).toEqual(['set-harness', 'set-json', 'set-profile']);
+    expect(region('set-profile')).not.toContain('Model turns per attempt: 40');
+  });
+
+  it('a workspace value is tagged as this folder\'s settings, and Reset removes it from the workspace', async () => {
+    cfg.global.set('harness.maxModelTurnsPerAttempt', 40);
+    cfg.workspace.set('harness.maxModelTurnsPerAttempt', 80);
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: 'you' });
+    const html = region('set-profile');
+    expect(html).toContain('Model turns per attempt: 80');
+    expect(html).toContain("from: this folder's settings");
+    // The user's own 40 is what Reset would bring back, and it is named as hidden meanwhile.
+    expect(html).toContain('Reset to your own setting: 40');
+    expect(html).toContain("your 40 is not used in Model turns per attempt: this folder's settings set 80");
+
+    await click({ type: 'resetProfiledSetting', key: 'maxModelTurnsPerAttempt' });
+    expect(cfg.updates).toEqual([{ key: 'harness.maxModelTurnsPerAttempt', value: undefined, target: WORKSPACE }]);
+    expect(cfg.global.get('harness.maxModelTurnsPerAttempt')).toBe(40);
+  });
+
+  it('says "same as Standard" for a value equal to the profile\'s', async () => {
+    cfg.global.set('harness.maxModelTurnsPerAttempt', 64);
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: 'you' });
+    expect(region('set-profile')).toContain('same as Standard');
+  });
+
+  it('names your value that a repository\'s profile hides, and lists repositories with their own settings', async () => {
+    cfg.global.set('harness.maxModelTurnsPerAttempt', 40);
+    cfg.global.set('repositories', { [APP]: { profile: 'thorough' } });
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: 'you' });
+    const html = region('set-profile');
+    expect(html).toContain(`your 40 is not used in Model turns per attempt for ${APP}: its Thorough sets 128`);
+    expect(html).toContain('with their own settings');
+    expect(html).toContain(`data-edit-layer="${APP}"`);
+  });
+
+  it('for a repository lists its entry\'s single changes, and Reset drops the entry when it becomes empty', async () => {
+    cfg.global.set('repositories', { [APP]: { 'harness.maxModelTurnsPerAttempt': 9 }, 'other.test/x/y': { profile: 'quick' } });
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: APP });
+    expect(region('set-profile')).toContain('Model turns per attempt: 9');
+    expect(region('set-profile')).toContain('from: this repository');
+
+    await click({ type: 'resetProfiledSetting', key: 'maxModelTurnsPerAttempt' });
+    expect(cfg.updates).toEqual([{ key: 'repositories', value: { 'other.test/x/y': { profile: 'quick' } }, target: GLOBAL }]);
+  });
+
+  it('for a repository, Reset keeps the other keys of the entry and fields it does not read', async () => {
+    cfg.global.set('repositories', { [APP]: { profile: 'quick', note: 'keep', 'harness.maxModelTurnsPerAttempt': 9 } });
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: APP });
+    await click({ type: 'resetProfiledSetting', key: 'maxModelTurnsPerAttempt' });
+    expect(cfg.updates).toEqual([{ key: 'repositories', value: { [APP]: { profile: 'quick', note: 'keep' } }, target: GLOBAL }]);
+  });
+
+  it('refuses a key that is not one of the seven, and writes nothing when there is nothing to reset', async () => {
+    await open(makeDeps());
+    await click({ type: 'resetProfiledSetting', key: 'maxPromptKilobytesPerTurn' });
+    await click({ type: 'resetProfiledSetting', key: 'maxModelTurnsPerAttempt' });
+    expect(cfg.updates).toEqual([]);
+  });
+});
+
+describe('settings.json preview', () => {
+  it('lists only the values the user set, and not the old fake notifications object', async () => {
+    cfg.global.set('notifications.quietMode', true);
+    cfg.global.set('agentLocations', ['/elsewhere']);
+    cfg.workspace.set('harness.maxModelTurnsPerAttempt', 80);
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: 'you' });
+    const html = region('set-json');
+    expect(html).toContain('codeVerdict.notifications.quietMode');
+    expect(html).toContain('codeVerdict.agentLocations');
+    expect(html).not.toContain('&quot;codeVerdict.notifications&quot;');
+    expect(html).not.toContain('codeVerdict.context.sectionBudget');
+    expect(html).not.toContain('maxModelTurnsPerAttempt');
+    expect(html).not.toContain('Every control above writes here');
+  });
+
+  it('shows an empty object when nothing is set', async () => {
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: 'you' });
+    expect(region('set-json')).toContain('<pre>{}</pre>');
+  });
+
+  it('for a repository shows its entry as typed', async () => {
+    cfg.global.set('repositories', { 'Example.Test/Group/App': { profile: 'quick', 'harness.maxModelTurnsPerAttempt': 9 }, 'other/x': { profile: 'thorough' } });
+    await open(makeDeps());
+    await click({ type: 'setEditingLayer', layer: APP });
+    const html = region('set-json');
+    expect(html).toContain('Example.Test/Group/App');
+    expect(html).toContain('maxModelTurnsPerAttempt');
+    expect(html).not.toContain('other/x');
+  });
+});
+
+describe('the preview\'s list of settings', () => {
+  it('is every codeVerdict setting package.json declares, no more and no fewer', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const manifest = JSON.parse(readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf8')) as {
+      contributes: { configuration: { properties: Record<string, unknown> } };
+    };
+    const declared = Object.keys(manifest.contributes.configuration.properties).map((key) => key.replace(/^codeVerdict\./, ''));
+    const { DECLARED_SETTING_KEYS } = await import('./profileSettings.js');
+    expect([...DECLARED_SETTING_KEYS].sort()).toEqual(declared.sort());
+  });
+});
+
+describe('Agent folders write only the user\'s own list', () => {
+  it('adding a folder does not copy a workspace entry into user settings', async () => {
+    cfg.global.set('agentLocations', ['/mine']);
+    cfg.workspace.set('agentLocations', ['/from-workspace']);
+    ui.openDialog.mockResolvedValue([{ fsPath: '/added' }]);
+    await open(makeDeps());
+    await click({ type: 'addAgentLocation' });
+    expect(cfg.updates).toEqual([{ key: 'agentLocations', value: ['/mine', '/added'], target: GLOBAL }]);
+  });
+
+  it('adding to an empty user list writes just that folder', async () => {
+    cfg.workspace.set('agentLocations', ['/from-workspace']);
+    ui.openDialog.mockResolvedValue([{ fsPath: '/added' }]);
+    await open(makeDeps());
+    await click({ type: 'addAgentLocation' });
+    expect(cfg.updates).toEqual([{ key: 'agentLocations', value: ['/added'], target: GLOBAL }]);
+  });
+
+  it('removing a folder leaves the workspace entries out of user settings, and ignores a non-list value', async () => {
+    cfg.global.set('agentLocations', ['/mine', '/gone']);
+    cfg.workspace.set('agentLocations', ['/from-workspace']);
+    await open(makeDeps());
+    await click({ type: 'removeAgentLocation', label: '/gone' });
+    expect(cfg.updates).toEqual([{ key: 'agentLocations', value: ['/mine'], target: GLOBAL }]);
+
+    cfg.updates.length = 0;
+    cfg.global.set('agentLocations', 'not a list');
+    await click({ type: 'removeAgentLocation', label: '/x' });
+    expect(cfg.updates).toEqual([]);
+  });
+});

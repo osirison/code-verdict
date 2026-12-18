@@ -305,6 +305,8 @@ export interface ProfileScreenView {
   readonly editing: EditedLayer;
   /** The profile that applies at the edited layer, and who set it. */
   readonly inForce: { readonly name: ProfileName; readonly from: 'builtIn' | 'you' | 'repository' };
+  /** Your own profile, which a repository without one of its own follows. */
+  readonly yours: { readonly name: ProfileName; readonly from: 'builtIn' | 'you' };
   readonly choices: readonly ProfileChoice[];
   /** A repository can drop its own profile and use yours. */
   readonly offerNone: boolean;
@@ -435,6 +437,7 @@ export function profileScreenView(input: ProfileScreenInput, editing: EditedLaye
   return {
     editing,
     inForce,
+    yours: { name: youName, from: youFrom },
     choices,
     offerNone: editing.kind === 'repository',
     noneActive: editing.kind === 'repository' && repoProfile === undefined,
@@ -462,6 +465,12 @@ export function conflictingChanges(input: ProfileScreenInput, editing: EditedLay
   });
 }
 
+/** The name an entry is stored under in the raw value, matched the way `parseRepositories` matches it: ignoring case, first in sorted order. */
+export function rawRepositoryName(raw: unknown, key: string): string | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  return Object.keys(raw).sort().find((name) => name.toLowerCase() === key && isPlainObject(raw[name]));
+}
+
 export interface RepositoryEdit {
   /** A profile to set, or `'none'` to remove the entry's profile. Left alone when absent. */
   readonly profile?: ProfileName | 'none';
@@ -480,7 +489,7 @@ export interface RepositoryEdit {
  */
 export function editRepositories(raw: unknown, key: string, edit: RepositoryEdit): Record<string, unknown> | undefined {
   const map: Record<string, unknown> = isPlainObject(raw) ? { ...raw } : {};
-  const existing = Object.keys(map).sort().find((name) => name.toLowerCase() === key && isPlainObject(map[name]));
+  const existing = rawRepositoryName(raw, key);
   const name = existing ?? key;
   const entry: Record<string, unknown> = existing !== undefined && isPlainObject(map[existing]) ? { ...(map[existing] as Record<string, unknown>) } : {};
   if (edit.profile === 'none') delete entry.profile;

@@ -9,6 +9,8 @@ import { discoverAgents } from '../app/agentDefinitions';
 import { agentSearchRoots } from './agentLocations';
 import {
   formatConnectionStatus,
+  formatProfiledValue,
+  profiledKeyLabel,
   renderSettingsHtml,
   renderSettingsRegions,
   SETTINGS_REGION_IDS,
@@ -33,6 +35,29 @@ import {
   readRequireInspectionMinRisk,
 } from './harnessPolicyOptions';
 import { readNotificationPrefs } from './notifier';
+import {
+  PROFILE_LABELS,
+  conflictingChanges,
+  editRepositories,
+  isProfileName,
+  isProfiledSettingKey,
+  profileScreenView,
+  profileValues,
+  rawRepositoryName,
+  type EditedLayer,
+  type ProfileName,
+  type ProfileScreenInput,
+  type ProfiledSettingKey,
+} from '../domain/settingsProfiles';
+import type { Pod } from '../domain/types';
+import {
+  readOwnAgentLocations,
+  readPreview,
+  readProfileInput,
+  readRawRepositories,
+  repositoryOptions,
+  resolveEditedLayer,
+} from './profileSettings';
 import type { ObjectCache } from '../localgit/objectAcquisition';
 import { stageText } from './vocab';
 import { CLEAR_FAILED_TEXT, CLEARING_TEXT, clearCacheAfterConfirm } from './cacheClear';
@@ -52,6 +77,23 @@ const CONTEXT_TOGGLE_KEYS = {
 
 /** Every harness numeric setting's key — `settings.ts`'s own membership check before writing a `setHarnessNumber` message, so a malformed message cannot write to an arbitrary config path. */
 const HARNESS_NUMBER_SETTING_KEYS = new Set(HARNESS_POLICY_SETTINGS.map((mapping) => mapping.settingKey));
+
+/**
+ * A change to a profiled key, a profile or a repository's entry changes what the Review profile region, the
+ * old Harness region (which shows the value in force) and the preview each show.
+ */
+const PROFILE_REPAINT = ['set-profile', 'set-harness', 'set-json'] as const;
+
+/** The value the edited layer has set for a key, as typed: the workspace one in force for You, else the user's, or the repository's. */
+function ownValue(input: ProfileScreenInput, layer: EditedLayer, key: ProfiledSettingKey): unknown {
+  if (layer.kind === 'repository') return input.repositories.get(layer.key)?.values[key];
+  const { workspace, global } = input.keys[key];
+  return workspace !== undefined ? workspace : global;
+}
+
+function profileValueOf(profile: ProfileName, key: ProfiledSettingKey): unknown {
+  return profileValues(profile)[key];
+}
 
 export interface SettingsPanelDeps {
   podStore: PodStore;
@@ -90,6 +132,8 @@ export class SettingsPanel {
   private agentsScanning = false;
   /** Why the last folder scan failed, shown in the Agents region in place of a stale list. */
   private agentsScanError: string | undefined;
+  /** Who the Review profile region edits: `'you'`, or a repository's key. Held here, never stored. */
+  private editing = 'you';
 
   // The Local cache region's own state. `clearRunning` is the guard (it is set
   // from the click, so a second click while the confirm is open is ignored too);
@@ -217,8 +261,18 @@ export class SettingsPanel {
     this.paint(['set-agents']);
   }
 
-  private buildState(pod: { providerId: string; instanceUrl: string }): SettingsViewState {
+  /** The layer the Review profile region edits, validated against what the pod and the settings offer right now. */
+  private layerContext(): { pod: Pod; input: ProfileScreenInput; layer: EditedLayer } | undefined {
+    const pod = this.deps.podStore.activePod;
+    if (!pod) return undefined;
+    const input = readProfileInput();
+    return { pod, input, layer: resolveEditedLayer(this.editing, pod, input) };
+  }
+
+  private buildState(pod: Pod): SettingsViewState {
     const vocabulary = getProvider(pod.providerId).vocabulary;
+    const profileInput = readProfileInput();
+    const layer = resolveEditedLayer(this.editing, pod, profileInput);
     const contextBudgets = readContextBudgets();
     const contextSources = readContextSourceDefaults();
     // The notifier's own reader, not a second read of the same three keys:
@@ -243,6 +297,8 @@ export class SettingsPanel {
         ...harnessPolicyToSettingValues(readHarnessPolicy()),
         requireInspectionMinRisk: readRequireInspectionMinRisk(),
       },
+      profile: { view: profileScreenView(profileInput, layer), repositories: repositoryOptions(pod) },
+      preview: { values: readPreview(layer), of: layer.kind === 'you' ? 'you' : 'repository' },
       agentLocations: this.agentLocations,
       agentsScanning: this.agentsScanning,
       ...(this.agentsScanError !== undefined ? { agentsScanError: this.agentsScanError } : {}),
@@ -291,7 +347,9 @@ export class SettingsPanel {
         });
         const folder = picked?.[0];
         if (!folder) return;
-        const current = config.get<string[]>('agentLocations') ?? [];
+        // The user's own list, never the merged one: `get()` would fold a workspace's entries in, and
+        // writing that back to user settings would copy them there for good.
+        const current = readOwnAgentLocations();
         if (current.includes(folder.fsPath)) return;
         await config.update('agentLocations', [...current, folder.fsPath], vscode.ConfigurationTarget.Global);
         // This case is what the scan is *about* — re-run it and patch only
@@ -300,12 +358,12 @@ export class SettingsPanel {
         return;
       }
       case 'removeAgentLocation': {
-        const current = config.get<string[]>('agentLocations') ?? [];
-        await config.update(
-          'agentLocations',
-          current.filter((entry) => entry.trim() !== message.label),
-          vscode.ConfigurationTarget.Global,
-        );
+        const current = readOwnAgentLocations();
+        const remaining = current.filter((entry) => entry.trim() !== message.label);
+        // Nothing to take out of the user's own list (the entry may come from a workspace): no write.
+        if (remaining.length !== current.length) {
+          await config.update('agentLocations', remaining, vscode.ConfigurationTarget.Global);
+        }
         await this.rescanAgentLocations();
         return;
       }
@@ -362,15 +420,31 @@ export class SettingsPanel {
         // applied wherever `readHarnessPolicy` is read, regardless of what lands in settings.json.
         if (!HARNESS_NUMBER_SETTING_KEYS.has(message.key) || !Number.isFinite(message.value)) return;
         await config.update(`harness.${message.key}`, message.value, vscode.ConfigurationTarget.Global);
-        this.paint(['set-harness', 'set-json']);
+        this.paint(PROFILE_REPAINT);
         return;
       }
       case 'setHarnessMinRisk': {
         if (!isRiskLevel(message.value)) return;
         await config.update('harness.requireInspectionMinRisk', message.value, vscode.ConfigurationTarget.Global);
-        this.paint(['set-harness', 'set-json']);
+        this.paint(PROFILE_REPAINT);
         return;
       }
+      case 'setEditingLayer': {
+        // Choosing who to edit writes nothing. A layer that is not You or one this pod or the
+        // settings know of falls back to You, so a forged message cannot point the writes elsewhere.
+        const context = this.layerContext();
+        if (!context || typeof message.layer !== 'string') return;
+        const layer = resolveEditedLayer(message.layer, context.pod, context.input);
+        this.editing = layer.kind === 'you' ? 'you' : layer.key;
+        this.paint(['set-profile', 'set-json']);
+        return;
+      }
+      case 'setProfile':
+        await this.setProfile(config, message.profile);
+        return;
+      case 'resetProfiledSetting':
+        await this.resetProfiledSetting(config, message.key);
+        return;
       case 'openSettingsJson':
         await vscode.commands.executeCommand('workbench.action.openSettingsJson');
         return;
@@ -379,6 +453,97 @@ export class SettingsPanel {
         await this.clearCache();
         return;
     }
+  }
+
+  /**
+   * Sets the profile of the layer being edited. A switch that would give a different value to a
+   * setting the layer has a single change for asks first, in a host modal: "Keep my changes" sets the
+   * profile only, "Use <Profile>'s values" also removes those single changes at that layer, and
+   * dismissing the modal changes nothing at all. `profile` comes off a webview message, so it is
+   * checked here: a profile name, or `'none'` for a repository.
+   */
+  private async setProfile(config: vscode.WorkspaceConfiguration, profile: unknown): Promise<void> {
+    const context = this.layerContext();
+    if (!context) return;
+    const { layer, input } = context;
+    if (profile === 'none') {
+      if (layer.kind !== 'repository') return;
+    } else if (!isProfileName(profile)) {
+      return;
+    }
+    let dropKeys: ProfiledSettingKey[] = [];
+    if (profile !== 'none') {
+      const conflicts = conflictingChanges(input, layer, profile as ProfileName);
+      if (conflicts.length > 0) {
+        const label = PROFILE_LABELS[profile as ProfileName];
+        const keep = 'Keep my changes';
+        const use = `Use ${label}'s values`;
+        const detail = conflicts
+          .map((key) => `${profiledKeyLabel(key)}: yours ${formatProfiledValue(key, ownValue(input, layer, key))}, ${label} ${formatProfiledValue(key, profileValueOf(profile as ProfileName, key))}`)
+          .join('\n');
+        const choice = await vscode.window.showWarningMessage(
+          `${label} sets ${conflicts.length} setting${conflicts.length === 1 ? '' : 's'} you changed`,
+          { modal: true, detail },
+          keep,
+          use,
+        );
+        // Dismissed: nothing was written and nothing is repainted.
+        if (choice === undefined) return;
+        if (choice === use) dropKeys = conflicts;
+      }
+    }
+    if (layer.kind === 'you') {
+      await config.update('profile', profile, vscode.ConfigurationTarget.Global);
+      // Read again after the modal: only what is set now is removed, from the scope that holds it.
+      for (const key of dropKeys) await this.removeOwnValue(config, key);
+    } else {
+      await config.update(
+        'repositories',
+        editRepositories(readRawRepositories(), layer.key, { profile: profile as ProfileName | 'none', dropKeys }),
+        vscode.ConfigurationTarget.Global,
+      );
+    }
+    this.paint(PROFILE_REPAINT);
+  }
+
+  /** Removes the user's own value of one profiled key from every scope that holds one: Global, and the open folder's settings. */
+  private async removeOwnValue(config: vscode.WorkspaceConfiguration, key: ProfiledSettingKey): Promise<void> {
+    const inspected = config.inspect<unknown>(`harness.${key}`);
+    if (inspected?.globalValue !== undefined) await config.update(`harness.${key}`, undefined, vscode.ConfigurationTarget.Global);
+    if (inspected?.workspaceValue !== undefined) await config.update(`harness.${key}`, undefined, vscode.ConfigurationTarget.Workspace);
+  }
+
+  /**
+   * Removes one single change at the layer being edited, and only there: for You, the workspace value
+   * if one is set (it is the one in force, and the user's own value shows again after it), otherwise the
+   * Global one; for a repository, the key inside its entry, dropping the entry when it becomes empty. The
+   * scope is worked out from what is set now, never taken from the message.
+   */
+  private async resetProfiledSetting(config: vscode.WorkspaceConfiguration, key: unknown): Promise<void> {
+    if (typeof key !== 'string' || !isProfiledSettingKey(key)) return;
+    const context = this.layerContext();
+    if (!context) return;
+    if (context.layer.kind === 'you') {
+      const inspected = config.inspect<unknown>(`harness.${key}`);
+      if (inspected?.workspaceValue !== undefined) {
+        await config.update(`harness.${key}`, undefined, vscode.ConfigurationTarget.Workspace);
+      } else if (inspected?.globalValue !== undefined) {
+        await config.update(`harness.${key}`, undefined, vscode.ConfigurationTarget.Global);
+      } else {
+        return;
+      }
+    } else {
+      const raw = readRawRepositories();
+      const name = rawRepositoryName(raw, context.layer.key);
+      const entry = name === undefined ? undefined : (raw as Record<string, unknown>)[name];
+      if (typeof entry !== 'object' || entry === null || !(`harness.${key}` in entry)) return;
+      await config.update(
+        'repositories',
+        editRepositories(raw, context.layer.key, { dropKeys: [key] }),
+        vscode.ConfigurationTarget.Global,
+      );
+    }
+    this.paint(PROFILE_REPAINT);
   }
 
   /**

@@ -106,6 +106,10 @@ export const CLICK_ACTIONS: Readonly<Record<string, ClickAction>> = {
   'settings:setContextToggle': { kind: 'local', stage: 'saving' },
   'settings:setHarnessNumber': { kind: 'local', stage: 'saving' },
   'settings:setHarnessMinRisk': { kind: 'local', stage: 'saving' },
+  // Choosing which layer to edit writes nothing: it only repaints.
+  'settings:setEditingLayer': { kind: 'local' },
+  'settings:setProfile': { kind: 'local', stage: 'saving' },
+  'settings:resetProfiledSetting': { kind: 'local', stage: 'saving' },
   'settings:addAgentLocation': { kind: 'work', stage: 'scanningAgentFolders' },
   'settings:removeAgentLocation': { kind: 'work', stage: 'scanningAgentFolders' },
   'settings:clearCache': { kind: 'work', stage: 'clearingCache' },
