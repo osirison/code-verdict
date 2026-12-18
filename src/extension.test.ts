@@ -28,6 +28,7 @@ import type { ReviewRunSnapshot } from './domain/reviewRunSnapshot';
 // need the real module's type to spread its real exports.
 import type * as ObjectAcquisitionModule from './localgit/objectAcquisition';
 import type * as ConnectionsModule from './app/connections';
+import type * as SettingsModule from './ui/settings';
 
 // ---- vscode mock: the headless probe's own stub, moved into vi.mock ------------------------
 
@@ -68,7 +69,7 @@ const state = vi.hoisted(() => ({
 
 // The Settings screen itself is covered elsewhere; here only whether a command reaches it.
 vi.mock('./ui/settings', async (importOriginal) => {
-  const real = await importOriginal<typeof import('./ui/settings')>();
+  const real = await importOriginal<typeof SettingsModule>();
   return { ...real, SettingsPanel: { show: async () => { state.settingsOpened += 1; } } };
 });
 
