@@ -243,6 +243,10 @@ export function vscodeMock(): Record<string, unknown> {
       showErrorMessage: vi.fn(() => Promise.resolve(undefined)),
       showQuickPick: vi.fn(() => Promise.resolve(undefined)),
       showInputBox: vi.fn(() => Promise.resolve(undefined)),
+      // The sidebar's clicks run under VS Code's progress bar; without this
+      // they threw and the row measured an error notice, not the click.
+      withProgress: (_options: unknown, task: (progress: { report(): void }, token: unknown) => unknown) =>
+        Promise.resolve(task({ report: (): void => undefined }, { isCancellationRequested: false })),
       onDidChangeWindowState: () => disposable(),
       onDidChangeActiveTextEditor: () => disposable(),
       activeTextEditor: undefined,

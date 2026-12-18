@@ -234,6 +234,39 @@ describe('the freshness window is the pod\'s own poll interval (D2)', () => {
   });
 });
 
+describe('peekFresh returns held data only inside the window and starts nothing', () => {
+  it('returns nothing before any fetch, and starts no fetch', async () => {
+    const world = makeWorld();
+    const { store, pods } = await storeFor(world);
+    expect(store.peekFresh(pods[0]!)).toBeUndefined();
+    expect(world.connections).toBe(0);
+  });
+
+  it('returns the held data inside the window with the caller\'s live pod', async () => {
+    const world = makeWorld();
+    const { store, pods, clock } = await storeFor(world);
+    await store.read(pods[0]!).fetch;
+
+    clock.t += WINDOW_MS - 1;
+    const renamed = { ...pods[0]!, name: 'Renamed' };
+    expect(store.peekFresh(renamed)?.changeRequests).toHaveLength(1);
+    expect(store.peekFresh(renamed)?.pod.name).toBe('Renamed');
+    expect(world.connections).toBe(1);
+  });
+
+  it('returns nothing once the data is stale, and does not revalidate it', async () => {
+    const world = makeWorld();
+    const { store, pods, clock } = await storeFor(world);
+    await store.read(pods[0]!).fetch;
+
+    clock.t += WINDOW_MS;
+    expect(store.peekFresh(pods[0]!)).toBeUndefined();
+    await Promise.resolve();
+    expect(world.connections).toBe(1);
+    expect(await store.settled('a')).toBe(true);
+  });
+});
+
 describe('data that has not changed notifies nobody (D4)', () => {
   it('a revalidation returning equivalent data notifies no subscriber', async () => {
     const world = makeWorld();

@@ -570,8 +570,9 @@ its page; it has a smaller script of its own (`src/ui/sidebarHtml.ts`) and one h
   pod-data landing assigns `webview.html` again, which wipes the page. So the host renders the keys
   into every document (`data-busy` on `.side`), tells an armed page when a click ends
   (`verdict:busy` with the keys still busy), and the page re-applies its marks after every region
-  patch (`window.verdictClickPatched`). A page that has not armed yet gets a whole document
-  instead of a message.
+  patch (`window.verdictClickPatched`). A page that has not armed yet is owed the update: nothing
+  is assigned meanwhile, and when it posts `verdictReady` the host sends one regions patch plus the
+  busy keys (C75). A data landing that would render what the page already shows is not painted.
 - **Progress bar on the view.** Refresh, the pod switch and Open issue also run under
   `withProgress({ location: { viewId: 'codeVerdict.sidebar' } })`, the thin bar VS Code draws on
   the view. The other clicks are quick and show only the pressed mark.
@@ -579,8 +580,10 @@ its page; it has a smaller script of its own (`src/ui/sidebarHtml.ts`) and one h
   while refresh works ("Checking for updates…"), "Up to date" for a moment when nothing changed, and
   a failure in plain words. The message handler has a catch around it, so a failure lands there
   and the control is never left busy. A failure stays until the next click.
-- **Refresh adds no platform call.** It reads the shared store, as before. If the held data is
-  the same after the repaint, it says "Up to date" (`stageText('upToDate')`).
+- **Refresh always fetches.** It calls `AppStore.forceRefresh` for the active pod, so it ignores the
+  freshness window and joins a fetch already running (two clicks cost one fetch). If the data is
+  the same after the fetch, it says "Up to date" (`stageText('upToDate')`). A failed fetch reaches
+  the click's error path and shows in the notice line.
 - **Pod switch placeholder.** When the store holds nothing for the pod, `render()` paints the pod
   header with the lists replaced by "Loading <change requests>…" (noun from the `Vocabulary`)
   before it waits for the fetch.
@@ -596,14 +599,14 @@ reaches that screen through the same dispatcher:
 | Click | Display |
 |---|---|
 | Add project; sign-in setup and the debug pod | notification progress. Add project is cancellable ("Looking up…"; cancelling means the answer is not acted on, the request in flight is not aborted). Sign-in is not cancellable. |
-| Palette Refresh | window progress ("Checking for updates…"); reports "Up to date" for a moment when no new data landed. It makes no platform call of its own. |
+| Palette Refresh | window progress ("Checking for updates…"); reports "Up to date" for a moment when no new data landed. It starts one forced fetch of the active pod (`AppStore.forceRefresh`), shared by every open screen, and clears the changeset screen's kept line counts. A failed fetch is an error message. |
 | New changeset | the picker opens at once and is handed the pod data as a promise, so VS Code shows its own busy bar while it loads. |
 | Symbol search in Add context | a quick pick with `busy = true` while the search runs. |
 | Palette, key and status-bar commands on an open screen | the host makes a click id with the `h:` prefix (`AppRoute.command`), so the screen shows the stage line and ends it with done like a click in the page. |
 | Links that open a web page (Open MR, Open issue) | pressed until `openExternal` answers (`openPage`); `false` becomes "Could not open the page". |
 
-Refresh, in the sidebar and the palette, does not fetch fresh data on purpose: that adds platform
-calls and needs the owner's decision. The dashboard's own refresh button does fetch.
+Refresh, in the sidebar, the palette and the dashboard, always fetches fresh data: a person who
+presses it and sees old data concludes it is broken. Concurrent Refreshes share one fetch.
 
 ## The status bar shows only what is Verdict's
 

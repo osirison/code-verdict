@@ -380,19 +380,19 @@ describe('the sidebar stops fetching on every triage action', () => {
     expect(lastPosted.regions['sidebar-nav']).toBe(expected['sidebar-nav']);
   });
 
-  it('a pod refresh inside the freshness window repaints in full from held data, fetching nothing', async () => {
+  it('a redraw inside the freshness window reads held data, fetches nothing, and does not reassign an identical document', async () => {
     const { sidebar } = await makeSidebar();
-    view.html = '';
+    const documentsBefore = view.assignments.filter((a) => a.member === 'html').length;
     view.postMessage.mockClear();
 
     sidebar.refresh();
     await flush();
 
-    // Deliberate behaviour change (task 6.2): the store serves a read inside
-    // the freshness window from the held copy, so even an explicit refresh
-    // costs nothing at the platform.
+    // The store serves a read inside the freshness window from the held copy
+    // (`sidebar.refresh()` is a redraw; the ⟳ click is the one that fetches).
     expect(world.calls).toEqual({ changeRequests: 1, workItems: 1, ciRuns: 1 });
-    // A refresh is a full repaint, not a region patch.
+    // The held data renders what the page already shows (C75): no new document.
+    expect(view.assignments.filter((a) => a.member === 'html')).toHaveLength(documentsBefore);
     expect(view.postMessage).not.toHaveBeenCalled();
     expect(view.html).toContain('Add per-tenant rate limiting');
   });
@@ -540,7 +540,7 @@ describe('sidebar clicks answer at once and always end (C68)', () => {
       upToDateMs: options.upToDateMs ?? 20,
     } as never);
     sidebar.resolveWebviewView(fakeWebviewView() as never);
-    return { sidebar, pods, clock };
+    return { sidebar, pods, clock, appStore };
   }
 
   /** The page armed and idle: every test below starts from a painted, ready sidebar. */
@@ -560,22 +560,31 @@ describe('sidebar clicks answer at once and always end (C68)', () => {
 
   it('a pod switch shows progress on the view, keeps its busy mark through a data landing, and ends with the switch', async () => {
     let finish!: () => void;
-    const { sidebar } = await readySidebar({ setActive: () => new Promise<void>((resolve) => { finish = resolve; }) });
+    const { pods, clock, appStore } = await readySidebar({ setActive: () => new Promise<void>((resolve) => { finish = resolve; }) });
 
     view.messageHandler?.({ type: 'selectPod', podId: 'gateway', busyKey: 'pod:gateway' });
     await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
     expect(host.progress.calls).toEqual([SIDEBAR_VIEW]);
     expect(host.progress.open).toBe(1);
 
-    // A data landing assigns the whole document again: the mark must be in it.
-    sidebar.setSetup(undefined);
+    // A data landing that changed something assigns the whole document again: the mark must be in it.
+    clock.t += 3_600_000;
+    world.crs = [{ ...changeRequest(), title: 'Rename the tenant header' }];
+    await appStore.revalidate(pods.active);
     await flush();
     expect(view.html).toMatch(/data-busy="[^"]*pod:gateway/);
 
     finish();
     await flush();
     expect(host.progress.open).toBe(0);
-    expect(view.html).not.toContain('data-busy=');
+    // The last document was painted before the click ended and is still
+    // arming; the end of the click reaches the page as soon as it is ready,
+    // as one patch, not as another whole document (C75).
+    const documentsBefore = view.assignments.filter((a) => a.member === 'html').length;
+    view.postMessage.mockClear();
+    view.messageHandler?.({ type: 'verdictReady' });
+    expect(posted('verdict:busy').at(-1)).toEqual({ type: 'verdict:busy', keys: [] });
+    expect(view.assignments.filter((a) => a.member === 'html')).toHaveLength(documentsBefore);
   });
 
   it('a second click on a busy control is ignored', async () => {
@@ -609,6 +618,66 @@ describe('sidebar clicks answer at once and always end (C68)', () => {
     expect(view.html).toContain('Add per-tenant rate limiting');
   });
 
+  /** The harness's reading of a rebuild: the whole document assigned again, nonces removed. */
+  function documents(): string[] {
+    return view.assignments
+      .filter((a) => a.member === 'html')
+      .map((a) => (a.html ?? '').replace(/nonce-[^'"\s;]+/g, 'nonce-X').replace(/nonce="[^"]*"/g, 'nonce="X"'));
+  }
+  function identicalDocuments(): number {
+    const all = documents();
+    return all.filter((html, index) => index > 0 && html === all[index - 1]).length;
+  }
+
+  it('a cold open assigns the document three times and never the same one twice, with changes arriving while the page arms', async () => {
+    const { sidebar } = await makeTwoPodSidebar();
+    // The fetch lands; the page that loads each document echoes verdictReady only later.
+    sidebar.setActiveRoute(undefined);
+    sidebar.setActiveRuns([]);
+    await flush();
+    sidebar.setActiveRuns([]);
+    sidebar.refresh();
+    await flush();
+
+    // The script-free first document, the loading placeholder, the data.
+    expect(documents()).toHaveLength(3);
+    expect(identicalDocuments()).toBe(0);
+
+    // What changed while the page armed arrives as one patch when it is ready.
+    sidebar.setActiveRoute('dashboard');
+    view.postMessage.mockClear();
+    view.messageHandler?.({ type: 'verdictReady' });
+    expect(posted('verdict:regions')).toHaveLength(1);
+    expect(documents()).toHaveLength(3);
+  });
+
+  it('a pod switch assigns no identical document and none while the page arms', async () => {
+    const { sidebar } = await readySidebar();
+    const before = documents().length;
+    world.crs = [{ ...changeRequest(), ref: { repoId: 'acme/gateway', number: '9' }, title: 'Harden the gateway timeout' }];
+
+    view.messageHandler?.({ type: 'selectPod', podId: 'gateway', busyKey: 'pod:gateway' });
+    sidebar.setActiveRuns([]);
+    await flush();
+    sidebar.setActiveRuns([]);
+    await flush();
+
+    // The loading placeholder, then the new pod's data.
+    expect(documents().length - before).toBe(2);
+    expect(identicalDocuments()).toBe(0);
+    expect(view.html).toContain('Harden the gateway timeout');
+  });
+
+  it('a page that reloads while ready is repainted in full from held state', async () => {
+    await readySidebar();
+    const before = documents().length;
+
+    view.messageHandler?.({ type: 'verdictReady' });
+
+    expect(documents().length - before).toBe(1);
+    expect(view.html).toContain('Add per-tenant rate limiting');
+  });
+
   it('a pod switch names what it waits for before its fetch lands', async () => {
     await readySidebar();
     let open!: () => void;
@@ -634,32 +703,86 @@ describe('sidebar clicks answer at once and always end (C68)', () => {
     world.gate = new Promise<void>((resolve) => { open = resolve; });
     await makeTwoPodSidebar();
     await flush();
+    // The loading placeholder is up and its page has armed.
+    view.messageHandler?.({ type: 'verdictReady' });
+    view.postMessage.mockClear();
 
     view.messageHandler?.({ type: 'refresh', busyKey: 'refresh' });
     await flush();
     expect(host.progress.calls).toEqual([SIDEBAR_VIEW]);
     expect(host.progress.open).toBe(1);
-    expect(view.html).toContain('Checking for updates…');
+    expect(noticeTexts()).toContain('Checking for updates…');
 
     open();
     await flush();
     expect(host.progress.open).toBe(0);
-    expect(view.html).not.toContain('Checking for updates…');
-    expect(view.html).not.toContain('Up to date');
+    // The document the data landing assigned is still arming; once it is
+    // ready it is told the stage line is over, and never "Up to date".
+    view.postMessage.mockClear();
+    view.messageHandler?.({ type: 'verdictReady' });
+    expect(noticeTexts()).not.toContain('Checking for updates…');
+    expect(noticeTexts()).not.toContain('Up to date');
+    expect(view.html).toContain('Add per-tenant rate limiting');
   });
 
-  it('a refresh that finds nothing new answers "Up to date" for a moment, with no extra platform call', async () => {
+  /** Up to date is a notice patch while the page is armed, so read it from the posted regions. */
+  function noticeTexts(): string {
+    return posted('verdict:regions').map((message) => (message.regions as Record<string, string>)['sidebar-notice'] ?? '').join(' ');
+  }
+
+  it('a refresh over fresh held data fetches once, and answers "Up to date" for a moment when nothing changed', async () => {
     await readySidebar({ upToDateMs: 40 });
     const callsBefore = { ...world.calls };
 
     view.messageHandler?.({ type: 'refresh', busyKey: 'refresh' });
     await flush();
-    expect(view.html).toContain('Up to date');
+    expect(noticeTexts()).toContain('Up to date');
+    expect(world.calls.changeRequests).toBe(callsBefore.changeRequests + 1);
 
     await new Promise((resolve) => setTimeout(resolve, 120));
-    expect(view.html).not.toContain('Up to date');
     expect(host.progress.open).toBe(0);
-    expect(world.calls).toEqual(callsBefore);
+    expect(posted('verdict:regions').at(-1)?.regions).not.toHaveProperty('sidebar-notice', expect.stringContaining('Up to date'));
+  });
+
+  it('a refresh over fresh held data shows what the fetch found', async () => {
+    await readySidebar({ upToDateMs: 40 });
+    world.crs = [{ ...changeRequest(), title: 'Rename the tenant header' }];
+
+    view.messageHandler?.({ type: 'refresh', busyKey: 'refresh' });
+    await flush();
+    expect(view.html).toContain('Rename the tenant header');
+    expect(noticeTexts()).not.toContain('Up to date');
+    expect(host.progress.open).toBe(0);
+  });
+
+  it('two refresh clicks during one fetch cost one fetch', async () => {
+    await readySidebar({ upToDateMs: 20 });
+    const callsBefore = world.calls.changeRequests;
+    let open!: () => void;
+    world.gate = new Promise<void>((resolve) => { open = resolve; });
+
+    view.messageHandler?.({ type: 'refresh', busyKey: 'refresh' });
+    view.messageHandler?.({ type: 'refresh', busyKey: 'refresh' });
+    await flush();
+    open();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(world.calls.changeRequests).toBe(callsBefore + 1);
+  });
+
+  it('a refresh whose fetch fails shows the failure in the sidebar and ends', async () => {
+    await readySidebar({ upToDateMs: 20 });
+    let fail!: (error: Error) => void;
+    world.gate = new Promise<void>((_resolve, reject) => { fail = reject; });
+
+    view.messageHandler?.({ type: 'refresh', busyKey: 'refresh' });
+    await flush();
+    fail(new Error('offline'));
+    await flush();
+
+    expect(noticeTexts()).toContain('offline');
+    expect(noticeTexts()).not.toContain('Up to date');
+    expect(posted('verdict:busy').at(-1)).toEqual({ type: 'verdict:busy', keys: [] });
+    expect(host.progress.open).toBe(0);
   });
 
   describe('refresh over a stale copy (the background fetch is still running)', () => {
@@ -679,8 +802,8 @@ describe('sidebar clicks answer at once and always end (C68)', () => {
 
     it('does not say "Up to date" before the background fetch lands', async () => {
       const { land } = await staleRefresh();
-      expect(view.html).not.toContain('Up to date');
-      expect(view.html).toContain('Checking for updates…');
+      expect(noticeTexts()).not.toContain('Up to date');
+      expect(noticeTexts()).toContain('Checking for updates…');
       expect(host.progress.open).toBe(1);
       land();
       // Let the "Up to date" moment that follows end inside this test.
@@ -692,9 +815,9 @@ describe('sidebar clicks answer at once and always end (C68)', () => {
       const { land } = await staleRefresh();
       land();
       await flush();
-      expect(view.html).toContain('Up to date');
+      expect(noticeTexts()).toContain('Up to date');
       await new Promise((resolve) => setTimeout(resolve, 120));
-      expect(view.html).not.toContain('Up to date');
+      expect(posted('verdict:regions').at(-1)?.regions).not.toHaveProperty('sidebar-notice', expect.stringContaining('Up to date'));
       expect(host.progress.open).toBe(0);
     });
 
@@ -704,16 +827,16 @@ describe('sidebar clicks answer at once and always end (C68)', () => {
       land();
       await flush();
       expect(view.html).toContain('Rename the tenant header');
-      expect(view.html).not.toContain('Up to date');
+      expect(noticeTexts()).not.toContain('Up to date');
       expect(host.progress.open).toBe(0);
     });
 
-    it('a failed background fetch ends the refresh without "Up to date" and without throwing', async () => {
+    it('a failed fetch ends the refresh with the failure shown, not "Up to date"', async () => {
       const { fail } = await staleRefresh();
       fail(new Error('offline'));
       await flush();
-      expect(view.html).not.toContain('Up to date');
-      expect(view.html).not.toContain('Checking for updates…');
+      expect(noticeTexts()).not.toContain('Up to date');
+      expect(noticeTexts()).toContain('offline');
       expect(host.progress.open).toBe(0);
     });
   });

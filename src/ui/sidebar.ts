@@ -99,11 +99,17 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
    * Whether the current webview's REGIONS_SCRIPT has armed itself and
    * echoed `verdictReady` — the same handshake `AppSurface` uses for its
    * panels (appSurface.ts:22-40, 113-131), reimplemented here because a
-   * `WebviewView` is not an `AppRoute` (issue #46 task 2.5). `patch()`
-   * falls back to a full assignment whenever this is false, so readiness is
-   * never load-bearing for correctness, only for avoiding it.
+   * `WebviewView` is not an `AppRoute` (issue #46 task 2.5). While it is
+   * false a patch is not sent and the document is not reassigned: the update
+   * is owed (`updateOwed`) and goes out as one regions patch when the page
+   * says it is ready (C75). A full paint renders the same state, so it
+   * clears the debt.
    */
   private ready = false;
+  /** A patch or a click's end came while the page was not ready; `verdictReady` sends it. */
+  private updateOwed = false;
+  /** The data state the current full document was rendered from; a landing that would render the same is skipped. */
+  private shownDataKey?: string;
   private activeReview?: SidebarActiveReview;
   private pendingReview?: SidebarPendingReview;
   private threads?: SidebarThreads;
@@ -167,6 +173,9 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
 
   setSetup(setup?: SidebarSetup): void {
     this.setup = setup;
+    // The checklist is a patchable region; the data read behind it paints
+    // only when the data differs from what the page shows.
+    this.patch();
     void this.render();
   }
 
@@ -200,6 +209,8 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
     this.ready = false;
     // The new document holds no pod data yet, whatever the last one showed.
     this.placeholderPodId = undefined;
+    this.updateOwed = false;
+    this.shownDataKey = undefined;
     // Before the options, never after (see renderSidebarPlaceholderHtml):
     // VS Code answers a content-options change by re-sending the html the
     // view is currently holding, which is the empty string it was created
@@ -231,6 +242,13 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
           return;
         }
         this.ready = true;
+        if (this.updateOwed) {
+          // Something changed while the page was arming: send it as one patch
+          // plus the busy keys, instead of a second whole document.
+          this.updateOwed = false;
+          this.patch();
+          void view.webview.postMessage({ type: 'verdict:busy', keys: [...this.busy] });
+        }
         return;
       }
       void this.onMessage(message as SidebarMessage);
@@ -267,6 +285,9 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
    */
   private paint(view: vscode.WebviewView, data: SidebarDataState): void {
     this.podState = data;
+    this.shownDataKey = JSON.stringify(data);
+    // The document carries the current state, so nothing is owed to the page.
+    this.updateOwed = false;
     // Whatever is painted now replaces the loading placeholder, if it was up.
     this.placeholderPodId = undefined;
     // Mirrors AppSurface.setHtml (appSurface.ts:67-70): a full assignment
@@ -291,11 +312,12 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
     const view = this.view;
     if (!view) return;
     if (!this.ready) {
-      // Not yet armed (page still loading, or resolveWebviewView's own
-      // first render() has not painted yet) — readiness is never
-      // load-bearing for correctness, so fall back to a full assignment
-      // from the same held state (appSurface.ts:31-33).
-      this.paint(view, this.podState);
+      // Not yet armed: the page is loading the document just assigned (or
+      // resolveWebviewView's own first render() has not painted yet). That
+      // document is current as of its paint, and `verdictReady` sends what
+      // changed since as one patch. Another whole document here would only
+      // restart the page's load (C75).
+      this.updateOwed = true;
       return;
     }
     const regions = renderSidebarRegions(this.currentState(view.webview));
@@ -322,7 +344,12 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
       data.workItems,
       changesetDetectionOptions(this.deps.globalState, pod.id),
     ).map((changeset) => ({ id: changeset.id, name: changeset.name }));
-    this.paint(view, { ...toSidebarViewState(data, this.podStore.list()), changesets });
+    const state: SidebarDataState = { ...toSidebarViewState(data, this.podStore.list()), changesets };
+    // A landing that renders what the page already shows is not painted
+    // again: the store's notification and the read's own fetch both land the
+    // same data, and a whole document restarts the page's load (C75).
+    if (this.shownDataKey !== undefined && this.shownDataKey === JSON.stringify(state)) return;
+    this.paint(view, state);
   }
 
   private async render(): Promise<void> {
@@ -418,15 +445,15 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
 
   /**
    * A click ended: repaint the notice if it changed and tell the page which
-   * controls are still busy. A page that has not armed yet gets the whole
-   * document instead, which carries the same state.
+   * controls are still busy. A page that has not armed yet is owed both, and
+   * gets them as one patch when it says it is ready.
    */
   private settled(): void {
     const view = this.view;
     if (!view) return;
     if (!this.ready) {
       this.noticeUnsent = false;
-      this.paint(view, this.podState);
+      this.updateOwed = true;
       return;
     }
     if (this.noticeUnsent) {
@@ -449,21 +476,24 @@ export class VerdictSidebarProvider implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Refresh reads the shared store: inside its freshness window that fetches
-   * nothing and repaints the same data. So it says what it is doing, and when
-   * nothing changed it says "Up to date" for a moment. It adds no platform call.
+   * An explicit Refresh always fetches (`AppStore.forceRefresh` ignores the
+   * freshness window and joins an interactive fetch already running). It says
+   * what it is doing, and when nothing changed it says "Up to date" for a
+   * moment. A failed fetch rejects, so the click's error path shows it.
    */
   private async refreshWithFeedback(): Promise<void> {
     this.setNotice({ text: stageText('checkingForUpdates'), error: false });
     try {
-      const before = JSON.stringify(this.podState);
-      await this.render();
-      // A stale copy paints at once and revalidates behind the paint: judge
-      // only after that fetch lands (its notification repaints a change), and
-      // say nothing when it failed.
       const pod = this.podStore.activePod;
-      const landed = pod ? await this.deps.appStore.settled(pod.id) : true;
-      if (landed && JSON.stringify(this.podState) === before && this.view) {
+      const before = JSON.stringify(this.podState);
+      // Started before the repaint: with nothing held the repaint's own read
+      // joins this fetch instead of starting a second one. Held data paints at
+      // once; the store's notification repaints it when the fetch changed it.
+      const forced = pod ? this.deps.appStore.forceRefresh(pod) : undefined;
+      const rendered = this.render();
+      await forced;
+      await rendered;
+      if (JSON.stringify(this.podState) === before && this.view) {
         this.setNotice({ text: stageText('upToDate'), error: false });
         await new Promise((resolve) => setTimeout(resolve, this.deps.upToDateMs ?? UP_TO_DATE_MS));
       }

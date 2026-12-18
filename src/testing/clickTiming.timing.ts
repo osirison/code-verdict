@@ -101,6 +101,7 @@ function wire(world: World) {
     workspaceState: world.workspaceState,
     globalState: world.globalState,
     runs: world.runs,
+    appStore: world.appStore,
   };
   const dashboardDeps = {
     submittedRefs: () => world.reviewHistory.submittedRefs(),
@@ -333,10 +334,13 @@ for (const profile of PROFILES) {
       app.sidebar.resolveWebviewView(app.sidebarHost.view as never);
       await settle(2000);
       const result = await measure('cmd:codeVerdict.refresh', profile, async () => {
+        // What the palette command does: one forced fetch, shared by the screens that repaint.
+        const forced = world.appStore.forceRefresh(world.podStore.activePod!);
         app.sidebar.refresh();
         await DashboardPanel.refreshIfOpen();
+        await forced;
       });
-      result.notes.push('store fresh: read() serves held data, no call');
+      result.notes.push('store fresh, but an explicit Refresh always fetches: one pod fetch');
       results.push(result);
     });
 
@@ -347,11 +351,12 @@ for (const profile of PROFILES) {
         surfaces: ['sidebar'],
       });
       results.push(cold);
-      // The script-free first document, the "Loading…" placeholder, and the three
-      // that follow the fetch (two of them identical, older than C68). The
-      // placeholder is painted once: a page that never ran a script said nothing
-      // that could make the sidebar paint it again.
-      expect(cold.htmlRenders).toBe(5);
+      // The script-free first document, the "Loading…" placeholder, and the data
+      // landing once (C75: it used to land three times, two of them identical).
+      // The placeholder is painted once: a page that never ran a script said
+      // nothing that could make the sidebar paint it again.
+      expect(cold.htmlRenders).toBe(3);
+      expect(cold.identical).toBe(0);
     });
 
     it('posted:open, toggleThread, reply', async () => {
