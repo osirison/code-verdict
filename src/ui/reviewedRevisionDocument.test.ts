@@ -7,6 +7,7 @@ const host = vi.hoisted(() => ({
   provider: undefined as { provideTextDocumentContent(uri: unknown): string } | undefined,
   scheme: undefined as string | undefined,
   opened: [] as unknown[],
+  tabGroups: undefined as { all: Array<{ tabs: unknown[] }>; close: (tabs: unknown[]) => unknown } | undefined,
 }));
 
 vi.mock('vscode', () => {
@@ -18,6 +19,11 @@ vi.mock('vscode', () => {
     Uri: { from: uri },
     Disposable: class {
       constructor(readonly dispose: () => void) {}
+    },
+    window: {
+      get tabGroups() {
+        return host.tabGroups;
+      },
     },
     workspace: {
       registerTextDocumentContentProvider: (scheme: string, provider: { provideTextDocumentContent(uri: unknown): string }) => {
@@ -45,6 +51,30 @@ describe('the reviewed revision document (issue #70)', () => {
     host.provider = undefined;
     host.scheme = undefined;
     host.opened = [];
+    host.tabGroups = undefined;
+  });
+
+  it('closes the tabs of its scheme when it is registered: a tab restored after a restart has no text to show', async () => {
+    const { registerReviewedRevisionDocuments, REVIEWED_REVISION_SCHEME, ReviewedRevisionDocuments } = await import('./reviewedRevisionDocument.js');
+    const restored = { input: { uri: { scheme: REVIEWED_REVISION_SCHEME, path: '/src/a.ts' } } };
+    const other = { input: { uri: { scheme: 'file', path: '/src/a.ts' } } };
+    const noInput = { input: undefined };
+    const close = vi.fn(async () => true);
+    host.tabGroups = { all: [{ tabs: [restored, other] }, { tabs: [noInput] }], close };
+
+    registerReviewedRevisionDocuments(new ReviewedRevisionDocuments());
+
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledWith([restored]);
+  });
+
+  it('registers without error when the host has no tab groups, and closes nothing when no tab uses the scheme', async () => {
+    const { registerReviewedRevisionDocuments, ReviewedRevisionDocuments } = await import('./reviewedRevisionDocument.js');
+    expect(() => registerReviewedRevisionDocuments(new ReviewedRevisionDocuments())).not.toThrow();
+    const close = vi.fn(async () => true);
+    host.tabGroups = { all: [{ tabs: [{ input: { uri: { scheme: 'file' } } }] }], close };
+    registerReviewedRevisionDocuments(new ReviewedRevisionDocuments());
+    expect(close).not.toHaveBeenCalled();
   });
 
   it('registers one read-only scheme and serves the head text published for a URI', async () => {
@@ -98,6 +128,23 @@ describe('the reviewed revision document (issue #70)', () => {
       expect(located?.document.getText()).toBe(HEAD_TEXT);
       expect(located?.line).toBe(3);
       expect(host.opened.every((target) => (target as { scheme: string }).scheme === REVIEWED_REVISION_SCHEME)).toBe(true);
+    });
+
+    it('in a multi-root workspace reads and names the provider-relative path, not the root-labelled one', async () => {
+      const { ReviewedRevisionDocuments, reviewedRevisionLocator, REVIEWED_REVISION_SCHEME } = await import('./reviewedRevisionDocument.js');
+      const { providerRelativePath } = await import('../app/modelVisiblePath.js');
+      const documents = new ReviewedRevisionDocuments();
+      host.scheme = REVIEWED_REVISION_SCHEME;
+      host.provider = documents;
+      // Like the source: it knows the provider-relative path only.
+      const read = vi.fn(async (_head: string, path: string) => (path === 'src/auth/token.ts' ? HEAD_TEXT : undefined));
+      const locate = reviewedRevisionLocator(documents, () => ({ repoId: 'acme/core', headSha: HEAD }), read, (path) => providerRelativePath(path, 'web'));
+
+      const located = await locate({ ...ANCHOR, file: 'web/src/auth/token.ts' });
+
+      expect(read).toHaveBeenCalledWith(HEAD, 'src/auth/token.ts');
+      expect(located?.line).toBe(3);
+      expect(located?.document.uri).toMatchObject({ scheme: REVIEWED_REVISION_SCHEME, path: '/src/auth/token.ts' });
     });
 
     it.each([

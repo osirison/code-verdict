@@ -169,10 +169,12 @@ vi.mock('./reviewedRevisionDocument', () => ({
     _documents: unknown,
     head: () => { repoId: string; headSha: string } | undefined,
     read: (headSha: string, path: string) => Promise<string | undefined>,
+    providerPath: (path: string) => string = (path) => path,
   ) => async (anchor: { file: string }) => {
     const at = head();
-    const text = at ? await read(at.headSha, anchor.file) : undefined;
-    world.headFileAsked.push({ repoId: at?.repoId, headSha: at?.headSha, path: anchor.file, text });
+    const path = providerPath(anchor.file);
+    const text = at ? await read(at.headSha, path) : undefined;
+    world.headFileAsked.push({ repoId: at?.repoId, headSha: at?.headSha, path, text });
     return undefined;
   },
 }));
@@ -2429,6 +2431,39 @@ describe.each(FORGE_SHAPES)('the review screen draws the reviewed revision, not 
     html = panel.webview.html;
     expect(html).toContain('3 files, +3 −0');
     expect(html).not.toContain('data-reviewed-diff');
+  });
+
+  it('a clean record without a files-read count does not say "0 files read" while the reviewed diff is loading or unavailable, and counts the reviewed files once it is ready', async () => {
+    const cleanWithoutCount = (): SessionDraft =>
+      retainedFromRun({
+        review: review([]),
+        ranAt: RAN_AT,
+        agentId: BUILTIN_AGENT_DESCRIPTOR.id,
+        agentLabel: 'Security Reviewer',
+        modelId: 'lm:acme/turbo',
+        candidates: [{ severity: 'minor', category: 'style', confidence: 40, reason: 'belowConfidence', count: 2 }],
+      });
+    const pending = deferred<ReviewedDiff>();
+    reviewedByHead.set('aaaa', pending.promise);
+    const h = await harness(cleanWithoutCount());
+    await h.open();
+
+    let html = panel.webview.html;
+    expect(html).toContain('No findings above your criteria');
+    expect(html).not.toContain('files read');
+    expect(html).toContain('2 candidate observations scored — none cleared the');
+
+    pending.resolve({ state: 'ready', baseSha: 'base-aaaa', headSha: 'aaaa', files: DIFF.files });
+    await settle(h);
+    html = panel.webview.html;
+    expect(html).toContain('3 files read, 2 candidate observations scored');
+
+    reviewedByHead.set('aaaa', { state: 'unavailable', reason: 'The commit is not in the local store.' });
+    const unavailable = await harness(cleanWithoutCount());
+    await unavailable.open();
+    html = panel.webview.html;
+    expect(html).not.toContain('files read');
+    expect(html).toContain('2 candidate observations scored — none cleared the');
   });
 
   it('after Re-anchor the reviewed diff is requested for the new head, and the screen follows it', async () => {

@@ -62,7 +62,24 @@ export class ReviewedRevisionDocuments implements vscode.TextDocumentContentProv
 export const reviewedRevisions = new ReviewedRevisionDocuments();
 
 export function registerReviewedRevisionDocuments(documents: ReviewedRevisionDocuments = reviewedRevisions): vscode.Disposable {
+  // A tab VS Code restores after a restart names a file this provider holds no text for; close it
+  // rather than show an empty read-only file under the real path.
+  closeRestoredTabs();
   return vscode.workspace.registerTextDocumentContentProvider(REVIEWED_REVISION_SCHEME, documents);
+}
+
+function closeRestoredTabs(): void {
+  try {
+    const groups = vscode.window?.tabGroups;
+    if (!groups) return;
+    const tabs = groups.all
+      .flatMap((group) => group.tabs)
+      .filter((tab) => (tab.input as { uri?: { scheme?: string } } | undefined)?.uri?.scheme === REVIEWED_REVISION_SCHEME);
+    if (tabs.length === 0) return;
+    void Promise.resolve(groups.close(tabs)).catch(() => undefined);
+  } catch {
+    // A host without tab groups has nothing to close.
+  }
 }
 
 /**
@@ -74,13 +91,16 @@ export function reviewedRevisionLocator(
   documents: ReviewedRevisionDocuments,
   head: () => { readonly repoId: string; readonly headSha: string } | undefined,
   read: (headSha: string, path: string) => Promise<string | undefined>,
+  /** An item's file as the provider names it (in a multi-root workspace the item's path can carry a root label). */
+  providerPath: (path: string) => string = (path) => path,
 ): InDiffLocator {
   return async (anchor) => {
     const at = head();
     if (!at) return undefined;
+    const file = providerPath(anchor.file);
     let text: string | undefined;
     try {
-      text = await read(at.headSha, anchor.file);
+      text = await read(at.headSha, file);
     } catch {
       return undefined;
     }
@@ -89,7 +109,7 @@ export function reviewedRevisionLocator(
     if (resolved.state === 'lost') return undefined;
     let document: vscode.TextDocument;
     try {
-      document = await vscode.workspace.openTextDocument(documents.publish(at.repoId, at.headSha, anchor.file, text));
+      document = await vscode.workspace.openTextDocument(documents.publish(at.repoId, at.headSha, file, text));
     } catch {
       return undefined;
     }

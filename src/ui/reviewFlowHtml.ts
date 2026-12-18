@@ -335,7 +335,7 @@ export interface FlowViewState {
   memberOfChangeset?: { id: string; name: string; memberCount: number };
   // clean
   candidates: CandidateBucket[];
-  filesRead: number;
+  filesRead?: number;
   // summary
   summaryText: string;
   /** Accepted changed-file findings that cannot be proven on a line currently in the diff. */
@@ -2169,7 +2169,7 @@ function renderClean(s: FlowViewState): string {
     <div class="ok-circle">✓</div>
     <h1>No findings above your criteria</h1>
     ${conclusionBlock(s)}
-    <p class="lede">${s.filesRead} files read, ${totalFiltered} candidate observations scored — none cleared the ${s.criteria.severityFloor} floor at ${s.criteria.minConfidence}% confidence.</p>
+    <p class="lede">${s.filesRead === undefined ? '' : `${s.filesRead} files read, `}${totalFiltered} candidate observations scored — none cleared the ${s.criteria.severityFloor} floor at ${s.criteria.minConfidence}% confidence.</p>
     ${
       s.candidates.length > 0
         ? `<div class="card filtered">

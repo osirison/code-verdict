@@ -320,6 +320,7 @@ export class ReviewFlowPanel {
       return headSha ? { repoId: this.ref.repoId, headSha } : undefined;
     },
     (headSha, path) => this.reviewedDiffs.readHeadFile(headSha, path),
+    (path) => this.providerFilePath(path),
   ));
   private inDiffKey = '';
   private focusWatch?: vscode.Disposable;
@@ -2299,7 +2300,7 @@ export class ReviewFlowPanel {
       // is gone once the run is over, and these two are the whole content of
       // the clean screen, which has to survive being re-opened.
       candidates: this.retained?.candidates ?? [],
-      filesRead: this.retained?.filesRead ?? drawn?.length ?? 0,
+      filesRead: this.retained?.filesRead ?? drawn?.length,
       attachmentWarnings: this.retained?.attachmentWarnings ?? [],
       summaryText: this.summaryText,
       withheldInlineItemIds,
