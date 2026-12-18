@@ -152,6 +152,13 @@ export interface DispatcherMember extends EvidenceLedgerMember {
    */
   readonly titleIncluded: boolean;
   readonly descriptionIncluded: boolean;
+  /**
+   * The linked-item numbers the reviewer removed on the Run screen. The model's
+   * own `getIssueDetails` lookup of one of them is refused; every other lookup,
+   * including an issue the description never linked, is unchanged. A linked item
+   * records only its number (never a repository), so the match is by number alone.
+   */
+  readonly linkedItemIdsRemoved: readonly string[];
 }
 
 /** What the model sees in place of a title the reviewer switched off; `title` is a required string on the normalised detail. */
@@ -1368,6 +1375,10 @@ export function createHostToolDispatcher(options: HostToolDispatcherOptions): Ho
   async function handleGetIssueDetails(member: DispatcherMember, request: GetIssueDetailsToolRequest, execute: ProviderCallExecutor): Promise<{ result: HostToolResult; evidenceBytes: number }> {
     const method = member.connection.getIssueDetails;
     if (!method) return { result: nonContent(request, 'unavailable', 'This connection cannot fetch issue details.'), evidenceBytes: 0 };
+    // Before the provider is asked: what the reviewer removed is not fetched, not registered, not shown.
+    if (member.linkedItemIdsRemoved.includes(String(request.request.issueNumber).trim().replace(/^#/, ''))) {
+      return { result: nonContent(request, 'contentDeclined', 'The reviewer removed this item on the Run screen, so it is not sent on this run.'), evidenceBytes: 0 };
+    }
     const result = await execute(() => method.call(member.connection, { ...request.request, snapshot: snapshotOf(member) }));
     switch (result.state) {
       case 'complete':

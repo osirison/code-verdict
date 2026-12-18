@@ -105,7 +105,7 @@ function fullCapabilities(overrides: Partial<MemberCapabilities['reviewInvestiga
 }
 
 function makeMember(connection: Connection & Partial<InvestigationOperations>, capabilities: MemberCapabilities = fullCapabilities(), switches: Partial<Pick<DispatcherMember, 'titleIncluded' | 'descriptionIncluded'>> & { linkedItemIdsRemoved?: readonly string[] } = {}): DispatcherMember {
-  return { memberId: 'm1', repositoryId: SNAPSHOT.repoId, baseSha: SNAPSHOT.baseSha, headSha: SNAPSHOT.headSha, changeRequestNumber: '42', connection, capabilities, investigationSource: fakeInvestigationSource(connection), titleIncluded: true, descriptionIncluded: true, ...switches };
+  return { memberId: 'm1', repositoryId: SNAPSHOT.repoId, baseSha: SNAPSHOT.baseSha, headSha: SNAPSHOT.headSha, changeRequestNumber: '42', connection, capabilities, investigationSource: fakeInvestigationSource(connection), titleIncluded: true, descriptionIncluded: true, linkedItemIdsRemoved: [], ...switches };
 }
 
 const NEVER_GRANTED_EVALUATION: CompletionEvaluation = evaluateCompletionGate({
@@ -261,6 +261,7 @@ describe('validation order (task 9.2)', () => {
         investigationSource: fakeInvestigationSource(operations),
         titleIncluded: true,
         descriptionIncluded: true,
+        linkedItemIdsRemoved: [],
       };
     }
 
@@ -1050,8 +1051,8 @@ function twoMemberSetup(
   connections: { m1: Connection & Partial<InvestigationOperations>; m2: Connection & Partial<InvestigationOperations> },
   overrides: Partial<HostToolDispatcherOptions> = {},
 ): DispatcherHarness {
-  const m1: DispatcherMember = { memberId: 'm1', repositoryId: SNAPSHOT.repoId, baseSha: SNAPSHOT.baseSha, headSha: SNAPSHOT.headSha, changeRequestNumber: '42', connection: connections.m1, capabilities: fullCapabilities(), investigationSource: fakeInvestigationSource(connections.m1), titleIncluded: true, descriptionIncluded: true };
-  const m2: DispatcherMember = { memberId: 'm2', repositoryId: SNAPSHOT_2.repoId, baseSha: SNAPSHOT_2.baseSha, headSha: SNAPSHOT_2.headSha, changeRequestNumber: '77', connection: connections.m2, capabilities: fullCapabilities(), investigationSource: fakeInvestigationSource(connections.m2), titleIncluded: true, descriptionIncluded: true };
+  const m1: DispatcherMember = { memberId: 'm1', repositoryId: SNAPSHOT.repoId, baseSha: SNAPSHOT.baseSha, headSha: SNAPSHOT.headSha, changeRequestNumber: '42', connection: connections.m1, capabilities: fullCapabilities(), investigationSource: fakeInvestigationSource(connections.m1), titleIncluded: true, descriptionIncluded: true, linkedItemIdsRemoved: [] };
+  const m2: DispatcherMember = { memberId: 'm2', repositoryId: SNAPSHOT_2.repoId, baseSha: SNAPSHOT_2.baseSha, headSha: SNAPSHOT_2.headSha, changeRequestNumber: '77', connection: connections.m2, capabilities: fullCapabilities(), investigationSource: fakeInvestigationSource(connections.m2), titleIncluded: true, descriptionIncluded: true, linkedItemIdsRemoved: [] };
   const ledger = createEvidenceLedger(
     { runId: 'r1', lineageId: 'l1', attempt: 1 },
     [

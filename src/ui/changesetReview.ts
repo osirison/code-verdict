@@ -408,6 +408,14 @@ export class ChangesetReviewPanel {
     return { ...context, includeTitle, includeDescription, linkedItems };
   }
 
+  /** Linked-item numbers switched off for this member; kept apart from `promptContext`, which returns nothing once every item is off. */
+  private removedLinkedItemNumbers(member: ChangesetAgentMember): string[] {
+    return (member.context?.linkedItems ?? [])
+      .filter((item, index) => !(this.autoContextEnabled.get(this.autoContextId(member, `linked:${index}:${item.number}`))
+        ?? contextSourceEnabledByDefault('linkedItem', this.autoContextDefaults)))
+      .map((item) => item.number);
+  }
+
   private attachmentsForMember(member: ChangesetAgentMember): Attachment[] {
     return this.attachmentEntries()
       .filter((entry) => entry.repoId === member.ref.repoId && entry.crNumber === member.ref.number)
@@ -446,11 +454,13 @@ export class ChangesetReviewPanel {
 
   /** Task 15.8: `promptMembers()`, slimmed to what `RunInput` carries — see that method's own doc comment. */
   private runMembers(): ChangesetRunMember[] {
-    return this.promptMembers().map((member) => ({
+    return this.promptMembers().map((member, index) => ({
       ref: member.ref,
       baseSha: member.diff.baseSha,
       headSha: member.diff.headSha,
       context: member.context,
+      // `promptMembers` is `this.members` in order; its context is already gone when every item is off.
+      removedLinkedItemNumbers: this.removedLinkedItemNumbers(this.members[index]!),
       attachments: member.attachments,
     }));
   }

@@ -1430,6 +1430,8 @@ export function createHarnessAttempt(options: HarnessAttemptOptions): HarnessAtt
       // The reviewer's Run-screen switches, from the immutable snapshot.
       titleIncluded: snap.context.titleIncluded,
       descriptionIncluded: snap.context.descriptionIncluded,
+      // Absent on a run stored before the field existed, which removed nothing.
+      linkedItemIdsRemoved: snap.context.linkedItemIdsRemoved ?? [],
     };
   });
 

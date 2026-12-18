@@ -352,6 +352,7 @@ interface RawMember {
   readonly baseSha: string;
   readonly headSha: string;
   readonly context?: ReviewContext;
+  readonly removedLinkedItemNumbers?: readonly string[];
   readonly attachments?: readonly Attachment[];
 }
 
@@ -364,6 +365,7 @@ function rawMembersFrom(input: RunInput): readonly RawMember[] {
         baseSha: input.target.baseSha,
         headSha: input.target.headSha,
         context: input.target.reviewContext,
+        removedLinkedItemNumbers: input.target.removedLinkedItemNumbers,
         attachments: input.target.attachments,
       },
     ];
@@ -374,6 +376,7 @@ function rawMembersFrom(input: RunInput): readonly RawMember[] {
     baseSha: member.baseSha,
     headSha: member.headSha,
     context: member.context,
+    removedLinkedItemNumbers: member.removedLinkedItemNumbers,
     attachments: member.attachments,
   }));
 }
@@ -635,6 +638,7 @@ async function buildCandidateAssembly(
       ...(selection.record ? { investigationSource: selection.record } : {}),
       rootAgentsPolicy: rootPolicies[index]!,
       context: member.context,
+      removedLinkedItemNumbers: member.removedLinkedItemNumbers,
       attachments: member.attachments,
     });
   }
