@@ -38,7 +38,7 @@
  * a reviewer remains free to choose `low` explicitly for full coverage.
  *
  * **This module also answers "where did each value come from".**
- * `readResolvedHarnessPolicy` at the bottom returns the same values plus the
+ * `resolveAttemptSettings` at the bottom returns the same values plus the
  * origin of each one, which is what an attempt writes into the agent trace
  * before it runs (`../app/harnessPolicyTrace.ts`). It is here and nowhere else
  * because `WorkspaceConfiguration.inspect` is the only API that separates a
@@ -50,7 +50,26 @@ import * as vscode from 'vscode';
 import { isRiskLevel, RISK_LEVELS, type RiskLevel } from '../domain/harnessCoverage';
 import { DEFAULT_HARNESS_POLICY, normalizeHarnessPolicy, type HarnessPolicy } from '../domain/harnessPolicy';
 import { DEFAULT_RISK_COVERAGE_RULES, risksAtLeast, type RiskCoverageRules } from '../app/harnessRiskFloors';
-import type { ResolvedHarnessPolicy, ResolvedHarnessSetting } from '../app/harnessPolicyTrace';
+import type {
+  AttemptSettings,
+  AttemptSettingsScope,
+  ResolvedHarnessPolicy,
+  ResolvedHarnessSetting,
+} from '../app/harnessPolicyTrace';
+import {
+  PROFILED_SETTING_KEYS,
+  isProfileName,
+  mergeMostThorough,
+  parseRepositories,
+  repositoryKey,
+  repositoryLayers,
+  profileLayer,
+  resolveProfiledSetting,
+  type LayeredValue,
+  type ProfileName,
+  type ProfiledSettingKey,
+  type SettingLayer,
+} from '../domain/settingsProfiles';
 
 export type { RiskLevel };
 
@@ -133,13 +152,18 @@ export function normalizeHarnessPolicySettings(raw: Partial<Record<string, unkno
   return normalizeHarnessPolicy(overrides);
 }
 
-/** The only reader for the harness policy settings; `harnessRuntime.ts` receives the normalized policy, never a raw config value. */
+/**
+ * The Settings screen's reader: the values at the "you" level, layers 0 to 2 of the profile chain
+ * (`../domain/settingsProfiles.ts`). With no profile chosen this is `config.get`, as it always was; with
+ * one chosen, the seven profiled keys show the profile's values unless the reviewer changed them.
+ * Repository layers are not here — they depend on which repository a run is for.
+ */
 export function readHarnessPolicy(): HarnessPolicy {
   const config = vscode.workspace.getConfiguration('codeVerdict');
   const raw: Record<string, unknown> = {};
   for (const { settingKey } of HARNESS_POLICY_SETTINGS) raw[settingKey] = config.get<unknown>(`harness.${settingKey}`);
   raw[SCOPE_INVESTIGATION_TO_CHANGED_FILES_SETTING] = config.get<unknown>(`harness.${SCOPE_INVESTIGATION_TO_CHANGED_FILES_SETTING}`);
-  return normalizeHarnessPolicySettings(raw);
+  return normalizeHarnessPolicySettings({ ...raw, ...youLevelOverrides(config) });
 }
 
 /** `HarnessPolicy` field values converted back to the units the settings (and the panel) use. */
@@ -175,24 +199,20 @@ export function normalizeHarnessCoverageRules(minRiskRaw: unknown): RiskCoverage
   };
 }
 
-export function readHarnessCoverageRules(): RiskCoverageRules {
-  const config = vscode.workspace.getConfiguration('codeVerdict');
-  return normalizeHarnessCoverageRules(config.get<unknown>(`harness.${REQUIRE_INSPECTION_MIN_RISK_SETTING}`));
-}
-
-/** The raw enum value, for display in the settings panel — `readHarnessCoverageRules` above returns the derived `RiskCoverageRules` the harness actually runs on. */
+/** The raw enum value, for display in the settings panel — a review itself runs on the derived `RiskCoverageRules` that `resolveAttemptSettings` returns. */
 export function readRequireInspectionMinRisk(): RiskLevel {
   const config = vscode.workspace.getConfiguration('codeVerdict');
-  return normalizeRequireInspectionMinRisk(config.get<unknown>(`harness.${REQUIRE_INSPECTION_MIN_RISK_SETTING}`));
+  return normalizeRequireInspectionMinRisk(
+    youLevelOverrides(config)?.[REQUIRE_INSPECTION_MIN_RISK_SETTING] ?? config.get<unknown>(`harness.${REQUIRE_INSPECTION_MIN_RISK_SETTING}`),
+  );
 }
 
 /** `risksAtLeast('low')` is exactly `RISK_LEVELS` — restated here only so a test can assert the two never quietly diverge. */
 export const FULL_RISK_COVERAGE: readonly RiskLevel[] = RISK_LEVELS;
 
 /**
- * The same values `readHarnessPolicy`/`readHarnessCoverageRules` resolve, plus **where each one
- * came from** — the record `harnessRuntime.ts` writes into the agent trace at attempt start
- * (`../app/harnessPolicyTrace.ts`).
+ * The same values `readHarnessPolicy` resolves, plus **where each one came from** — the record
+ * `harnessRuntime.ts` writes into the agent trace at attempt start (`../app/harnessPolicyTrace.ts`).
  *
  * ## `inspect`, not `get`, and that is the whole trick
  *
@@ -248,7 +268,7 @@ function classify(settingKey: string, resolved: number | boolean | string, suppl
 }
 
 /**
- * Pure half of `readResolvedHarnessPolicy`: `effective` is what `config.get` returned (keyed by
+ * Pure half of `resolveAttemptSettings`: `effective` is what `config.get` returned (keyed by
  * `settingKey`), `supplied` is the user-layer-only view from `config.inspect`. Emits one entry per
  * key in `HARNESS_SETTING_KEYS` order — the numeric table first, in settings-panel order, then the
  * boolean, then the risk enum — so a reviewer reads the block in the order the settings UI shows
@@ -256,7 +276,7 @@ function classify(settingKey: string, resolved: number | boolean | string, suppl
  *
  * `requireInspectionMinRisk` is here even though the harness receives it as a derived
  * `RiskCoverageRules` through its own getter: the reviewer sets a level, so the level is what the
- * block must state. The derived rule set stays `readHarnessCoverageRules`'s job and is unaffected.
+ * block must state. The derived rule set is `normalizeHarnessCoverageRules`' job and is unaffected.
  */
 export function resolveHarnessPolicySettings(
   effective: Partial<Record<string, unknown>>,
@@ -285,14 +305,113 @@ export function resolveHarnessPolicySettings(
 }
 
 /**
- * The reader production wiring hands the harness runtime (`extension.ts`), as a getter — one
- * configuration read per attempt built, producing the policy and its provenance together so the two
- * can never describe different configurations (`ResolvedHarnessPolicy`'s own doc comment).
+ * ## Profiles: the layers, read from `inspect`
  *
- * Supersedes `readHarnessPolicy` for the runtime; `readHarnessPolicy` stays for the settings panel,
- * which needs the values and not where they came from.
+ * `codeVerdict.profile` and `codeVerdict.repositories` are application-scoped, so only the user's own
+ * `globalValue` is read, and never merged with another scope: VS Code does not merge objects across
+ * scopes for us and a workspace file must not be able to change how thorough a review is.
+ *
+ * Only the seven keys in `PROFILE_TABLE` go through the chain. The other eight harness keys stay on
+ * `config.get` and `classify` exactly as before, so a configuration with no profile anywhere resolves
+ * to the same policy, the same risk rules and the same trace block it always did — `resolveAttemptSettings`
+ * takes that path outright when nothing profile-related applies.
  */
-export function readResolvedHarnessPolicy(): ResolvedHarnessPolicy {
+const PROFILE_SETTING = 'profile';
+const REPOSITORIES_SETTING = 'repositories';
+
+/** The code default of a profiled key, in setting units: what `normalizeHarnessPolicy` falls back to. */
+function codeDefaultOf(settingKey: ProfiledSettingKey): unknown {
+  if (settingKey === REQUIRE_INSPECTION_MIN_RISK_SETTING) return DEFAULT_REQUIRE_INSPECTION_MIN_RISK;
+  if (settingKey === SCOPE_INVESTIGATION_TO_CHANGED_FILES_SETTING) return DEFAULT_HARNESS_POLICY.scopeInvestigationToChangedFiles;
+  return DEFAULT_HARNESS_SETTING_VALUES[settingKey];
+}
+
+/** The profile the user chose, if any. `unknown` is a value that is not one of ours, which is ignored and reported. */
+function chosenProfile(config: vscode.WorkspaceConfiguration): { name?: ProfileName; unknown: boolean; typed?: string } {
+  const raw = config.inspect<unknown>(PROFILE_SETTING)?.globalValue;
+  if (raw === undefined) return { unknown: false };
+  return isProfileName(raw) ? { name: raw, unknown: false } : { unknown: true, typed: describeTyped(raw) };
+}
+
+/** A value the user typed, as JSON and cut at 80 characters, so a long one cannot flood the trace. */
+function describeTyped(raw: unknown): string {
+  return (JSON.stringify(raw) ?? String(raw)).slice(0, 80);
+}
+
+/** Layers 0 to 2: the built-in value, your profile, your own change. */
+function youLayers(config: vscode.WorkspaceConfiguration, profile: ProfileName | undefined): SettingLayer[] {
+  const builtIn: Record<string, unknown> = {};
+  const you: Record<string, unknown> = {};
+  for (const key of PROFILED_SETTING_KEYS) {
+    const inspected = config.inspect<unknown>(`harness.${key}`);
+    builtIn[key] = inspected?.defaultValue;
+    // What `get()` reads without a resource: the workspace value if one is set, else the user's. An explicit
+    // null in the workspace is a set value (unusable, so rejected and reported), not a gap that falls through
+    // to the user's. Folder and language values are ignored, as they are today.
+    you[key] = inspected?.workspaceValue !== undefined ? inspected.workspaceValue : inspected?.globalValue;
+  }
+  const layers: SettingLayer[] = [{ kind: 'builtIn', label: 'built-in', values: builtIn }];
+  if (profile) layers.push(profileLayer('your profile', profile));
+  layers.push({ kind: 'you', label: 'you', values: you });
+  return layers;
+}
+
+/** Layers 0 to 2 resolved, only when the user chose a profile; `undefined` otherwise so callers keep `config.get`. */
+function youLevelOverrides(config: vscode.WorkspaceConfiguration): Partial<Record<string, unknown>> | undefined {
+  const { name } = chosenProfile(config);
+  if (!name) return undefined;
+  const layers = youLayers(config, name);
+  const overrides: Record<string, unknown> = {};
+  for (const key of PROFILED_SETTING_KEYS) overrides[key] = resolveProfiledSetting(key, layers, codeDefaultOf(key)).value;
+  return overrides;
+}
+
+/** What the lookup needs of a pod; `Pod` satisfies it. */
+export interface PodRepositoryFacts {
+  readonly instanceUrl: string;
+  readonly repos?: ReadonlyArray<{ readonly id: string; readonly path: string }>;
+}
+
+/** `<host>/<repository path>` for one repository of a pod, or `undefined` when either half is unknown. A bad URL is "unknown", never an error: it must not be able to fail a review. */
+function repositoryKeyFor(pod: PodRepositoryFacts | undefined, repoId: string): string | undefined {
+  const path = pod?.repos?.find((repo) => repo.id === repoId)?.path;
+  if (!pod || !path) return undefined;
+  try {
+    return repositoryKey(new URL(pod.instanceUrl).host, path);
+  } catch {
+    return undefined;
+  }
+}
+
+/** One profiled key's entry in the trace record, in the units the reviewer sets it in. */
+function layeredSetting(settingKey: ProfiledSettingKey, value: number | boolean | string, layered: LayeredValue): ResolvedHarnessSetting {
+  const named = layered.kind === 'profile' || layered.kind === 'repository';
+  return {
+    settingKey,
+    value,
+    origin: layered.kind === 'builtIn' ? 'default' : 'setting',
+    ...(named ? { layer: layered.label } : {}),
+    ...(layered.rejected.length > 0
+      ? { rejections: layered.rejected.map(({ label, value: supplied }) => ({ layer: label, supplied })) }
+      : {}),
+  };
+}
+
+/**
+ * The one configuration read an attempt makes: its policy, its risk coverage rules and where each
+ * value came from, for the repositories its target touches (`harnessRuntime.ts`'s
+ * `resolveAttemptSettings` dependency).
+ *
+ * `lookupPod` turns the run's pod id into the facts the repository key needs. `extraLayers` is the
+ * seam for ticket settings above the repository layers; nothing supplies one yet.
+ *
+ * Nothing here writes a setting. A profile is read, never copied into settings.json.
+ */
+export function resolveAttemptSettings(
+  scope: AttemptSettingsScope,
+  lookupPod: (podId: string) => PodRepositoryFacts | undefined,
+  extraLayers: readonly SettingLayer[] = [],
+): AttemptSettings {
   const config = vscode.workspace.getConfiguration('codeVerdict');
   const effective: Record<string, unknown> = {};
   const supplied: Record<string, unknown> = {};
@@ -300,5 +419,66 @@ export function readResolvedHarnessPolicy(): ResolvedHarnessPolicy {
     effective[settingKey] = config.get<unknown>(`harness.${settingKey}`);
     supplied[settingKey] = suppliedValue(config, `harness.${settingKey}`);
   }
-  return resolveHarnessPolicySettings(effective, supplied);
+
+  const profile = chosenProfile(config);
+  const repositories = parseRepositories(config.inspect<unknown>(REPOSITORIES_SETTING)?.globalValue);
+  const notes: string[] = [];
+  if (profile.unknown) notes.push(`codeVerdict.profile ${profile.typed ?? ''} is not one of quick, standard, thorough; ignored`);
+
+  const pod = lookupPod(scope.podId);
+  const memberKeys = new Map<string | undefined, string[]>();
+  for (const repoId of scope.repoIds.length > 0 ? scope.repoIds : [undefined]) {
+    const key = repoId === undefined ? undefined : repositoryKeyFor(pod, repoId);
+    memberKeys.set(key, [...(memberKeys.get(key) ?? []), ...(repoId === undefined ? [] : [repoId])]);
+  }
+  if (repositories.size > 0) {
+    for (const [key, repoIds] of [...memberKeys.entries()].sort(([a], [b]) => (a ?? '').localeCompare(b ?? ''))) {
+      notes.push(
+        key === undefined
+          ? `repository settings not looked up: path unknown (${repoIds.join(', ') || 'no repository'})`
+          : `repository ${key}: ${repositories.has(key) ? 'entry found' : 'no entry'} in codeVerdict.repositories`,
+      );
+    }
+  }
+  const lookupNotes = notes.length > 0 ? notes : undefined;
+
+  const matched = [...memberKeys.keys()].some((key) => key !== undefined && repositories.has(key));
+  if (!profile.name && !matched && extraLayers.length === 0) {
+    const today = resolveHarnessPolicySettings(effective, supplied);
+    return {
+      ...today,
+      riskCoverageRules: normalizeHarnessCoverageRules(effective[REQUIRE_INSPECTION_MIN_RISK_SETTING]),
+      ...(lookupNotes ? { notes: lookupNotes } : {}),
+    };
+  }
+
+  // Each member resolves its own chain; per key the most thorough value wins.
+  const base = youLayers(config, profile.name);
+  const perMember = [...memberKeys.keys()].map((key) => {
+    const entry = key === undefined ? undefined : repositories.get(key);
+    const layers = [...base, ...(key !== undefined && entry ? repositoryLayers(key, entry) : []), ...extraLayers];
+    return { repoKey: key ?? '', layers };
+  });
+  const layered = {} as Record<ProfiledSettingKey, LayeredValue>;
+  for (const key of PROFILED_SETTING_KEYS) {
+    layered[key] = mergeMostThorough(
+      key,
+      perMember.map(({ repoKey, layers }) => ({ repoKey, resolved: resolveProfiledSetting(key, layers, codeDefaultOf(key)) })),
+    );
+    effective[key] = layered[key].value;
+  }
+
+  const resolved = resolveHarnessPolicySettings(effective, supplied);
+  const settings = resolved.settings.map((entry) => {
+    if (!(PROFILED_SETTING_KEYS as readonly string[]).includes(entry.settingKey)) return entry;
+    const key = entry.settingKey as ProfiledSettingKey;
+    // `entry.value` is the normalized value in setting units; only its origin is replaced here.
+    return layeredSetting(key, entry.value, layered[key]);
+  });
+  return {
+    policy: resolved.policy,
+    settings,
+    riskCoverageRules: normalizeHarnessCoverageRules(effective[REQUIRE_INSPECTION_MIN_RISK_SETTING]),
+    ...(lookupNotes ? { notes: lookupNotes } : {}),
+  };
 }
