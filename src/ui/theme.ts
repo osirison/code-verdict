@@ -12,7 +12,8 @@
  *     --brand-fg keeps #fc6d26 for orange used as text
  *   --accent-h #1a86e0 -> #006cbd, --ok-strong-h #2ea043 -> #1e7a31 (hover
  *     states now darken, because white must stay readable on them)
- *   --agent #a371f7 -> #b085f8, --sev-blocker #f85149 -> #ff6a63 (on their tints)
+ *   --agent #a371f7 -> #b085f8, --sev-blocker #f85149 -> #ff6a63,
+ *     --sev-minor #4a9eff -> #66adff (on their tints)
  * .pill and .sev-nit use --fg-dim: the nit tint is too light for the dimmer greys.
  *
  * Product decision (overriding the README's theme-variable rule): the POC
@@ -69,7 +70,7 @@ export const VERDICT_TOKENS_CSS = `
   --sev-blocker-b: #f8514966;
   --sev-major: #d29922;
   --sev-major-t: #d2992222;
-  --sev-minor: #4a9eff;
+  --sev-minor: #66adff;
   --sev-minor-t: #4a9eff22;
   --nit-t: #8b8b8b22;
   --ok: #3fb950;
@@ -660,6 +661,7 @@ export const REGIONS_SCRIPT = `
       if (el) el.innerHTML = data.regions[id];
     }
     if (window.verdictKeysHints) window.verdictKeysHints();
+    document.dispatchEvent(new Event('verdict:patched'));
     if (window.verdictClickPatched) window.verdictClickPatched(entering);
     if (entering) {
       currentRoute = data.routeKey;

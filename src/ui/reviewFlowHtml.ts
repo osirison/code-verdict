@@ -879,12 +879,15 @@ textarea.summary { width: 100%; min-height: 96px; border: none; background: var(
   .tally-blocks { flex-wrap: wrap; }
   .tally { min-width: 88px; }
   .clean-col, .done-col { padding: 24px 14px; margin: 24px auto; }
-  .run-col { margin: 24px auto; }
+  .run-col { margin: 24px auto; width: 100%; }
   .filtered .bucket { flex-direction: column; gap: 2px; }
   .sum-card-head { flex-wrap: wrap; gap: 4px 10px; }
   .code-head { flex-wrap: wrap; gap: 4px 10px; }
   .agent-badge, .agent-origin { margin-left: 0; }
   .skel-title, .skel-meta { max-width: 100%; }
+  .context-chip { flex-wrap: wrap; }
+  .context-chip-label { flex: 1 1 100%; white-space: normal; }
+  .context-chip-cut { flex: none; }
 }
 ${MARKDOWN_CSS}
 `;
@@ -1719,7 +1722,7 @@ function renderRunning(s: FlowViewState): string {
     <div class="spinner"></div>
     <div class="agent-name">${e(agent?.label ?? '')}</div>
     <div class="run-phase">${e(lifecycleText)}</div>
-    ${actionText ? `<div class="run-action">${actionText}</div>` : ''}
+    ${actionText ? `<div class="run-action" title="${actionText}">${actionText}</div>` : ''}
     ${phaseRail(projection)}
     ${progressBar(projection)}
     <div class="run-live"><span><b id="run-elapsed" data-started="${s.runStartedAt ?? ''}">${e(elapsedClock(projection?.elapsedMs ?? 0))}</b> elapsed</span></div>

@@ -68,7 +68,7 @@ describe('sidebar fidelity (prototype navigation)', () => {
     expect(html).toContain("type: 'deletePod'");
     // The selecting rows keep their own hook: [data-pod] must not match the
     // delete buttons, or every delete would also switch pods.
-    expect(html).toContain('<button class="pod-row active" data-pod="platform" data-busy-key="pod:platform">');
+    expect(html).toContain('<button class="pod-row active" data-pod="platform" data-busy-key="pod:platform" type="button" aria-current="true">');
     // Styling is a class in the nonce'd <style> block; a style attribute is
     // silently dropped by the page CSP (issue #45).
     expect(html).toContain('.pod-delete {');

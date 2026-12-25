@@ -467,3 +467,85 @@ describe('leaving and returning to a route restores its view state (task 9.4)', 
     expect(scroll.y).toBe(0);
   });
 });
+
+// ---- C135: keyboard on rows (F2, F8), pod menu Escape (F9), filters kept (Q5) ----
+
+import { renderDashboardBody } from './dashboardHtml';
+
+const row = (n: string, repoId: string, project: string, scope: 'you' | 'them'): DashboardViewState['rows'][number] => ({
+  repoId, number: n, refLabel: `!${n}`, title: `Title ${n}`, author: 'kai', branch: 'b', project, scope,
+  ai: { label: 'no findings', cls: 'pill-ok' }, submitted: false, ciStatus: 'success', age: '1d',
+});
+const two: DashboardViewState = {
+  ...state,
+  projects: [{ id: '1', label: 'core', count: 2 }, { id: '2', label: 'web', count: 1 }],
+  rows: [row('10', '1', 'core', 'you'), row('11', '1', 'core', 'them'), row('12', '2', 'web', 'you')],
+};
+const page = (s: DashboardViewState): ReturnType<typeof loadPage> => loadPage(renderDashboardHtml(s, 'n'));
+const visible = (dom: JSDOM): string[] =>
+  [...dom.window.document.querySelectorAll('.mr-row')].filter((r) => !(r as HTMLElement).hidden).map((r) => r.getAttribute('data-number')!);
+const pressed = (dom: JSDOM): string[] =>
+  [...dom.window.document.querySelectorAll('[aria-pressed="true"]')].map((b) => b.textContent!.split(' ·')[0]!.trim());
+
+describe('dashboard rows and menus by keyboard', () => {
+  const press = (dom: JSDOM, el: Element, key: string, repeat = false): void => {
+    el.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, repeat }));
+  };
+
+  it('Enter and Space open a row; a held key opens it once; a link inside does not (F2, F8)', () => {
+    const { dom, posted } = page(two);
+    const r = dom.window.document.querySelector('.mr-row')!;
+    expect(r.getAttribute('role')).toBe('button');
+    press(dom, r, 'Enter');
+    press(dom, r, ' ');
+    press(dom, r, 'Enter', true);
+    press(dom, r, ' ', true);
+    expect(posted.filter((m) => (m as { type: string }).type === 'openCr')).toHaveLength(2);
+    press(dom, r.querySelector('.row-title')!, 'Enter');
+    expect(posted.filter((m) => (m as { type: string }).type === 'openCr')).toHaveLength(2);
+  });
+
+  it('Escape closes the pod menu and puts focus on its toggle (F9)', () => {
+    const { dom } = page({ ...two, podOptions: [{ id: 'a', name: 'A', meta: 'm', active: true }] });
+    const doc = dom.window.document;
+    const toggle = doc.getElementById('pod-switch')!;
+    click(dom, toggle);
+    expect(doc.querySelector('[data-pod-menu]')!.hasAttribute('hidden')).toBe(false);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    press(dom, doc.querySelector('.pod-option')!, 'Escape');
+    expect(doc.querySelector('[data-pod-menu]')!.hasAttribute('hidden')).toBe(true);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(doc.activeElement).toBe(toggle);
+  });
+
+  it('keeps the chosen scope and project across a refresh, buttons, aria-pressed and rows agreeing (Q5)', () => {
+    const { dom } = page(two);
+    const doc = dom.window.document;
+    click(dom, doc.querySelector('[data-scope="you"]')!);
+    click(dom, [...doc.querySelectorAll('.chip')].find((c) => (c as HTMLElement).dataset.repo === '2')!);
+    expect(visible(dom)).toEqual(['12']);
+    patch(dom, { 'db-body': renderDashboardBody(two) });
+    expect(visible(dom)).toEqual(['12']);
+    expect(pressed(dom)).toEqual(['Waiting on you', 'web']);
+    expect(doc.querySelector('[data-scope="you"]')!.classList.contains('active')).toBe(true);
+  });
+
+  it('falls back to All when the chosen project has no rows any more (Q5)', () => {
+    const { dom } = page(two);
+    const doc = dom.window.document;
+    click(dom, [...doc.querySelectorAll('.chip')].find((c) => (c as HTMLElement).dataset.repo === '2')!);
+    const without = { ...two, projects: [two.projects[0]!], rows: two.rows.slice(0, 2) };
+    patch(dom, { 'db-body': renderDashboardBody(without) });
+    expect(visible(dom)).toEqual(['10', '11']);
+    expect(pressed(dom)).toEqual(['All', expect.stringContaining('All')]);
+  });
+
+  it('keeps the choice through the loading skeleton and a visit to another screen (Q5)', () => {
+    const { dom } = page(two);
+    const doc = dom.window.document;
+    click(dom, [...doc.querySelectorAll('.chip')].find((c) => (c as HTMLElement).dataset.repo === '2')!);
+    patch(dom, { 'db-body': '<div class="mr-row mr-skel"></div>' });
+    patch(dom, { 'db-body': renderDashboardBody(two) });
+    expect(visible(dom)).toEqual(['12']);
+  });
+});

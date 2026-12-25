@@ -171,7 +171,7 @@ describe('the loading document is a full citizen, not a placeholder', () => {
     } as unknown as ChangesetViewState, 'n');
 
     const shellOf = (html: string): string | undefined =>
-      /<main class="wrap"[^>]*>/.exec(html)?.[0];
+      /<div class="wrap" data-changeset-id[^>]*>/.exec(html)?.[0];
     expect(shellOf(loading)).toBe(shellOf(full));
   });
 });

@@ -44,6 +44,16 @@ ${WIDTH_CSS}
 .btn.applied, .btn.applied:hover { background: var(--line); color: var(--fg-dimmer); border-color: transparent; cursor: default; }
 .empty { border: 1px dashed var(--line2); border-radius: 6px; padding: 18px; color: var(--fg-dimmer); font-size: 12.5px; line-height: 1.6; }
 .footnote { color: var(--fg-dimmer); font-size: 11px; line-height: 1.5; }
+#tune-body { display: flex; flex-direction: column; gap: 24px; }
+@media (max-width: 720px) {
+  & { overflow-wrap: anywhere; }
+  .wrap { padding: 18px 14px; }
+  .rate-row { flex-wrap: wrap; gap: 4px 11px; }
+  .rate-label { width: 100%; }
+  .track { flex: 1 1 80px; }
+  .suggestion { flex-wrap: wrap; padding: 12px; }
+  .suggestion .btn { margin-left: 0; }
+}
 `;
 
 function rows(rates: readonly TuningRate[]): string {
@@ -57,8 +67,8 @@ function rows(rates: readonly TuningRate[]): string {
 
 function suggestionButton(suggestion: TuningViewState['suggestions'][number]): string {
   return suggestion.applied
-    ? '<button class="btn applied" disabled>✓ applied</button>'
-    : `<button class="btn btn-accent" data-suggestion="${escapeHtml(suggestion.id)}">${escapeHtml(suggestion.action)}</button>`;
+    ? '<button type="button" class="btn applied" disabled>✓ applied</button>'
+    : `<button type="button" class="btn btn-accent" data-suggestion="${escapeHtml(suggestion.id)}">${escapeHtml(suggestion.action)}</button>`;
 }
 
 /**
@@ -110,6 +120,6 @@ export function renderTuningBody(state: TuningViewState): string {
 export const TUNING_ROUTE: RouteAssets = { className: 'route-tuning', css: CSS, script: SCRIPT };
 
 export function renderTuningHtml(state: TuningViewState, nonce: string): string {
-  const body = `<main class="wrap"><div id="tune-body">${renderTuningBody(state)}</div></main>`;
+  const body = `<div class="wrap"><div id="tune-body">${renderTuningBody(state)}</div></div>`;
   return renderPage({ title: 'Verdict: Agent tuning', nonce, css: CSS, body, script: SCRIPT, breadcrumb: { current: 'Agent tuning' }, routeClass: TUNING_ROUTE.className });
 }
