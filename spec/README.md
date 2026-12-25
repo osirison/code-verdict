@@ -223,7 +223,8 @@ diff** in a `--bg3` container. All three modes share one state.
 **Stale banner** (when the branch moved): full-width `--sev-major-t` strip with a ⚠, a 12px/600
 title "2 new commits on feat/auth-refresh while you were reviewing", a 11.5px body naming who pushed
 and that N findings — including one you accepted — no longer sit on the lines the agent read, and two
-buttons: "Re-anchor to HEAD" (`--accent`) and "Re-run agent". Affected items show a "line moved" chip
+buttons: "Re-anchor to HEAD" (`--accent`) and "Re-run agent". (A changeset review shows only "Re-run agent":
+re-anchoring there would start a new agent run.) Affected items show a "line moved" chip
 in the list and a ⚠ in the sidebar tree.
 
 **Split mode.** The item detail fills the tab (the item list lives in the sidebar — see below).

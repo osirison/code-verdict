@@ -886,7 +886,23 @@ describe('click feedback on the changeset review (C68)', () => {
     return runs;
   }
 
-  it.each(['run', 'rerun', 'retryRun', 'reanchor'])(
+  it('reanchor from a page painted before an update starts no run and just repaints', async () => {
+    const runs = runsThatStart();
+    const opened = await openPanel(undefined as unknown as ChangesetDraft, runs as unknown as ReviewRunManager);
+    runs.trigger.mockClear();
+    opened.podStore.upsert.mockClear();
+    const log = record();
+
+    await send({ type: 'reanchor', clickId: 'c9' });
+
+    expect(runs.trigger).not.toHaveBeenCalled();
+    expect(opened.podStore.upsert).not.toHaveBeenCalled();
+    expect(panel.webview.html).not.toContain('data-flow-screen="running"');
+    expect(log.events).not.toContain('stage:Preparing the review…');
+    expect(log.events.at(-1)).toBe('done');
+  });
+
+  it.each(['run', 'rerun', 'retryRun'])(
     '%s: the stage is posted before the held reply lands, and done only once the Running screen shows',
     async (type) => {
       const runs = runsThatStart();

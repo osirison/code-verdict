@@ -1129,7 +1129,10 @@ export class ChangesetReviewPanel {
       case 'trackReplies': this.deps.openDashboard(); return;
       case 'openTuning': await vscode.commands.executeCommand('codeVerdict.selectAgent'); return;
       case 'reconnect': await vscode.commands.executeCommand('codeVerdict.signIn'); return;
-      case 'reanchor': await this.run(); return;
+      // The changeset banner has no Re-anchor button (it would start a new agent run and
+      // replace the reviewer's decisions). A stale page may still post it: change nothing
+      // and repaint, like the stale 'approve' above.
+      case 'reanchor': break;
     }
     this.scheduleContextUsage();
     this.render();
