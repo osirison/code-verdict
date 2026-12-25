@@ -32,9 +32,14 @@ const panel = vi.hoisted(() => ({
   },
 }));
 
-const ui = vi.hoisted(() => ({ error: vi.fn(() => Promise.resolve(undefined)) }));
+const ui = vi.hoisted(() => ({
+  error: vi.fn(() => Promise.resolve(undefined)),
+  open: vi.fn((_uri: string) => Promise.resolve(true)),
+}));
 
 vi.mock('vscode', () => ({
+  env: { openExternal: ui.open },
+  Uri: { parse: (value: string) => value },
   ViewColumn: { One: 1 },
   window: { createWebviewPanel: () => panel, showErrorMessage: ui.error, showWarningMessage: vi.fn() },
   workspace: { getConfiguration: () => ({ get: (_key: string, fallback?: unknown) => fallback }) },
@@ -113,6 +118,29 @@ describe('changeset load error', () => {
     expect(shown()).toContain('cs-retry');
     expect(openDashboard).not.toHaveBeenCalled();
     expect(ui.error).not.toHaveBeenCalled();
+  });
+
+  it('openWeb opens an address on the pod host and is done ok (C70)', async () => {
+    await open();
+    ui.open.mockClear();
+    await handlers.message!({ type: 'openWeb', url: 'https://github.example/acme/core/pull/7', clickId: 'w1' });
+    expect(ui.open).toHaveBeenCalledWith('https://github.example/acme/core/pull/7');
+    expect(ofType('verdict:done', 'w1')).toEqual([{ type: 'verdict:done', clickId: 'w1', ok: true }]);
+  });
+
+  it('openWeb on another host never reaches VS Code and ends with the error on the stage line (C70)', async () => {
+    await open();
+    ui.open.mockClear();
+    await handlers.message!({ type: 'openWeb', url: 'https://github.example@evil.example/a', clickId: 'w2' });
+    expect(ui.open).not.toHaveBeenCalled();
+    expect(ofType('verdict:done', 'w2')).toEqual([{ type: 'verdict:done', clickId: 'w2', ok: false, error: 'Could not open the page' }]);
+  });
+
+  it('openWeb answered false by VS Code ends with the error on the stage line (C70)', async () => {
+    await open();
+    ui.open.mockResolvedValueOnce(false);
+    await handlers.message!({ type: 'openWeb', url: 'https://github.example/acme/core/pull/7', clickId: 'w3' });
+    expect(ofType('verdict:done', 'w3')).toEqual([{ type: 'verdict:done', clickId: 'w3', ok: false, error: 'Could not open the page' }]);
   });
 
   it('Retry loads again: a stage, then done', async () => {

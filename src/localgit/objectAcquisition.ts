@@ -113,6 +113,12 @@ export interface AcquisitionRequest {
   /** Whose lease holds this entry against eviction for the length of the attempt. */
   readonly attemptId: string;
   /**
+   * The attempt's time limit in force. The lease records the larger of this and
+   * the policy's `leaseStaleMs` as its own stale time, so a review allowed to run
+   * longer than the default is not judged dead by an evictor on the default.
+   */
+  readonly maxElapsedMsPerAttempt?: number;
+  /**
    * The pinned head. A full hex object id; anything else is refused before git
    * runs.
    *
@@ -748,7 +754,10 @@ export function createObjectCache(options: ObjectCacheOptions): ObjectCache {
       // The lease goes down before the lock, not after: eviction skips a leased
       // entry, and the window this closes is a run that waits on the lock while
       // another process's eviction removes the very directory it is waiting for.
-      const lease = takeCacheLease(paths, request.attemptId, { now });
+      const lease = takeCacheLease(paths, request.attemptId, {
+        now,
+        staleAfterMs: Math.max(policy.leaseStaleMs, request.maxElapsedMsPerAttempt ?? 0),
+      });
       if (!lease) return { state: 'unavailable', code: 'cacheUnwritable', reason: REASONS.cacheUnwritable };
 
       let outcome: AcquisitionOutcome;

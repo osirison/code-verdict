@@ -7,7 +7,7 @@ import { formatAge } from './dashboardState';
 import { replyDraftKey, selectedPostedRow } from './postedReviewsState';
 import type { ThreadStatus } from '../domain/threadStatus';
 
-import { escapeHtml as e, renderPage, type RouteAssets } from './theme';
+import { escapeHtml as e, renderPage, renderWebLink, type RouteAssets } from './theme';
 import { MARKDOWN_CSS, renderMarkdown } from './markdown';
 import { cap, type Vocabulary } from './vocab';
 
@@ -23,6 +23,14 @@ export interface PostedRow {
    * in the batched open list, never stored.
    */
   archived: boolean;
+  /**
+   * The change request's address on the site (C70). Held only while it is open:
+   * a merged or closed one is not in the list the address comes from, so an
+   * archived row stays plain text rather than guess.
+   */
+  webUrl?: string;
+  /** The project's page on the site (C70). */
+  projectUrl?: string;
 }
 
 /**
@@ -88,6 +96,7 @@ export interface PostedViewState {
 }
 
 export type PostedMessage =
+  | { type: 'openWeb'; url: string }
   | { type: 'selectReview'; repoId: string; number: string }
   | { type: 'toggleArchived' }
   | { type: 'toggleThread'; threadId: string }
@@ -313,7 +322,7 @@ function postedRowsRegion(state: PostedViewState): string {
         // moment archived rows join or leave it.
         (row) => `<div class="rev-row ${row === selected ? 'selected' : ''}${row.archived ? ' archived' : ''}" data-repo="${e(row.view.repoId)}" data-number="${e(row.view.crNumber)}">
         <div>
-          <div class="rev-title">${e(row.refLabel)} · ${e(row.title)}${row.archived ? '<span class="pill pill-archived">archived</span>' : ''}</div>
+          <div class="rev-title">${renderWebLink(row.refLabel, row.webUrl, state.vocabulary.platformName)} · ${e(row.title)}${row.archived ? '<span class="pill pill-archived">archived</span>' : ''}</div>
           <div class="breakdown">${row.view.counts.you} you · ${row.view.counts.author} author · ${row.view.counts.closed} closed</div>
         </div>
         <div>${
@@ -321,7 +330,7 @@ function postedRowsRegion(state: PostedViewState): string {
             ? `<span class="badge badge-you">${row.view.counts.you} waiting on you</span>`
             : `<span class="badge badge-none">nothing on you</span>`
         }</div>
-        <div class="rev-repo">${e(row.project)}</div>
+        <div class="rev-repo">${renderWebLink(row.project, row.projectUrl, state.vocabulary.platformName)}</div>
         <div class="cell-age">${e(row.age)}</div>
       </div>`,
       )
@@ -337,8 +346,8 @@ function postedDetailRegion(state: PostedViewState): string {
   if (!selected) return '';
   return `<div class="sel-bar">
       <div>
-        <div class="who">${e(selected.refLabel)} · ${e(selected.title)}${selected.archived ? '<span class="pill pill-archived">archived</span>' : ''}</div>
-        <div class="sub">${e(selected.project)} · submitted ${e(selected.age)} ago · ${e(selected.view.agentLabel)}</div>
+        <div class="who">${renderWebLink(selected.refLabel, selected.webUrl, state.vocabulary.platformName)} · ${e(selected.title)}${selected.archived ? '<span class="pill pill-archived">archived</span>' : ''}</div>
+        <div class="sub">${renderWebLink(selected.project, selected.projectUrl, state.vocabulary.platformName)} · submitted ${e(selected.age)} ago · ${e(selected.view.agentLabel)}</div>
       </div>
       <div class="grow"></div>
       <div class="sel-count you"><b>${selected.view.counts.you}</b>waiting on you</div>

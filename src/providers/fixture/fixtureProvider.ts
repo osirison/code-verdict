@@ -362,6 +362,7 @@ export const fixtureProvider: ScmProvider = {
   host: HOST,
   demo: true,
   authModesFor: () => ['none'],
+  repoWebUrl: () => undefined,
   connect(_config: ConnectionConfig): Connection {
     return new FixtureConnection();
   },

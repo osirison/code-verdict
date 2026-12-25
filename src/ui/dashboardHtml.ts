@@ -8,7 +8,7 @@
  */
 import type { CiStatus } from '../platform/types';
 import { isScmError } from '../platform/errors';
-import { escapeHtml, renderPage, type RouteAssets } from './theme';
+import { escapeHtml, renderPage, renderWebLink, type RouteAssets } from './theme';
 import { approxDelay, cap, repoCountOf, type Vocabulary } from './vocab';
 
 export { escapeHtml };
@@ -35,6 +35,14 @@ export interface DashboardRow {
   submitted: boolean;
   ciStatus?: CiStatus;
   age: string;
+  /**
+   * Site addresses (C70). Absent means plain text: no address at hand, or the
+   * demo pod, whose addresses point at a host that does not exist.
+   */
+  webUrl?: string;
+  projectUrl?: string;
+  /** The row's pipeline page, for the status word. */
+  ciUrl?: string;
 }
 
 export interface DashboardIssueRow {
@@ -43,12 +51,20 @@ export interface DashboardIssueRow {
   assignee: string;
   milestone: string;
   age: string;
+  webUrl?: string;
+  projectUrl?: string;
 }
 
 export interface ActivityEntry {
   glyph: '✕' | '◈' | '✓' | '⚑';
   cls: 'bad' | 'agent-fg' | 'ok' | 'warn';
+  /** The whole sentence as plain text. */
   text: string;
+  /**
+   * The same sentence in three parts, so one word in it can be a site link
+   * (C70): `before + label + after` is `text`. No `url` leaves it plain.
+   */
+  ref?: { before: string; label: string; url?: string; after: string };
   meta: string;
 }
 
@@ -57,6 +73,7 @@ export interface DashboardPipelineRow {
   status: CiStatus;
   job: string;
   age: string;
+  webUrl?: string;
 }
 
 export interface DashboardViewState {
@@ -99,6 +116,7 @@ export type DashboardMessage =
   | { type: 'refresh' }
   | { type: 'openCr'; repoId: string; number: string; submitted: boolean }
   | { type: 'openChangeset'; changesetId: string }
+  | { type: 'openWeb'; url: string }
   | { type: 'newChangeset' }
   | { type: 'switchPod' }
   | { type: 'selectPod'; podId: string }
@@ -366,14 +384,14 @@ export function renderDashboardBody(state: DashboardViewState): string {
       <div class="mr-row" data-repo="${e(r.repoId)}" data-scope="${r.scope}" data-number="${e(r.number)}" data-submitted="${r.submitted}" tabindex="0">
         <div>
           <div class="row-title">${e(r.title)}</div>
-          <div class="row-meta">${e(r.refLabel)} · @${e(r.author)} · ${e(r.branch)}</div>
+          <div class="row-meta">${renderWebLink(r.refLabel, r.webUrl, v.platformName)} · @${e(r.author)} · ${e(r.branch)}</div>
         </div>
-        <div class="cell-repo">${e(r.project)}</div>
+        <div class="cell-repo">${renderWebLink(r.project, r.projectUrl, v.platformName)}</div>
         <div class="ai-cell">
           <span class="pill pill-ai ${r.ai.cls}"${r.ai.title ? ` title="${e(r.ai.title)}"` : ''}>${e(r.ai.label)}</span>
           ${r.ai.note ? `<span class="ai-note">${e(r.ai.note)}</span>` : ''}
         </div>
-        <div class="cell-ci ${r.ciStatus ? CI_TEXT[r.ciStatus].cls : 'dimmer'}">${r.ciStatus ? CI_TEXT[r.ciStatus].label : '—'}</div>
+        <div class="cell-ci ${r.ciStatus ? CI_TEXT[r.ciStatus].cls : 'dimmer'}">${r.ciStatus ? renderWebLink(CI_TEXT[r.ciStatus].label, r.ciUrl, v.platformName) : '—'}</div>
         <div class="cell-age">${e(r.age)}</div>
       </div>`,
     )
@@ -383,8 +401,8 @@ export function renderDashboardBody(state: DashboardViewState): string {
     .map(
       (i) => `
       <div class="issue-row">
-        <div class="row-title">${e(i.title)}</div>
-        <div class="cell-repo">${e(i.project)}</div>
+        <div class="row-title">${renderWebLink(i.title, i.webUrl, v.platformName)}</div>
+        <div class="cell-repo">${renderWebLink(i.project, i.projectUrl, v.platformName)}</div>
         <div class="cell-repo">${e(i.assignee)}</div>
         <div class="cell-repo">${e(i.milestone)}</div>
         <div class="cell-age">${e(i.age)}</div>
@@ -398,7 +416,7 @@ export function renderDashboardBody(state: DashboardViewState): string {
       <div class="activity-row">
         <span class="activity-glyph ${a.cls}">${a.glyph}</span>
         <div>
-          <div class="activity-text">${e(a.text)}</div>
+          <div class="activity-text">${a.ref ? `${e(a.ref.before)}${renderWebLink(a.ref.label, a.ref.url, v.platformName)}${e(a.ref.after)}` : e(a.text)}</div>
           <div class="activity-meta">${e(a.meta)}</div>
         </div>
       </div>`,
@@ -410,7 +428,7 @@ export function renderDashboardBody(state: DashboardViewState): string {
       (p) => `
       <div class="pipe-row">
         <span class="${CI_TEXT[p.status].cls}">${p.status === 'failed' ? '✕' : p.status === 'success' ? '✓' : '◔'}</span>
-        <span>#${e(p.id)}</span>
+        <span>${renderWebLink(`#${p.id}`, p.webUrl, v.platformName)}</span>
         <span class="dimmer">${e(p.job)}</span>
         <span class="dimmer">${e(p.age)}</span>
       </div>`,

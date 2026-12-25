@@ -55,9 +55,12 @@ import {
   type SessionDraft,
 } from '../app/retainedReview';
 import { CoalescedDraftWriter } from '../app/draftWriter';
+import type { ReviewedDiffReader } from '../app/reviewedDiff';
+import { ReviewedDiffHolder, type ReviewedDiffView } from './reviewedDiffHolder';
 import type { ReviewRunManager, RunInput, RunRecord } from '../app/reviewRunManager';
 import type { KeyValueStore, SecretStore } from '../app/storage';
 import { composeCommentDrafts, composeSummaryBody, performSubmit } from '../app/submit';
+import { repoPageUrl, webLinkFor } from '../app/webLinks';
 import { type AnchorCandidate, movedAnchors, resolveAnchor } from '../domain/anchor';
 import { diffAnchorCandidates, diffStats, parseHunks } from '../domain/diffHunks';
 import {
@@ -82,7 +85,7 @@ import { isReviewItemAnchored, type Category, type Review, type ReviewItem, type
 import { SEVERITY_ORDER } from '../domain/criteria';
 import { getProvider } from '../platform/registry';
 import { isScmError } from '../platform/errors';
-import type { ChangeRequest, ChangeRequestDiff, ChangeRequestRef, WorkItem } from '../platform/types';
+import type { ChangeRequest, ChangeRequestDiff, ChangeRequestRef, FileDiff, WorkItem } from '../platform/types';
 import { flowCommandMessage, isTriageOnlyMessage } from './flowCommands';
 import type { AutoContextItemView, ContextUsageView, FlowMessage, FlowScreen, FlowViewState, SubmitProgressView, TriageItemView } from './reviewFlowHtml';
 import { renderReviewFlowBody, renderReviewFlowErrorHtml, renderReviewFlowHtml, renderReviewFlowLoadingHtml, reviewFlowCrumb } from './reviewFlowHtml';
@@ -106,8 +109,9 @@ import { changesetTrailer } from './changesetOptions';
 import { readAutoAdvance } from './reviewPanelOptions';
 import { escapeHtml } from './theme';
 import { renderMarkdown } from './markdown';
-import { openPage, PageNotOpenedError } from './openPage';
+import { openWebLink, PageNotOpenedError } from './openPage';
 import { InDiffEditor, locateInWorkspace } from './inDiffEditor';
+import { reviewedRevisionLocator, reviewedRevisions } from './reviewedRevisionDocument';
 import type { SidebarActiveReview, SidebarPendingReview } from './sidebarHtml';
 import { findingFollowUpPrompt, followUpQuestion, type AskPreset } from './findingFollowUp';
 import { modelVisibleRootLabelForProject, providerRelativePath } from '../app/modelVisiblePath';
@@ -142,6 +146,12 @@ export interface ReviewFlowDeps {
    * own it, and closing the panel does not end it — which is the whole point.
    */
   runs: ReviewRunManager;
+  /**
+   * Reads the diff of the revision the review read, from local git. What the
+   * screen draws comes from here and never from the forge's current diff
+   * (docs/ARCHITECTURE.md; issue #70).
+   */
+  reviewedDiffs: ReviewedDiffReader;
   onSubmitted?: () => void;
   onSidebarState?: (state?: SidebarActiveReview) => void;
   /** Spec §3: identity and agent, before any findings exist. */
@@ -236,6 +246,13 @@ export class ReviewFlowPanel {
   private cr?: ChangeRequest;
   private diff?: ChangeRequestDiff;
   /**
+   * The diff of the revision the review read, from local git — what the screen
+   * DRAWS. `diff` above stays the forge's current one, for everything only the
+   * forge can answer (staleness, Re-anchor, where a comment lands, the pre-run
+   * estimate). Cleared per change request in `load()`.
+   */
+  private readonly reviewedDiffs = new ReviewedDiffHolder(() => this.render());
+  /**
    * What this change is for, built once in `load()` and read twice: the agent
    * prompt gets it, and the triage screen renders the same structure rather
    * than deriving its own — so the reviewer sees exactly what the model saw.
@@ -312,7 +329,15 @@ export class ReviewFlowPanel {
   /** Items whose anchor no longer resolves against the branch's new head. */
   private staleItemIds = new Set<string>();
   private headPoll?: ReturnType<typeof setInterval>;
-  private readonly inDiff = new InDiffEditor();
+  private readonly inDiff = new InDiffEditor(reviewedRevisionLocator(
+    reviewedRevisions,
+    () => {
+      const headSha = this.review?.headSha ?? this.retained?.draft.review.headSha;
+      return headSha ? { repoId: this.ref.repoId, headSha } : undefined;
+    },
+    (headSha, path) => this.reviewedDiffs.readHeadFile(headSha, path),
+    (path) => this.providerFilePath(path),
+  ));
   private inDiffKey = '';
   private focusWatch?: vscode.Disposable;
   /** Coalesces the panel's draft writes and guards them against a newer run's record (D9). */
@@ -339,6 +364,8 @@ export class ReviewFlowPanel {
       for (const watch of this.agentWatches) watch.dispose();
       this.agentWatches = [];
       this.inDiff.dispose();
+      // The store lease this screen holds goes back with the panel.
+      this.reviewedDiffs.release();
       this.focusWatch?.dispose();
       this.focusWatch = undefined;
       this.contextUsageWatch?.dispose();
@@ -608,6 +635,11 @@ export class ReviewFlowPanel {
     // handler while the fetch is still in flight.
     this.cr = undefined;
     this.diff = undefined;
+    // The reviewed diff is the other half of what `diff` is: last MR's, drawn
+    // under this one's findings, and its lease is this navigation's to give
+    // back. Releasing also drops a read still in flight for the previous
+    // target, so a slow one can never land here.
+    this.reviewedDiffs.release();
     // Same reason as cr and diff above: last MR's intent under this ref's
     // header is a wrong answer, and feeding it to this ref's agent run is a
     // worse one.
@@ -1589,9 +1621,10 @@ export class ReviewFlowPanel {
       case 'backToDashboard':
         void vscode.commands.executeCommand(COMMANDS.openDashboard);
         return;
-      case 'openMr':
-        // Reachable from the loading page, where cr is not fetched yet.
-        if (this.cr) await openPage(this.cr.webUrl);
+      case 'openWeb':
+        // A site link on the page (C70). Not caught here: a page that did not
+        // open ends the click with the error on the stage line.
+        await openWebLink(this.deps.podStore.activePod, m.url);
         return;
       case 'trackReplies':
         void vscode.commands.executeCommand('codeVerdict.internal.postedReviews', {
@@ -1657,7 +1690,8 @@ export class ReviewFlowPanel {
     this.appendAnswer(item.id, list, label, 'Thinking…');
     const entry = list[list.length - 1] as { label: string; text: string };
     try {
-      const hunk = this.diff?.files.find((f) => f.newPath === this.providerFilePath(item.file))?.diff;
+      // The hunk the model is shown is the reviewed code, never the forge's current one.
+      const hunk = this.drawnFiles()?.find((f) => f.newPath === this.providerFilePath(item.file))?.diff;
       // Shares `streamText`, so it gets the same configured windows: a model
       // slow enough to need a longer one on the review is the same model
       // answering the follow-up.
@@ -2044,6 +2078,54 @@ export class ReviewFlowPanel {
     return you !== undefined && this.cr?.author.username === you;
   }
 
+  /**
+   * What the screen draws its diff from (issue #70): the revision the review
+   * read, held in `reviewedDiffs`, or `undefined` when there is no review to be
+   * faithful to — the agent picker, and a run in flight — and the forge's
+   * current diff is the right thing to show, because a run about to start reads
+   * that head.
+   *
+   * Asking is idempotent: the key is the change request and the head the review
+   * holds, so a verdict never reads again, while Re-anchor (which moves
+   * `review.headSha`) and a finished run do.
+   */
+  private reviewedView(): ReviewedDiffView | undefined {
+    const headSha = this.review?.headSha ?? this.retained?.draft.review.headSha;
+    if (!headSha) {
+      this.reviewedDiffs.release();
+      return undefined;
+    }
+    if (this.screen === 'agent' || this.screen === 'running') return undefined;
+    const loadToken = this.loadSeq;
+    const ref = this.ref;
+    const suppliedBaseSha = this.diff?.baseSha;
+    return this.reviewedDiffs.request(
+      `${ref.repoId}!${ref.number}@${headSha}`,
+      () => !this.disposed && loadToken === this.loadSeq && ref === this.ref,
+      async () => {
+        const pod = this.pod();
+        return this.deps.reviewedDiffs({
+          ref,
+          headSha,
+          connection: await this.connection(),
+          providerId: pod.providerId,
+          instanceUrl: pod.instanceUrl,
+          // Not a run's attempt: a screen's own claim on the store, named so a
+          // reader of the lease directory can tell the two apart.
+          attemptId: `display:${crypto.randomUUID()}`,
+          ...(suppliedBaseSha === undefined ? {} : { suppliedBaseSha }),
+        });
+      },
+    );
+  }
+
+  /** The files the screen draws: the reviewed revision's once read, none while it loads or cannot be read, the forge's when no review exists. */
+  private drawnFiles(): readonly FileDiff[] | undefined {
+    const reviewed = this.reviewedView();
+    if (!reviewed) return this.diff?.files;
+    return reviewed.status === 'ready' ? reviewed.files : undefined;
+  }
+
   private render(): void {
     // The loading page (#39) ships the full page script, so the keyboard
     // handler and the message dispatch are both armed during the fetch
@@ -2053,7 +2135,12 @@ export class ReviewFlowPanel {
     // page already showing is the correct thing to leave on screen.
     if (this.disposed || !this.cr) return;
     const pod = this.pod();
-    const stats = this.diff ? diffStats(this.diff.files.map((f) => f.diff)) : { added: 0, removed: 0 };
+    const reviewed = this.reviewedView();
+    const drawn = reviewed ? (reviewed.status === 'ready' ? reviewed.files : undefined) : this.diff?.files;
+    const stats = drawn ? diffStats(drawn.map((f) => f.diff)) : { added: 0, removed: 0 };
+    // While the reviewed revision loads, or when it cannot be read, no count is
+    // shown at all: neither the forge's numbers nor a zero would be true.
+    const reviewedNotice = reviewed && reviewed.status !== 'ready' ? reviewed.status : undefined;
     const items: TriageItemView[] = (this.review?.items ?? []).map((item) => ({
       item,
       verdict: this.review?.verdicts[item.id]?.verdict,
@@ -2089,9 +2176,10 @@ export class ReviewFlowPanel {
         refLabel: this.refLabel(),
         projectPath: pod.repos?.find((r) => r.id === this.ref.repoId)?.path ?? this.ref.repoId,
         branch: this.cr.sourceBranch,
-        fileCount: this.diff?.files.length ?? 0,
+        fileCount: drawn?.length ?? 0,
         added: stats.added,
         removed: stats.removed,
+        ...(reviewedNotice ? { reviewedDiff: reviewedNotice } : {}),
         title: this.cr.title,
       },
       agents: this.agents,
@@ -2194,8 +2282,8 @@ export class ReviewFlowPanel {
       items,
       selectedId: this.selectedId,
       diffLines: this.mode === 'diff'
-        ? this.diff?.files
-          .filter((file) => file.newPath === this.providerFilePath(
+        ? drawn
+          ?.filter((file) => file.newPath === this.providerFilePath(
             items.find((view) => view.item.id === this.selectedId)?.item.file ?? '',
           ))
           .flatMap((file) => parseHunks(file.diff).flatMap((hunk) => hunk.lines))
@@ -2206,6 +2294,11 @@ export class ReviewFlowPanel {
             open: this.contextOpen,
             truncated: reviewContextTruncatedForPrompt(contextEntries, this.contextBudgets),
             entries: contextEntries,
+            // A read linked item links by number; one known by number alone has no address (C70).
+            itemUrls: Object.fromEntries(contextEntries.flatMap((entry, index) => entry.context.linkedItems.flatMap((item) => {
+              const url = item.resolved ? webLinkFor(pod, item.webUrl) : undefined;
+              return url === undefined ? [] : [[`${index}:${item.number}`, url]];
+            }))),
           }
         : undefined,
       stale: this.staleHead
@@ -2223,7 +2316,7 @@ export class ReviewFlowPanel {
       // is gone once the run is over, and these two are the whole content of
       // the clean screen, which has to survive being re-opened.
       candidates: this.retained?.candidates ?? [],
-      filesRead: this.retained?.filesRead ?? this.diff?.files.length ?? 0,
+      filesRead: this.retained?.filesRead ?? drawn?.length,
       attachmentWarnings: this.retained?.attachmentWarnings ?? [],
       summaryText: this.summaryText,
       withheldInlineItemIds,
@@ -2234,7 +2327,8 @@ export class ReviewFlowPanel {
       submitError: this.submitError,
       username: pod.username ?? 'you',
       doneSentence: this.doneSentence,
-      crWebUrl: this.cr.webUrl,
+      crWebUrl: webLinkFor(pod, this.cr.webUrl) ?? '',
+      projectUrl: repoPageUrl(pod, this.ref.repoId),
     };
     this.panel.title =
       this.screen === 'agent'
@@ -2269,10 +2363,11 @@ export class ReviewFlowPanel {
     this.deps.onSidebarState?.(this.review ? {
       headline: `${state.header.refLabel} · ${state.header.title}`,
       refLabel: state.header.refLabel,
+      webUrl: webLinkFor(pod, this.cr.webUrl),
       context: state.header.branch,
       agent: this.agentLabel(),
-      added: state.header.added,
-      removed: state.header.removed,
+      // Absent, not zero, while the reviewed diff loads or cannot be read.
+      ...(reviewedNotice ? {} : { added: state.header.added, removed: state.header.removed }),
       counts,
       items: this.review.items.map((item) => ({
         id: item.id,
@@ -2292,6 +2387,7 @@ export class ReviewFlowPanel {
     this.deps.onSidebarPending?.(this.review || this.screen !== 'agent' ? undefined : {
       headline: `${state.header.refLabel} · ${state.header.title}`,
       refLabel: state.header.refLabel,
+      webUrl: webLinkFor(pod, this.cr.webUrl),
       context: state.header.branch,
       agent: this.agentLabel(),
       added: state.header.added,
@@ -2313,7 +2409,10 @@ export class ReviewFlowPanel {
       this.screen === 'triage' && this.mode === 'diff'
         ? items.find((view) => view.item.id === this.selectedId) ?? items[0]
         : undefined;
-    const key = target ? `${target.item.id}:${target.verdict ?? 'undecided'}` : '';
+    // The reviewed head and whether its read has landed are part of the key: the file shown is that
+    // head's, so Re-anchor, and the read arriving after the first paint, must open it again.
+    const reviewed = this.review?.headSha ?? this.retained?.draft.review.headSha ?? '';
+    const key = target ? `${target.item.id}:${target.verdict ?? 'undecided'}:${reviewed}:${this.reviewedDiffs.view()?.status ?? ''}` : '';
     if (key === this.inDiffKey) return;
     this.inDiffKey = key;
     void this.inDiff.show(

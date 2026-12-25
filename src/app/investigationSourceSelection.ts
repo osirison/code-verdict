@@ -95,6 +95,8 @@ export interface InvestigationSourceSelectionRequest {
   readonly connection: Connection;
   /** Whose lease holds the object store against eviction for the length of this attempt (task 7.7). */
   readonly attemptId: string;
+  /** The attempt's time limit in force, so the lease outlasts it (see `AcquisitionRequest`). */
+  readonly maxElapsedMsPerAttempt?: number;
   /**
    * Where objects are cached. Absent means this host keeps no object cache, and
    * with no supplied source either there is nothing that can read the change:
@@ -302,6 +304,7 @@ async function attemptLocalGit(request: InvestigationSourceSelectionRequest): Pr
     identity,
     descriptor,
     attemptId: request.attemptId,
+    ...(request.maxElapsedMsPerAttempt !== undefined ? { maxElapsedMsPerAttempt: request.maxElapsedMsPerAttempt } : {}),
     headCommit: member.headSha,
   });
   const durationMs = Math.max(0, now() - startedAt);

@@ -72,6 +72,8 @@ vi.mock('vscode', () => ({
     workspaceFolders: [{ name: 'demo', uri: { fsPath: '/ws' } }],
     getConfiguration: () => ({
       get: (key: string, fallback?: unknown) => (configBacking.has(key) ? configBacking.get(key) : fallback),
+      // The profile reader asks which layer holds a value (`readHarnessPolicy` resolves the "you" level).
+      inspect: (key: string) => ({ globalValue: configBacking.get(key) }),
       update: (key: string, value: unknown) => {
         ui.configUpdate(key, value);
         configBacking.set(key, value);

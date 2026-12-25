@@ -659,6 +659,11 @@ export function createGitLabProvider(fetchImpl?: FetchLike): ScmProvider {
     host: HOST,
     // Self-managed and gitlab.com alike: a personal access token.
     authModesFor: () => ['token'],
+    // The instance URL is the site root, sub-path installs included.
+    repoWebUrl(instanceUrl: string, path: string): string | undefined {
+      const root = instanceUrl.replace(/\/+$/, '');
+      return root === '' || path === '' ? undefined : `${root}/${path}`;
+    },
     connect(config: ConnectionConfig): Connection {
       return new GitLabConnection(
         new GitLabHttp(config.instanceUrl, credentialSecret(config.credential), fetchImpl),

@@ -158,8 +158,13 @@ function nonNegativeInteger(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback;
 }
 
+/** The one test for a usable positive count, shared with `settingsProfiles.ts` so a profile layer never accepts what the policy would discard. */
+export function isPositiveFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
 function positiveInteger(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+  return isPositiveFiniteNumber(value) ? Math.floor(value) : fallback;
 }
 
 function percentage(value: unknown, fallback: number): number {

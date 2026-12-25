@@ -34,7 +34,14 @@ const panel = vi.hoisted(() => ({
   },
 }));
 
+const site = vi.hoisted(() => ({
+  open: vi.fn((_uri: string) => Promise.resolve(true)),
+  threads: vi.fn((_threads?: unknown) => undefined),
+}));
+
 vi.mock('vscode', () => ({
+  env: { openExternal: site.open },
+  Uri: { parse: (value: string) => value },
   ViewColumn: { One: 1 },
   window: {
     createWebviewPanel: () => panel,
@@ -111,7 +118,7 @@ function changeRequest(): ChangeRequest {
     targetBranch: 'main',
     author: { username: 'author' },
     reviewers: [],
-    webUrl: 'https://example.test/pr/7',
+    webUrl: 'https://github.example/acme/repo/pull/7',
     updatedAt: '2026-08-20T09:00:00Z',
     headSha: 'aaaa',
   };
@@ -160,7 +167,7 @@ async function openPanel(): Promise<void> {
     secrets: {} as SecretStore,
     globalState: memoryStore({ 'codeVerdict.submittedReviews': [submitted] }),
     openReviewFlow: vi.fn(),
-    onSidebarThreads: vi.fn(),
+    onSidebarThreads: site.threads,
   });
   await flush();
   void handlers.message?.({ type: 'verdictReady' });
@@ -183,6 +190,51 @@ afterEach(async () => {
   handlers.dispose?.();
   handlers.message = undefined;
   clearProviders();
+});
+
+describe('posted reviews: site links (C70)', () => {
+  it('the sidebar threads header gets the number and its address for an open review', async () => {
+    site.threads.mockClear();
+    await openPanel();
+    const last = site.threads.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    expect(last).toMatchObject({ refLabel: '#7', webUrl: 'https://github.example/acme/repo/pull/7' });
+  });
+
+  it('an archived review passes no address to the sidebar', async () => {
+    world.crs = [];
+    site.threads.mockClear();
+    await openPanel();
+    // Archived rows are hidden until the filter is on; select it through the page message.
+    void handlers.message!({ type: 'toggleArchived' });
+    await flush();
+    const last = site.threads.mock.calls.at(-1)?.[0] as Record<string, unknown> | undefined;
+    if (last) expect(last.webUrl).toBeUndefined();
+  });
+
+  it('openWeb opens an address on the pod host and is done ok', async () => {
+    await openPanel();
+    site.open.mockClear();
+    await handlers.message!({ type: 'openWeb', url: 'https://github.example/acme/repo/pull/7', clickId: 'w1' });
+    expect(site.open).toHaveBeenCalledWith('https://github.example/acme/repo/pull/7');
+    expect(ofType('verdict:done', 'w1')).toEqual([{ type: 'verdict:done', clickId: 'w1', ok: true }]);
+  });
+
+  it('openWeb on another host never reaches VS Code and ends with the error on the stage line, not a pop-up', async () => {
+    await openPanel();
+    site.open.mockClear();
+    const vscode = await import('vscode');
+    await handlers.message!({ type: 'openWeb', url: 'https://example.test/pr/7', clickId: 'w2' });
+    expect(site.open).not.toHaveBeenCalled();
+    expect(ofType('verdict:done', 'w2')).toEqual([{ type: 'verdict:done', clickId: 'w2', ok: false, error: 'Could not open the page' }]);
+    expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
+  });
+
+  it('openWeb answered false by VS Code ends with the error on the stage line', async () => {
+    await openPanel();
+    site.open.mockResolvedValueOnce(false);
+    await handlers.message!({ type: 'openWeb', url: 'https://github.example/acme/repo/pull/7', clickId: 'w3' });
+    expect(ofType('verdict:done', 'w3')).toEqual([{ type: 'verdict:done', clickId: 'w3', ok: false, error: 'Could not open the page' }]);
+  });
 });
 
 describe('posted reviews: stages and done', () => {

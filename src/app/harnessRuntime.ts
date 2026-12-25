@@ -66,6 +66,8 @@ import { computeSnapshotDigest } from './harnessCheckpoint';
 import { createDemoModelSeam } from './harnessDemoParticipant';
 import {
   writeAttemptConfiguration,
+  type AttemptSettings,
+  type AttemptSettingsScope,
   type ResolvedHarnessPolicy,
   type ResolvedHarnessSetting,
 } from './harnessPolicyTrace';
@@ -125,8 +127,8 @@ export interface HarnessRuntimeDeps {
    * Read fresh for every attempt this factory builds (`buildHarnessAttempt`
    * reads it once per call, never caches it) — task 17.1/17.2's settings
    * reach a running extension without a reload: production wiring
-   * (`extension.ts`) passes a getter over `readHarnessPolicy()`
-   * (`../ui/harnessPolicyOptions.ts`), so a setting a reviewer changes
+   * (`extension.ts`) passes `resolveAttemptSettings` below, which reads
+   * `../ui/harnessPolicyOptions.ts`, so a setting a reviewer changes
    * applies to the next attempt it builds, while an attempt already running
    * keeps the policy snapshotted into it when it started (`HARNESS_POLICY_VERSION`'s
    * own doc comment).
@@ -134,9 +136,8 @@ export interface HarnessRuntimeDeps {
   readonly policy?: HarnessPolicy;
   /**
    * The same policy **and where each settable value came from**, resolved together from one
-   * configuration read — production wiring (`extension.ts`) passes a getter over
-   * `readResolvedHarnessPolicy()` (`../ui/harnessPolicyOptions.ts`) and sets this instead of
-   * `policy` above.
+   * configuration read — a caller that has settings behind it sets `resolveAttemptSettings` below
+   * instead; this stays for callers that hold a resolved value already.
    *
    * Takes precedence over `policy` when both are set. `policy` remains for every caller that only
    * has a `HarnessPolicy` to give — the harness's own test suite, which constructs one directly and
@@ -152,6 +153,20 @@ export interface HarnessRuntimeDeps {
    */
   readonly resolvedPolicy?: ResolvedHarnessPolicy;
   /**
+   * The production dependency for all of the above: the policy, the risk coverage rules and the
+   * provenance of every setting, for the pod and the repositories one attempt's target touches
+   * (`extension.ts` wires it over `resolveAttemptSettings` in `../ui/harnessPolicyOptions.ts`, which is
+   * where review profiles and per-repository settings are applied).
+   *
+   * Called **once per attempt**, on a fresh attempt and on a resumed one, and everything the attempt
+   * needs from configuration comes out of that one call — including the risk coverage rules, which
+   * used to be a second getter and so a second read of a live configuration.
+   *
+   * Takes precedence over `resolvedPolicy`, `policy` and `riskCoverageRules`, which remain for the
+   * callers that have no settings behind them — the harness's own test suite.
+   */
+  readonly resolveAttemptSettings?: (scope: AttemptSettingsScope) => AttemptSettings;
+  /**
    * Where the attempt's resolved-configuration block goes (`harnessPolicyTrace.ts`).
    *
    * The durable agent-trace sink: production wiring passes a **getter** over
@@ -165,7 +180,7 @@ export interface HarnessRuntimeDeps {
    * attempt simply writes no block.
    */
   readonly trace?: AgentTraceSink;
-  /** Same freshness contract as `policy` above; production wiring passes a getter over `readHarnessCoverageRules()`. */
+  /** Same freshness contract as `policy` above; production wiring gets its rules from `resolveAttemptSettings`. */
   readonly riskCoverageRules?: RiskCoverageRules;
   /**
    * Where this extension keeps the bare object stores the local investigation
@@ -222,18 +237,33 @@ function memberIdFor(ref: ChangeRequestRef): string {
 interface AttemptPolicy {
   readonly policy: HarnessPolicy;
   readonly settings: readonly ResolvedHarnessSetting[] | undefined;
+  /** From the same read as `policy`, so the two can never describe different configurations. */
+  readonly riskCoverageRules: RiskCoverageRules;
+  readonly notes: readonly string[] | undefined;
+}
+
+/** The pod and the repository of every member of the target: what a per-repository setting is looked up by. */
+function settingsScopeOf(input: RunInput): AttemptSettingsScope {
+  const repoIds = input.target.kind === 'cr' ? [input.target.ref.repoId] : input.target.members.map((member) => member.ref.repoId);
+  return { podId: input.podId, repoIds };
 }
 
 /**
- * Reads the attempt's policy from the deps **exactly once**, whichever form the host supplied it in
- * (`HarnessRuntimeDeps.resolvedPolicy`'s own doc comment for why that matters and why
- * `resolvedPolicy` wins). Every caller threads the returned object through the rest of the build
- * rather than reaching for `deps.policy` a second time.
+ * Reads the attempt's policy and risk coverage rules from the deps **exactly once**, whichever form the
+ * host supplied them in (`HarnessRuntimeDeps.resolveAttemptSettings`, then `resolvedPolicy`, then
+ * `policy`; see their doc comments for why that matters and why the first wins). Every caller threads
+ * the returned object through the rest of the build rather than reaching for the deps a second time.
  */
-function attemptPolicyFor(deps: HarnessRuntimeDeps): AttemptPolicy {
+function attemptPolicyFor(deps: HarnessRuntimeDeps, input: RunInput): AttemptPolicy {
+  const resolveSettings = deps.resolveAttemptSettings;
+  if (resolveSettings) {
+    const resolved = resolveSettings(settingsScopeOf(input));
+    return { policy: resolved.policy, settings: resolved.settings, riskCoverageRules: resolved.riskCoverageRules, notes: resolved.notes };
+  }
+  const riskCoverageRules = deps.riskCoverageRules ?? DEFAULT_RISK_COVERAGE_RULES;
   const resolved = deps.resolvedPolicy;
-  if (resolved) return { policy: resolved.policy, settings: resolved.settings };
-  return { policy: deps.policy ?? DEFAULT_HARNESS_POLICY, settings: undefined };
+  if (resolved) return { policy: resolved.policy, settings: resolved.settings, riskCoverageRules, notes: resolved.notes };
+  return { policy: deps.policy ?? DEFAULT_HARNESS_POLICY, settings: undefined, riskCoverageRules, notes: undefined };
 }
 
 /**
@@ -497,6 +527,7 @@ async function buildCandidateAssembly(
       // The attempt this lease belongs to, not the run: a second attempt in the
       // same lineage takes its own lease and releases its own.
       attemptId: `${options.identity.runId}:${String(options.identity.attempt)}`,
+      maxElapsedMsPerAttempt: policy.maxElapsedMsPerAttempt,
       // Gated on whether a source was supplied, not on whether this is a demo
       // run: a demo *agent* on a connected pod is supplied nothing and needs the
       // object store like any other agent. Only a pod whose change is in no
@@ -650,7 +681,7 @@ function buildHarnessAttempt(
   const now = deps.now ?? (() => Date.now());
   const startedAt = now();
   const policy = attemptPolicy.policy;
-  const riskCoverageRules = deps.riskCoverageRules ?? DEFAULT_RISK_COVERAGE_RULES;
+  const riskCoverageRules = attemptPolicy.riskCoverageRules;
   const { pod, revalidatedMembers, snapshot } = assembly;
 
   // The answer to "are my settings being picked up?", written where the run is, before the run.
@@ -660,7 +691,7 @@ function buildHarnessAttempt(
   // is in hand at this point: the policy and where each value came from, the model that will answer,
   // the source that was actually selected for each member, and the revisions those members are
   // pinned to.
-  writeAttemptConfiguration(deps.trace, now, { snapshot, settings: attemptPolicy.settings });
+  writeAttemptConfiguration(deps.trace, now, { snapshot, settings: attemptPolicy.settings, notes: attemptPolicy.notes });
 
   const modelSeam = demo
     ? createDemoModelSeam(snapshot)
@@ -779,7 +810,7 @@ async function assembleAttempt(deps: HarnessRuntimeDeps, input: RunInput, option
   // Read exactly once for this attempt build (task 17.1/17.2's freshness contract) and threaded
   // through both halves below, never re-read from `deps.policy` a second time — see
   // `buildCandidateAssembly`'s own doc comment.
-  const attemptPolicy = attemptPolicyFor(deps);
+  const attemptPolicy = attemptPolicyFor(deps, input);
   const assembly = await buildCandidateAssembly(deps, input, options, demo, attemptPolicy.policy);
   try {
     // Written before the first checkpoint can fire — `harnessResume.ts`'s compatibility checks and
@@ -857,7 +888,7 @@ async function assembleResumeAttempt(deps: HarnessRuntimeDeps, input: RunInput, 
   }
 
   // Read exactly once for this attempt build, same discipline as `assembleAttempt`.
-  const attemptPolicy = attemptPolicyFor(deps);
+  const attemptPolicy = attemptPolicyFor(deps, input);
   const assembly = await buildCandidateAssembly(deps, input, options, false, attemptPolicy.policy);
 
   // Task 9.10, and the reason this refuses here rather than starting an attempt

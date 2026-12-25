@@ -17,6 +17,9 @@ const handlers = vi.hoisted(() => ({
   dispose: undefined as (() => void) | undefined,
 }));
 
+/** What VS Code was asked to open, and what it answers (C70). */
+const host = vi.hoisted(() => ({ opened: [] as string[], answer: true as boolean }));
+
 const panel = vi.hoisted(() => ({
   title: '',
   active: true,
@@ -45,8 +48,8 @@ vi.mock('vscode', () => ({
   workspace: { getConfiguration: () => ({ get: (_k: string, f?: unknown) => f }), onDidChangeConfiguration: () => ({ dispose: vi.fn() }) },
   commands: { executeCommand: vi.fn(() => Promise.resolve(undefined)) },
   Uri: { joinPath: (...segments: unknown[]) => segments, parse: (value: string) => value },
+  env: { openExternal: (uri: string) => { host.opened.push(uri); return Promise.resolve(host.answer); } },
 }));
-
 /** `gate` holds the next list call open; `fail` makes it reject. */
 const world = vi.hoisted(() => ({
   crs: [] as unknown[],
@@ -156,6 +159,8 @@ beforeEach(() => {
   world.crs = [changeRequest('7', 'Add per-tenant rate limiting')];
   world.gate = undefined;
   world.fail = undefined;
+  host.opened = [];
+  host.answer = true;
   panel.webview.html = '';
   panel.webview.postMessage.mockClear();
 });
@@ -292,5 +297,40 @@ describe('dashboard first load', () => {
     expect(panel.webview.html).toContain('could not reach it');
     expect(panel.webview.html).toContain('db-retry');
     expect(panel.webview.html).toContain('id="app-route"');
+  });
+});
+
+describe('dashboard site links (C70)', () => {
+  it('opens the address and is done ok', async () => {
+    await openDashboard();
+    await handlers.message!({ type: 'openWeb', url: 'https://github.example/acme/repo/pull/7', clickId: 'w1' });
+    expect(host.opened).toEqual(['https://github.example/acme/repo/pull/7']);
+    expect(ofType('verdict:done', 'w1')).toEqual([{ type: 'verdict:done', clickId: 'w1', ok: true }]);
+  });
+
+  it('ends with the error on the stage line when VS Code did not open the page', async () => {
+    await openDashboard();
+    host.answer = false;
+    await handlers.message!({ type: 'openWeb', url: 'https://github.example/acme/repo/pull/7', clickId: 'w2' });
+    const done = ofType('verdict:done', 'w2');
+    expect(done).toHaveLength(1);
+    expect(done[0]).toMatchObject({ ok: false });
+    expect(String(done[0]!.error)).toContain('Could not open the page');
+  });
+
+  it('an address on another host ends with "Could not open the page" and VS Code is never asked (C70)', async () => {
+    await openDashboard();
+    await handlers.message!({ type: 'openWeb', url: 'https://example.test/pr/7', clickId: 'w4' });
+    expect(host.opened).toEqual([]);
+    const done = ofType('verdict:done', 'w4');
+    expect(done[0]).toMatchObject({ ok: false });
+    expect(String(done[0]!.error)).toContain('Could not open the page');
+  });
+
+  it.each(['javascript:alert(1)', 'command:workbench.action.reloadWindow', 'file:///etc/passwd', 42])('refuses %j without asking VS Code', async (url) => {
+    await openDashboard();
+    await handlers.message!({ type: 'openWeb', url, clickId: 'w3' });
+    expect(host.opened).toEqual([]);
+    expect(ofType('verdict:done', 'w3')[0]).toMatchObject({ ok: false });
   });
 });

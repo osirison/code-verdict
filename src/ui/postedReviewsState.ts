@@ -15,6 +15,8 @@ export interface PostedRowSource {
   refLabel: string;
   project: string;
   age: string;
+  /** The project's page on the site (C70). */
+  projectUrl?: string;
 }
 
 function refMatches(row: { view: PostedReviewView }, repoId: string, number: string): boolean {
@@ -45,6 +47,8 @@ function refMatches(row: { view: PostedReviewView }, repoId: string, number: str
 export function buildPostedRows(
   sources: readonly PostedRowSource[],
   openChangeRequests: readonly ChangeRequest[],
+  /** Decides which addresses may show as links (C70); the default shows none. */
+  webLink: (url: string | undefined) => string | undefined = () => undefined,
 ): PostedRow[] {
   return sources.map((source) => {
     // One lookup feeds both outputs — the title the row shows and the flag.
@@ -58,6 +62,9 @@ export function buildPostedRows(
       project: source.project,
       age: source.age,
       archived: cr === undefined,
+      // An archived review's change request is not in the open list, so it has no address (C70).
+      webUrl: cr === undefined ? undefined : webLink(cr.webUrl),
+      projectUrl: source.projectUrl,
     };
   });
 }

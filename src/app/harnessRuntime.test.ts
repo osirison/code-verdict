@@ -9,7 +9,7 @@ import { computeSnapshotDigest } from './harnessCheckpoint';
 import { createHarnessRunStore, type HarnessRunStore } from './harnessRunStore';
 import { CONTRADICTION_CHECK_MARKER } from './harnessSynthesisVerification';
 import { createReviewHarnessFactory, type HarnessRuntimeDeps } from './harnessRuntime';
-import type { ResolvedHarnessPolicy } from './harnessPolicyTrace';
+import type { AttemptSettings, AttemptSettingsScope, ResolvedHarnessPolicy } from './harnessPolicyTrace';
 import { DEFAULT_HARNESS_POLICY, type HarnessPolicy } from '../domain/harnessPolicy';
 import { DEFAULT_RISK_COVERAGE_RULES, type RiskCoverageRules } from './harnessRiskFloors';
 import { BUILTIN_AGENT_DESCRIPTOR, DEMO_AGENT_DESCRIPTOR } from './agents';
@@ -869,6 +869,72 @@ describe('policy and risk-coverage rules reach the harness fresh per attempt (ta
     await attempt2.run();
     expect(policyReads).toBe(2);
     expect(coverageReads).toBe(2);
+  });
+});
+
+describe('one resolveAttemptSettings read per attempt carries the policy and the risk rules together (C74)', () => {
+  const tightPolicy: HarnessPolicy = { ...DEFAULT_HARNESS_POLICY, maxModelTurnsPerAttempt: 200 };
+  const lowRisk: RiskCoverageRules = { ...DEFAULT_RISK_COVERAGE_RULES, requireInspection: ['low', 'medium', 'high'] };
+
+  function settingsDep(scopes: AttemptSettingsScope[]): Pick<HarnessRuntimeDeps, 'resolveAttemptSettings'> {
+    return {
+      resolveAttemptSettings: (scope) => {
+        scopes.push(scope);
+        const settings: AttemptSettings = {
+          policy: tightPolicy,
+          riskCoverageRules: lowRisk,
+          settings: [{ settingKey: 'maxModelTurnsPerAttempt', value: 200, origin: 'setting', layer: 'repository h/r profile thorough' }],
+          notes: ['repository h/r: entry found in codeVerdict.repositories'],
+        };
+        return settings;
+      },
+    };
+  }
+
+  it('on a fresh attempt: called once with the pod and the target repositories; policy, rules and provenance all come from it', async () => {
+    const scopes: AttemptSettingsScope[] = [];
+    const lines: string[] = [];
+    const factory = createReviewHarnessFactory({
+      ...deps,
+      ...settingsDep(scopes),
+      // Would be used if the new dependency were ignored; the policy ceiling is low enough that the scripted review could not finish.
+      policy: { ...DEFAULT_HARNESS_POLICY, maxModelTurnsPerAttempt: 1 },
+      riskCoverageRules: DEFAULT_RISK_COVERAGE_RULES,
+      trace: { appendLine: (line: string) => lines.push(line) },
+      runTurn: scriptedRunTurn(),
+    });
+    const outcome = await factory.create(runInput(), noopRunOptions({ runId: 'run-c74-1', lineageId: 'lineage-c74-1', attempt: 1 })).run();
+    expect(outcome.outcome.completeness).toBe('complete');
+    expect(scopes).toEqual([{ podId: POD_ID, repoIds: [REPO_ID] }]);
+    const text = lines.join('\n');
+    expect(text).toContain('policy maxModelTurnsPerAttempt=200 (repository h/r profile thorough)');
+    expect(text).toContain('policy note: repository h/r: entry found in codeVerdict.repositories');
+  });
+
+  it('a changeset passes every member repository', async () => {
+    const scopes: AttemptSettingsScope[] = [];
+    const factory = createReviewHarnessFactory({ ...deps, ...settingsDep(scopes), runTurn: scriptedRunTurn() });
+    const member = { ref: { repoId: 'other-repo', number: '7' }, baseSha: BASE_SHA, headSha: HEAD_SHA };
+    const first = runInput().target as CrRunTarget;
+    const input = runInput({
+      target: { kind: 'changeset', changesetId: 'cs-1', members: [{ ref: first.ref, baseSha: BASE_SHA, headSha: HEAD_SHA }, member] },
+    });
+    await factory.create(input, noopRunOptions({ runId: 'run-c74-2', lineageId: 'lineage-c74-2', attempt: 1 })).run().catch(() => undefined);
+    expect(scopes).toEqual([{ podId: POD_ID, repoIds: [REPO_ID, 'other-repo'] }]);
+  });
+
+  it('on a resumed attempt: called exactly once more, not zero times and not twice', async () => {
+    const scopes: AttemptSettingsScope[] = [];
+    const first = createReviewHarnessFactory({ ...deps, ...settingsDep(scopes), runTurn: scriptedRunTurn() });
+    await first.create(runInput(), noopRunOptions({ runId: 'run-c74-3', lineageId: 'lineage-c74-3', attempt: 1 })).run();
+    expect(scopes).toHaveLength(1);
+    const stored = harnessRunStore.latestCheckpoint('lineage-c74-3' as never)!;
+    const second = createReviewHarnessFactory({ ...deps, ...settingsDep(scopes), runTurn: scriptedRunTurn() });
+    await second
+      .resume(runInput(), noopRunOptions({ runId: stored.runId, lineageId: stored.lineageId, attempt: nextAttemptNumber(stored.attempt) }))
+      .run()
+      .catch(() => undefined);
+    expect(scopes).toHaveLength(2);
   });
 });
 
