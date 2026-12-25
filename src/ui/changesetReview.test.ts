@@ -622,15 +622,20 @@ describe('triage-only messages are refused off the triage screen (this.review ou
     // `codeVerdict.acceptItem` has no screen condition of its own — it is a
     // palette entry, reachable however the reviewer got here.
     const { ChangesetReviewPanel } = await import('./changesetReview.js');
+    const vscode = await import('vscode');
+    vi.mocked(vscode.window.showInformationMessage).mockClear();
     const dispatched = ChangesetReviewPanel.handleCommand('codeVerdict.acceptItem');
     await flush();
 
     expect(dispatched).toBe(true);
-    // Nothing is patched into the page. The command is still answered like a
-    // click (C68), so its stage and done go out; they carry no screen content.
+    // The palette is never silent: the reviewer is told, once.
+    expect(
+      vi.mocked(vscode.window.showInformationMessage).mock.calls.filter((c) => c[0] === 'Verdict: this works on the triage screen only.'),
+    ).toHaveLength(1);
+    // Nothing is patched into the page, and nothing is dispatched at all.
     const posted = panel.webview.postMessage.mock.calls.map((call) => (call[0] as { type: string }).type);
     expect(posted.filter((type) => type === 'verdict:regions')).toEqual([]);
-    expect(posted).toEqual(['verdict:stage', 'verdict:done']);
+    expect(posted).toEqual([]);
     expect(panel.state.htmlLog.length).toBe(htmlLogBefore);
 
     // A harmless, unguarded message forces a fresh render off live state: if

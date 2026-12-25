@@ -1982,6 +1982,11 @@ export class ReviewFlowPanel {
   dispatchCommand(command: string, arg?: unknown, itemId: string | undefined = this.selectedId): boolean {
     const message = flowCommandMessage(command, arg, itemId);
     if (!message) return false;
+    // handleMessage drops triage-only messages off the triage screen; say so here so the palette is never silent.
+    if (isTriageOnlyMessage(message) && this.screen !== 'triage') {
+      void vscode.window.showInformationMessage('Verdict: this works on the triage screen only.');
+      return true;
+    }
     // Answered like a click the page made (C68): the stage line shows what it is doing and done ends it.
     void this.route.command(message);
     return true;

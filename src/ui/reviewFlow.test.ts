@@ -1713,6 +1713,9 @@ describe('triage-only messages are refused off the triage screen (this.review ou
     // `codeVerdict.acceptItem` has no screen condition of its own — it is a
     // palette entry, reachable however the reviewer got here.
     const { ReviewFlowPanel } = await import('./reviewFlow.js');
+    const vscode = await import('vscode');
+    const toast = 'Verdict: this works on the triage screen only.';
+    vi.mocked(vscode.window.showInformationMessage).mockClear();
     const dispatched = ReviewFlowPanel.handleCommand('codeVerdict.acceptItem');
 
     expect(dispatched).toBe(true);
@@ -1721,6 +1724,25 @@ describe('triage-only messages are refused off the triage screen (this.review ou
     // selected) — but it never reached the switch: still rejected.
     expect(h.stored()?.review.verdicts['i2']?.verdict).toBe('rejected');
     expect(panel.webview.html).toContain('1 accepted, 1 rejected, 0 skipped');
+    // The palette is never silent: the reviewer is told, once.
+    expect(vi.mocked(vscode.window.showInformationMessage).mock.calls.filter((c) => c[0] === toast)).toHaveLength(1);
+
+    // A move command is refused the same way.
+    vi.mocked(vscode.window.showInformationMessage).mockClear();
+    expect(ReviewFlowPanel.handleCommand('codeVerdict.nextItem')).toBe(true);
+    expect(vi.mocked(vscode.window.showInformationMessage).mock.calls.filter((c) => c[0] === toast)).toHaveLength(1);
+  });
+
+  it('palette Accept on the triage screen shows no triage-only toast', async () => {
+    const h = await harness(retainedRecord(['i1', 'i2']));
+    await h.open();
+    const { ReviewFlowPanel } = await import('./reviewFlow.js');
+    const vscode = await import('vscode');
+    vi.mocked(vscode.window.showInformationMessage).mockClear();
+
+    expect(ReviewFlowPanel.handleCommand('codeVerdict.acceptItem')).toBe(true);
+    await vi.waitFor(() => expect(h.stored()).toBeDefined());
+    expect(vi.mocked(vscode.window.showInformationMessage).mock.calls.filter((c) => c[0] === 'Verdict: this works on the triage screen only.')).toHaveLength(0);
   });
 });
 

@@ -152,6 +152,11 @@ export class ChangesetReviewPanel {
     if (!panel || panel.disposed || !ChangesetReviewPanel.isCommandTargetActive()) return false;
     const message = flowCommandMessage(command, arg, panel.selectedId);
     if (!message) return false;
+    // handleMessage drops triage-only messages off the triage screen; say so here so the palette is never silent.
+    if (isTriageOnlyMessage(message) && panel.screen !== 'triage') {
+      void vscode.window.showInformationMessage('Verdict: this works on the triage screen only.');
+      return true;
+    }
     // Answered like a click the page made (C68): the stage line shows what it is doing and done ends it.
     void panel.route.command(message);
     return true;
