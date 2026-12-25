@@ -182,7 +182,12 @@ button:active, a:active, [role=button]:active { filter: brightness(.9); }
 .app-stage-text { flex: 1; }
 .app-stage-btn { border: 1px solid var(--line2); background: none; color: var(--link); border-radius: 4px; padding: 2px 8px; font: 500 11px/1.4 var(--font-ui); cursor: pointer; }
 @keyframes stage-slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
-@media (prefers-reduced-motion: reduce) { .app-stage.is-active .app-stage-bar::after { animation: none; width: 100%; opacity: .6; } }
+@media (prefers-reduced-motion: reduce) {
+  .app-stage.is-active .app-stage-bar::after { width: 100%; opacity: .6; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+/* A keyboard focus line on every control, boxes included (several boxes set outline: none). */
+:focus-visible { outline: 1px solid var(--accent) !important; outline-offset: 1px; }
 
 .mono { font-family: var(--font-mono); }
 .dim { color: var(--fg-dim); }
@@ -288,6 +293,7 @@ button:active, a:active, [role=button]:active { filter: brightness(.9); }
 const KEYS_CSS = `
 .keys-overlay { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-start; justify-content: center; padding: 36px; background: rgba(0,0,0,.58); }
 .keys-overlay[hidden] { display: none; }
+#verdict-keys-panel:focus-visible { outline: none !important; }
 .keys-panel { width: 720px; max-width: 100%; max-height: 100%; overflow-y: auto; background: var(--bg3); border: 1px solid var(--line2); border-radius: 8px; box-shadow: 0 20px 60px rgba(0,0,0,.6); animation: tin .18s ease-out; }
 .keys-head { display: flex; align-items: baseline; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--line2); }
 .keys-title { color: var(--fg-max); font-size: 13px; font-weight: 600; }
@@ -410,14 +416,34 @@ const KEYS_SCRIPT = `
     });
     overlay.dataset.mac = String(clientMac);
   }
-  const show = () => { overlay.hidden = false; document.getElementById('verdict-keys-panel')?.focus(); };
-  const hide = () => { overlay.hidden = true; };
+  const panel = document.getElementById('verdict-keys-panel');
+  let back = null;
+  const show = () => { back = document.activeElement; overlay.hidden = false; if (panel) panel.focus(); };
+  const hide = () => {
+    overlay.hidden = true;
+    const el = back; back = null;
+    if (el && el.isConnected && el.focus) el.focus({ preventScroll: true });
+  };
   window.verdictKeysShow = show;
+  // The other notation for a hint outside the overlay (a data-hint element), re-run after every patch.
+  window.verdictKeysHints = () => {
+    for (const el of document.querySelectorAll('[data-hint][data-alt]')) {
+      if (el.dataset.mac === String(clientMac)) continue;
+      const shown = el.textContent;
+      el.textContent = el.dataset.alt; el.dataset.alt = shown; el.dataset.mac = String(clientMac);
+    }
+  };
+  window.verdictKeysHints();
+  const SCROLL = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'];
   overlay.addEventListener('click', (ev) => { if (ev.target === overlay) hide(); });
   window.addEventListener('message', (ev) => { if (ev.data && ev.data.type === 'verdict:showKeys') show(); });
   window.addEventListener('keydown', (ev) => {
     if (!overlay.hidden) {
       if (ev.key === 'Escape') hide();
+      else if (panel && SCROLL.includes(ev.key) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        const k = ev.key, page = panel.clientHeight * 0.9;
+        panel.scrollTop = k === 'Home' ? 0 : k === 'End' ? panel.scrollHeight : panel.scrollTop + (k === 'ArrowUp' ? -40 : k === 'ArrowDown' ? 40 : k === 'PageUp' ? -page : page);
+      }
       ev.preventDefault();
       ev.stopPropagation();
       return;
@@ -598,6 +624,19 @@ export const REGIONS_SCRIPT = `
       } catch {}
       if (typed.has(active.id) && typed.get(active.id) === active.value) focus.value = active.value;
     }
+    // A control with no id (a tab, chip, filter, row) is found again by its tag
+    // and data-* attributes, inside the region it was in; several matches keep
+    // their position. Never across a route change.
+    let again;
+    if (!entering && active && active !== document.body && !active.id) {
+      let region = '';
+      for (let p = active.parentElement; p; p = p.parentElement) if (p.id && p.id in data.regions) region = p.id;
+      const key = (el) => el.tagName + '|' + (el.tagName === 'A' ? el.getAttribute('href') : '') + '|' + Array.from(el.attributes).filter((a) => a.name.startsWith('data-')).map((a) => a.name + '=' + a.value).join('&');
+      const find = (box) => Array.from(box.querySelectorAll(active.tagName.toLowerCase())).filter((el) => !el.id && key(el) === wanted);
+      const wanted = key(active);
+      const box = region && document.getElementById(region);
+      if (box) again = { region, find, index: Math.max(0, find(box).indexOf(active)) };
+    }
     const before = entering ? undefined : captureView();
     for (const id of Object.keys(data.regions)) {
       // Not every region id exists on every screen (e.g. a page with no
@@ -606,6 +645,7 @@ export const REGIONS_SCRIPT = `
       const el = document.getElementById(id);
       if (el) el.innerHTML = data.regions[id];
     }
+    if (window.verdictKeysHints) window.verdictKeysHints();
     if (window.verdictClickPatched) window.verdictClickPatched(entering);
     if (entering) {
       currentRoute = data.routeKey;
@@ -625,9 +665,27 @@ export const REGIONS_SCRIPT = `
     } else {
       applyView(before, focus);
     }
+    if (again) {
+      const box = document.getElementById(again.region);
+      const found = box ? again.find(box) : [];
+      if (found.length) found[Math.min(again.index, found.length - 1)].focus({ preventScroll: true });
+    }
   });
 })();
 `;
+
+/**
+ * The shell document is size-budgeted (appShell.test.ts), and the screens'
+ * rationale comments live inside their CSS and script strings. They are for
+ * the reader of the source, not of the page, so the page never carries them:
+ * block comments in CSS, and whole-line `//` comments in scripts.
+ */
+function dropCssComments(css: string): string {
+  return css.replace(/\/\*[\s\S]*?\*\//g, '');
+}
+function dropScriptComments(script: string): string {
+  return script.split('\n').filter((line) => !line.trimStart().startsWith('//')).join('\n');
+}
 
 export function escapeHtml(text: string): string {
   return text
@@ -984,8 +1042,8 @@ export function renderPage(opts: {
   const bootstrap = opts.script || opts.breadcrumb || opts.regions || !opts.embedded
     ? `window.verdictVscode=acquireVsCodeApi();${opts.embedded ? '' : CLICK_SCRIPT + WEB_LINK_SCRIPT}${backScript}${opts.script ?? ''}${keysScript}${regionsScript}`
     : `${keysScript}${regionsScript}`;
-  const script = bootstrap ? `<script nonce="${opts.nonce}">${bootstrap}</script>` : '';
-  const css = opts.routeClass ? scopeRouteCss(opts.routeClass, opts.css) : opts.css;
+  const script = bootstrap ? `<script nonce="${opts.nonce}">${dropScriptComments(bootstrap)}</script>` : '';
+  const css = dropCssComments(opts.routeClass ? scopeRouteCss(opts.routeClass, opts.css) : opts.css);
   const codicons = opts.codicons;
   const styleSrc = codicons ? `'nonce-${opts.nonce}' ${codicons.cspSource}` : `'nonce-${opts.nonce}'`;
   const fontSrc = codicons ? ` font-src ${codicons.cspSource};` : '';
@@ -997,7 +1055,7 @@ export function renderPage(opts: {
 <head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${styleSrc}; script-src 'nonce-${opts.nonce}';${fontSrc}">${codiconLink}
-<style nonce="${opts.nonce}">${VERDICT_TOKENS_CSS}${VERDICT_BASE_CSS}${opts.embedded ? '' : KEYS_CSS}${css}</style>
+<style nonce="${opts.nonce}">${dropCssComments(VERDICT_TOKENS_CSS + VERDICT_BASE_CSS + (opts.embedded ? '' : KEYS_CSS))}${css}</style>
 <title>${escapeHtml(opts.title)}</title>
 </head>
 <body>
