@@ -1,7 +1,19 @@
 /**
  * The Verdict webview design system — the POC's design tokens
  * (`spec/prototypes/GitLab AI Review - Prototype.dc.html` :root block)
- * verbatim, so every screen resolves pixel-identical to the prototype.
+ * so every screen resolves like the prototype, with ONE exception (C135):
+ * a few dark values were moved so text reaches 4.5:1 and diff line numbers
+ * 3:1 (themeContrast.test.ts computes the ratios from these tokens). Same
+ * hues, a step lighter or darker:
+ *   --fg-dim #9d9d9d -> #a0a0a0 (text on the selected-row blue)
+ *   --fg-dim2 #8b8b8b -> #8e8e8e, --fg-dimmer #6e7681 -> #868e98
+ *   --gutter #5a5a5a -> #808080 (diff line numbers, 3:1)
+ *   --brand #fc6d26 -> #c2410c, --brand-h #ff8144 -> #cc460f (white label on it);
+ *     --brand-fg keeps #fc6d26 for orange used as text
+ *   --accent-h #1a86e0 -> #006cbd, --ok-strong-h #2ea043 -> #1e7a31 (hover
+ *     states now darken, because white must stay readable on them)
+ *   --agent #a371f7 -> #b085f8, --sev-blocker #f85149 -> #ff6a63 (on their tints)
+ * .pill and .sev-nit use --fg-dim: the nit tint is too light for the dimmer greys.
  *
  * Product decision (overriding the README's theme-variable rule): the POC
  * palette is canonical. Host theme classes do not replace product colors;
@@ -33,25 +45,26 @@ export const VERDICT_TOKENS_CSS = `
   --fg-hi: #e8e8e8;
   --fg: #cccccc;
   --fg2: #bdbdbd;
-  --fg-dim: #9d9d9d;
-  --fg-dim2: #8b8b8b;
-  --fg-dimmer: #6e7681;
-  --gutter: #5a5a5a;
+  --fg-dim: #a0a0a0;
+  --fg-dim2: #8e8e8e;
+  --fg-dimmer: #868e98;
+  --gutter: #808080;
   --link: #4daafc;
   /* Accents */
   --accent: #0078d4;
-  --accent-h: #1a86e0;
+  --accent-h: #006cbd;
   --accent-fg: #ffffff;
   --sel: #04395e;
   --sel-soft: #04395e33;
-  --brand: #fc6d26;
-  --brand-h: #ff8144;
-  --agent: #a371f7;
+  --brand: #c2410c;
+  --brand-fg: #fc6d26;
+  --brand-h: #cc460f;
+  --agent: #b085f8;
   --agent-t: #a371f722;
   --agent-b: #a371f755;
   --agent-f: #a371f70f;
   /* Semantic */
-  --sev-blocker: #f85149;
+  --sev-blocker: #ff6a63;
   --sev-blocker-t: #f8514922;
   --sev-blocker-b: #f8514966;
   --sev-major: #d29922;
@@ -62,7 +75,7 @@ export const VERDICT_TOKENS_CSS = `
   --ok: #3fb950;
   --ok-t: #3fb95022;
   --ok-strong: #238636;
-  --ok-strong-h: #2ea043;
+  --ok-strong-h: #1e7a31;
   --ok-strong-t: #23863622;
   --add-bg: #1b3a24;
   --add-fg: #8ddaa0;
@@ -96,6 +109,7 @@ export const VERDICT_TOKENS_CSS = `
   --sel: #cce4f7;
   --sel-soft: #cce4f755;
   --brand: #b8341d;
+  --brand-fg: #b8341d;
   --brand-h: #d14526;
   --agent: #6b3fc7;
   --agent-t: #6b3fc71f;
@@ -234,7 +248,7 @@ button:active, a:active, [role=button]:active { filter: brightness(.9); }
 /* Small state pills: 5px/8px padding, 3px radius */
 .pill {
   display: inline-block; font-family: var(--font-mono); font-size: 11px;
-  padding: 5px 8px; border-radius: 3px; color: var(--fg-dimmer);
+  padding: 5px 8px; border-radius: 3px; color: var(--fg-dim);
   background: var(--nit-t);
 }
 .pill-warn { color: var(--sev-major); background: var(--sev-major-t); }
@@ -252,7 +266,7 @@ button:active, a:active, [role=button]:active { filter: brightness(.9); }
 .sev-blocker { color: var(--sev-blocker); background: var(--sev-blocker-t); }
 .sev-major { color: var(--sev-major); background: var(--sev-major-t); }
 .sev-minor { color: var(--sev-minor); background: var(--sev-minor-t); }
-.sev-nit { color: var(--fg-dim2); background: var(--nit-t); }
+.sev-nit { color: var(--fg-dim); background: var(--nit-t); }
 
 /* Cards: 1px line border, 6px radius */
 .card { border: 1px solid var(--line); border-radius: 6px; background: var(--card); }

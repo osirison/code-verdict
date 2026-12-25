@@ -463,7 +463,7 @@ const CATEGORY_COLOR: Record<Category, string> = {
   errorHandling: 'var(--sev-major)',
   performance: 'var(--sev-minor)',
   craftsmanship: 'var(--ok)',
-  apiContract: 'var(--brand)',
+  apiContract: 'var(--brand-fg)',
   tests: 'var(--ok-strong)',
   docs: 'var(--fg-dim)',
   style: 'var(--fg-dimmer)',
@@ -765,7 +765,7 @@ ${CATEGORY_PILL_CSS}
 .ask-row { display: flex; gap: 8px; align-items: center; }
 .ask-row .prompt { color: var(--fg-dimmer); font-family: var(--font-mono); }
 .action-bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 10px; padding: 13px 22px; background: var(--bg2); border-top: 1px solid var(--line); }
-.key { opacity: .65; font-family: var(--font-mono); font-size: 10px; margin-left: 6px; }
+.key { font-family: var(--font-mono); font-size: 10px; margin-left: 6px; }
 .bar-count { margin-left: auto; font-size: 11.5px; color: var(--fg-dim); }
 
 .deck { max-width: 720px; margin: 24px auto 120px; padding: 0 20px; }
