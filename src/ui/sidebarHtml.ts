@@ -808,7 +808,7 @@ export function renderSidebarHtml(state: SidebarViewState, nonce: string): strin
   // reassigns the whole page, so the page cannot be the only place that knows.
   const busyAttr = state.busyKeys && state.busyKeys.length > 0 ? ` data-busy="${e(JSON.stringify(state.busyKeys))}"` : '';
   const body = `<main class="side"${busyAttr}>
-    <header class="head"><span class="brand">Verdict</span><span class="head-tools"><button class="icon-btn" id="refresh" data-busy-key="refresh" title="Refresh">${icon('refresh')}</button><span class="icon-btn">${icon('ellipsis')}</span></span></header>
+    <header class="head"><span class="brand">Verdict</span><span class="head-tools"><button class="icon-btn" id="refresh" data-busy-key="refresh" title="Refresh">${icon('refresh')}</button></span></header>
     <div id="sidebar-notice" role="status" aria-live="polite">${regions['sidebar-notice']}</div>
     <nav class="nav" id="sidebar-nav" aria-label="Verdict navigation">${regions['sidebar-nav']}</nav>
     <div id="sidebar-active-runs">${regions['sidebar-active-runs']}</div>
