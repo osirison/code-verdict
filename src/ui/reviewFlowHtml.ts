@@ -834,8 +834,78 @@ textarea.summary { width: 100%; min-height: 96px; border: none; background: var(
 .posts-as { margin-left: auto; font-size: 11px; color: var(--fg-dimmer); }
 
 .done-col { max-width: 560px; margin: 80px auto; text-align: center; display: flex; flex-direction: column; gap: 16px; }
+.pips { flex-wrap: wrap; }
+.pip { flex: none; }
+.diff-line:not(.diff-flagged) { content-visibility: auto; contain-intrinsic-size: auto 24px; }
+.agent-option { flex-wrap: wrap; width: 100%; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; }
+.agent-option.active { background: var(--sel); }
+.picker-menu-note { margin: 0; }
+.bar-left { color: var(--fg-dim); }
+.actions-row { flex-wrap: wrap; }
+.lower-bar-hint { flex-basis: 100%; text-align: center; margin: 0; }
+.run-gate { margin: 0; padding: 6px 12px; font-size: 11.5px; color: var(--sev-major); }
+@media (max-width: 700px) {
+  & { overflow-wrap: anywhere; }
+  .wrap { padding: 18px 14px; gap: 16px; }
+  .crit-grid { grid-template-columns: minmax(0,1fr); }
+  .footer-row, .actions-row, .deck-actions, .options-row, .context-toolbar, .peek-actions { flex-wrap: wrap; }
+  .footer-hint, .posts-as { margin-left: 0; }
+  .context-usage { margin-left: 0; }
+  .tri-head { flex-wrap: wrap; padding: 12px 14px; }
+  .tri-head > div:first-child { flex: 1 1 100%; min-width: 0; }
+  .mode { margin-left: 0; }
+  .tallies { flex-wrap: wrap; }
+  .stale, .changeset-scope { flex-wrap: wrap; padding: 9px 14px; }
+  .changeset-scope a { margin-left: 0; }
+  .ctx-head { flex-wrap: wrap; padding: 9px 14px; }
+  .ctx-chip { margin-left: 0; }
+  .ctx-body { padding: 0 14px 14px; }
+  .detail { padding: 18px 14px 220px; }
+  .action-bar { flex-wrap: wrap; padding: 10px 12px; }
+  .bar-count { margin-left: 0; flex-basis: 100%; }
+  .cross-side { grid-template-columns: minmax(0,1fr); gap: 2px; }
+  .comment-row { grid-template-columns: 20px minmax(0,1fr); }
+  .comment-title { white-space: normal; grid-column: 2; }
+  .sugg-mark { grid-column: 2; text-align: left; }
+  .deck { padding: 0 12px; margin-bottom: 220px; }
+  .qcard { padding: 14px; }
+  .diff-wrap { padding: 14px 10px; margin-bottom: 220px; }
+  .diff-file-head { flex-wrap: wrap; }
+  .diff-file-count { margin-left: 0; }
+  .diff-line { grid-template-columns: 40px 16px minmax(0,1fr); }
+  .peek-widget { margin: 8px 6px 8px 10px; }
+  .peek-head { flex-wrap: wrap; }
+  .peek-count { margin-left: 0; }
+  .tally-blocks { flex-wrap: wrap; }
+  .tally { min-width: 88px; }
+  .clean-col, .done-col { padding: 24px 14px; margin: 24px auto; }
+  .run-col { margin: 24px auto; }
+  .filtered .bucket { flex-direction: column; gap: 2px; }
+  .sum-card-head { flex-wrap: wrap; gap: 4px 10px; }
+  .code-head { flex-wrap: wrap; gap: 4px 10px; }
+  .agent-badge, .agent-origin { margin-left: 0; }
+  .skel-title, .skel-meta { max-width: 100%; }
+}
 ${MARKDOWN_CSS}
 `;
+
+/**
+ * The ask chord, in the notation of the platform the page runs on. The host
+ * guesses from its own platform; theme.ts's KEYS_SCRIPT swaps it (and again
+ * after every patch) when the client differs, the way the keys overlay does.
+ */
+function askHint(): string {
+  const mac = process.platform === 'darwin';
+  return `<span class="kbd" data-hint data-mac="${mac}" data-alt="${mac ? 'Ctrl+↩' : '⌘↩'}">${mac ? '⌘↩' : 'Ctrl+↩'}</span>`;
+}
+
+/** What the clean screen's "Lower the bar" button does, said where it is. */
+const LOWER_BAR_HINT = 'Lowers the severity floor and the minimum confidence for the whole pod, then opens a new run setup.';
+
+/** Why "Generate summary" is greyed out: how many findings are still undecided. */
+function leftToDecide(undecided: number): string {
+  return `${undecided} ${undecided === 1 ? 'finding' : 'findings'} left to decide`;
+}
 
 function sevChip(severity: Severity): string {
   return `<span class="sev sev-${severity}">${severity}</span>`;
@@ -890,7 +960,7 @@ function agentOrigin(a: AgentDescriptor): string {
 function agentPicker(s: FlowViewState, agent: AgentDescriptor | undefined): string {
   return `<div class="agent-select">
       <div class="picker-label">Agent</div>
-      <button class="agent-row" id="agent-toggle">
+      <button class="agent-row" id="agent-toggle" type="button" aria-haspopup="menu" aria-expanded="${s.agentOpen}">
         <span class="agent-dot"></span>
         <span class="agent-name">${e(agent?.label ?? 'Select an agent')}</span>
         <span class="agent-badge">${e(agentOrigin(agent ?? BUILTIN_FALLBACK))}</span>
@@ -898,16 +968,16 @@ function agentPicker(s: FlowViewState, agent: AgentDescriptor | undefined): stri
       </button>
       ${
         s.agentOpen
-          ? `<div class="agent-menu">
+          ? `<div class="agent-menu" role="menu" aria-label="Agents">
         <div class="agent-menu-head">Agents</div>
         ${s.agents
           .map(
-            (a) => `<div class="agent-option ${a.id === s.agentId ? 'active' : ''}" data-agent="${e(a.id)}">
+            (a) => `<button type="button" role="menuitemradio" aria-checked="${a.id === s.agentId}" class="agent-option ${a.id === s.agentId ? 'active' : ''}" data-agent="${e(a.id)}">
             <span>${a.id === s.agentId ? '✓' : '&nbsp;'}</span>
             <span class="agent-name">${e(a.label)}</span>
             <span class="desc">${e(a.description)}</span>
             <span class="agent-origin">${e(agentOrigin(a))}</span>
-          </div>`,
+          </button>`,
           )
           .join('')}
         <div class="agent-menu-foot">Agents are <code>*.agent.md</code> files — add more locations in Settings.</div>
@@ -963,7 +1033,7 @@ function modelPicker(s: FlowViewState, agent: AgentDescriptor | undefined): stri
   return `<div class="agent-select">
       <div class="picker-label">Model</div>
       <div class="model-picker-split">
-        <button class="agent-row model-picker-name" id="model-toggle">
+        <button class="agent-row model-picker-name" id="model-toggle" type="button" aria-haspopup="menu" aria-expanded="${s.modelOpen}">
           <span class="agent-name">${e(model?.label ?? 'Select a model')}</span>
           <span class="agent-badge">copilot</span>
           <span class="agent-caret">${s.modelOpen ? '▲' : '▼'}</span>
@@ -972,15 +1042,15 @@ function modelPicker(s: FlowViewState, agent: AgentDescriptor | undefined): stri
       </div>
       ${
         s.modelOpen
-          ? `<div class="agent-menu">
+          ? `<div class="agent-menu" role="menu" aria-label="Copilot models in this workspace">
         <div class="agent-menu-head">Copilot models in this workspace</div>
         ${s.models
           .map(
-            (m) => `<div class="agent-option ${m.id === s.modelId ? 'active' : ''}" data-model="${e(m.id)}">
+            (m) => `<button type="button" role="menuitemradio" aria-checked="${m.id === s.modelId}" class="agent-option ${m.id === s.modelId ? 'active' : ''}" data-model="${e(m.id)}">
             <span>${m.id === s.modelId ? '✓' : '&nbsp;'}</span>
             <span class="agent-name">${e(m.label)}</span>
             <span class="desc">${e(m.description)}</span>
-          </div>`,
+          </button>`,
           )
           .join('')}
       </div>`
@@ -1106,13 +1176,13 @@ function renderRunReview(s: FlowViewState): string {
       <div>
         <div class="crit-label">Report at or above</div>
         <div class="floor" id="floor">
-          ${SEVERITIES.map((sev) => `<button data-floor="${sev}" class="${s.criteria.severityFloor === sev ? 'active' : ''}">${sev}</button>`).join('')}
+          ${SEVERITIES.map((sev) => `<button type="button" data-floor="${sev}" aria-pressed="${s.criteria.severityFloor === sev}" class="${s.criteria.severityFloor === sev ? 'active' : ''}">${sev}</button>`).join('')}
         </div>
         <div class="hint">${e(FLOOR_HINTS[s.criteria.severityFloor])}</div>
       </div>
       <div>
         <div class="crit-label">Minimum confidence · <span id="conf-val">${s.criteria.minConfidence}%</span></div>
-        <input type="range" id="conf" min="0" max="100" step="5" value="${s.criteria.minConfidence}">
+        <input type="range" id="conf" aria-label="Minimum confidence" min="0" max="100" step="5" value="${s.criteria.minConfidence}">
       </div>
     </div>
     <div>
@@ -1123,7 +1193,7 @@ function renderRunReview(s: FlowViewState): string {
             const on = s.criteria.categories.includes(c);
             // A class per category (a closed set), not the style="…" this used to
             // write directly — the page CSP drops a style attribute silently (#45).
-            return `<button class="cat ${on ? `cat-on-${c}` : ''}" data-cat="${c}">${e(ALL_CATEGORY_LABELS[c])}${on ? ' ✓' : ''}</button>`;
+            return `<button type="button" class="cat ${on ? `cat-on-${c}` : ''}" data-cat="${c}" aria-pressed="${on}">${e(ALL_CATEGORY_LABELS[c])}${on ? ' ✓' : ''}</button>`;
           })
           .join('')}
       </div>
@@ -1131,7 +1201,7 @@ function renderRunReview(s: FlowViewState): string {
     </div>
     <div>
       <div class="crit-label">Extra instructions</div>
-      <textarea class="extra" id="extra" placeholder="Terse. No praise. Cite the rule or CVE class.">${e(s.criteria.extraInstructions)}</textarea>
+      <textarea class="extra" id="extra" aria-label="Extra instructions" placeholder="Terse. No praise. Cite the rule or CVE class.">${e(s.criteria.extraInstructions)}</textarea>
     </div>
     ${contextArea(s)}
     <div class="footer-row">
@@ -1602,7 +1672,7 @@ function activityFeed(activity: readonly ActivityEvent[]): string {
   const remaining = ordered.length - shown.length;
   const more = remaining > 0 ? `<div class="activity-row activity-row-more">and ${remaining} earlier</div>` : '';
   const rows = shown.map((event) => `<div class="activity-row">${e(activityEventLine(event))}</div>`).join('');
-  return `<div class="activity-log">${more}${rows}</div>`;
+  return `<div class="activity-log" id="activity-log">${more}${rows}</div>`;
 }
 
 function renderRunning(s: FlowViewState): string {
@@ -1834,9 +1904,7 @@ function triageHeader(s: FlowViewState): string {
     </div>
     <div class="tallies">${tallies}</div>
     <div class="seg mode" id="mode">
-      <button data-mode="split" class="${s.mode === 'split' ? 'active' : ''}">Split</button>
-      <button data-mode="queue" class="${s.mode === 'queue' ? 'active' : ''}">Queue</button>
-      <button data-mode="diff" class="${s.mode === 'diff' ? 'active' : ''}">In diff</button>
+      ${(['split', 'queue', 'diff'] as const).map((m) => `<button type="button" data-mode="${m}" aria-pressed="${s.mode === m}" class="${s.mode === m ? 'active' : ''}">${m === 'diff' ? 'In diff' : cap(m)}</button>`).join('')}
     </div>
     <button class="btn" id="new-run" title="Pick a different agent or model and review again. These findings stay until the new run succeeds.">Run a new review</button>
   </div>
@@ -1915,7 +1983,7 @@ function reviewContextPanel(s: FlowViewState): string {
     </button>
     ${
       view.open
-        ? `<div class="ctx-body">
+        ? `<div class="ctx-body" id="ctx-body">
       <div class="ctx-note">Handed to the agent ahead of the diffs as intent, not as evidence — a finding still has to point at a line the diff changed.</div>
       ${view.truncated ? '<div class="ctx-cut">The agent was given a shortened copy: some of the text below did not fit its prompt. Judge what it missed against the whole of it.</div>' : ''}
       ${view.entries.map(block).join('')}
@@ -1977,22 +2045,20 @@ function itemDetail(view: TriageItemView, agentLabel: string, vocabulary: Vocabu
     ? `<div class="cross-card"><div class="cross-head">⧉ spans two repositories</div>${item.spans.map((span) => `<div class="cross-side"><span class="cross-repo">${e(repoLabels?.[span.repoId] ?? span.repoId)}</span><span class="cross-location">${e(span.location)}</span><span class="cross-role">${e(span.role)}</span>${targetControl(span)}</div>`).join('')}</div>`
     : '';
   return `
-    <div>${sevChip(item.severity)}${item.cross ? '<span class="pill pill-agent">⧉ cross-repo</span>' : ''}${movedChip(view)}</div>
-      <div>${sevChip(item.severity)}${item.cross ? '<span class="pill pill-agent">⧉ cross-repo</span>' : ''}${!isReviewItemAnchored(item) ? '<span class="pill pill-agent">summary only</span>' : ''}${movedChip(view)}</div>
+    <div>${sevChip(item.severity)}${item.cross ? '<span class="pill pill-agent">⧉ cross-repo</span>' : ''}${!isReviewItemAnchored(item) ? '<span class="pill pill-agent">summary only</span>' : ''}${movedChip(view)}</div>
     <div class="detail-title">${e(item.title)}</div>
     <div class="detail-meta">${owner}${e(item.file)}:${item.line} · ${e(ALL_CATEGORY_LABELS[item.category].toLowerCase())} · confidence ${item.confidence}% · <span class="agent-fg">${e(agentLabel)}</span> · ${e(modelLabel ?? 'model unknown')}</div>
     ${cross}
     <div class="prose md">${renderMarkdown(item.body)}</div>
     ${summaryOnlyNotice(view)}
     <div class="code-card">
-        <div class="sugg-head">${isReviewItemAnchored(item) ? `Suggested change · posts as a ${e(vocabulary.platformName)} suggestion` : 'Suggested fix · summary-only finding'}</div>
       <div class="code-head"><span>${e(item.file)}:${item.line}</span><a href="#" id="open-editor" data-file="${e(item.file)}" data-line="${item.line}">Open in editor</a></div>
       <div class="code-body">${e(item.code)}</div>
     </div>
     ${
       item.suggestion
         ? `<div class="code-card">
-        <div class="sugg-head">Suggested change · posts as a ${e(vocabulary.platformName)} suggestion</div>
+        <div class="sugg-head">${isReviewItemAnchored(item) ? `Suggested change · posts as a ${e(vocabulary.platformName)} suggestion` : 'Suggested fix · summary-only finding'}</div>
         <div class="sugg-del">- ${e(item.suggestion.old)}</div>
         <div class="sugg-add">+ ${e(item.suggestion.new)}</div>
       </div>`
@@ -2011,8 +2077,8 @@ function itemDetail(view: TriageItemView, agentLabel: string, vocabulary: Vocabu
       .join('')}</div>
     <div class="ask-row">
       <span class="prompt">▸</span>
-      <input class="input" id="ask" placeholder="Ask the agent about this finding…" value="${e(view.askDraft ?? '')}">
-      <span class="kbd">⌘↩</span>
+      <input class="input" id="ask" aria-label="Ask the agent about this finding" placeholder="Ask the agent about this finding…" value="${e(view.askDraft ?? '')}">
+      ${askHint()}
     </div>`;
 }
 
@@ -2028,8 +2094,8 @@ function renderTriageSplit(s: FlowViewState, agentLabel: string): string {
     <button class="btn btn-ok" id="accept" data-apply-fix="${canApplyFix(selected)}">Accept<span class="key">A</span></button>
     <button class="btn btn-danger" id="reject">Reject<span class="key">R</span></button>
     <button class="btn" id="skip">Skip<span class="key">S</span></button>
-    <span class="bar-count">${decided} of ${s.items.length} triaged</span>
-    <button class="btn ${all ? 'btn-brand' : 'btn-inert'}" id="gen-summary" ${all ? '' : 'disabled'}>Generate summary →</button>
+    <span class="bar-count">${decided} of ${s.items.length} triaged${all ? '' : ` · <span class="bar-left" id="bar-left">${leftToDecide(s.counts.undecided)}</span>`}</span>
+    <button class="btn ${all ? 'btn-brand' : 'btn-inert'}" id="gen-summary" ${all ? '' : `disabled aria-describedby="bar-left"`}>Generate summary →</button>
   </div>`;
 }
 
@@ -2049,7 +2115,7 @@ function renderTriageQueue(s: FlowViewState, _agentLabel: string): string {
               : v.verdict === 'skipped'
                 ? 'skp'
                 : '';
-      return `<button class="pip ${cls}" data-select="${e(v.item.id)}" title="${e(v.item.title)}"></button>`;
+      return `<button type="button" class="pip ${cls}" data-select="${e(v.item.id)}" title="${e(v.item.title)}" aria-label="${e(v.item.title)}"${cls === 'cur' ? ' aria-current="true"' : ''}></button>`;
     })
     .join('');
   return `${triageHeader(s)}
@@ -2086,7 +2152,7 @@ function renderTriageQueue(s: FlowViewState, _agentLabel: string): string {
     </div>
     <div class="deck-foot">
       <span>${decided} of ${s.items.length} triaged</span>
-      <a href="#" id="gen-summary" class="${all ? '' : 'dimmer'}">Generate summary →</a>
+      <a href="#" id="gen-summary" class="${all ? '' : 'dimmer'}"${all ? '' : ` title="${leftToDecide(s.counts.undecided)}"`}>Generate summary →</a>
     </div>
   </div>`;
 }
@@ -2105,14 +2171,13 @@ function renderTriageDiff(s: FlowViewState): string {
     : '';
   const thread = selected.thread.map((entry) => `<div class="thread-entry"><div class="thread-label">${e(entry.label)}</div><div class="thread-text md">${renderMarkdown(entry.text)}</div></div>`).join('');
   const widget = `<div class="peek-widget ${sevClass}" data-item="${e(item.id)}" data-repo-id="${e(item.repoId ?? '')}" data-cr-number="${e(item.crNumber ?? '')}">
-    <div class="peek-head">${sevChip(item.severity)}${movedChip(selected)}<span class="peek-title">${e(item.title)}</span><span class="peek-count">${item.confidence}% · ${itemIndex + 1} of ${s.items.length}</span></div>
     <div class="peek-head">${sevChip(item.severity)}${!isReviewItemAnchored(item) ? '<span class="pill pill-agent">summary only</span>' : ''}${movedChip(selected)}<span class="peek-title">${e(item.title)}</span><span class="peek-count">${item.confidence}% · ${itemIndex + 1} of ${s.items.length}</span></div>
     <div class="peek-body"><div class="prose md">${renderMarkdown(item.body)}</div>${summaryOnlyNotice(selected)}${suggestion}${thread}
       <div class="peek-actions">
         <button class="btn btn-ok" id="accept" data-apply-fix="${canApplyFix(selected)}">${canApplyFix(selected) ? 'Accept &amp; apply' : 'Accept'}</button>
         ${canApplyFix(selected) ? '<button class="btn" id="accept-comment">Accept, comment only</button>' : ''}
         <button class="btn btn-danger" id="reject">Reject</button><button class="btn" id="skip">Skip</button>
-        <a href="#" class="ask-link preset" data-preset="explain">Ask agent <span class="kbd">⌘↩</span></a>
+        <a href="#" class="ask-link preset" data-preset="explain">Ask agent ${askHint()}</a>
       </div>
     </div>
   </div>`;
@@ -2189,7 +2254,8 @@ function renderClean(s: FlowViewState): string {
     <div class="actions-row actions-center">
       ${approvable ? `<button class="btn btn-ok" id="approve">Approve ${e(s.vocabulary.changeRequestNoun)}</button>` : ''}
       <button class="btn" id="new-run">Run a new review</button>
-      <button class="btn" id="lower-bar">Lower the bar and re-run</button>
+      <button class="btn" id="lower-bar" title="${LOWER_BAR_HINT}" aria-describedby="lower-bar-hint">Lower the bar and set up a new run</button>
+      <p class="hint lower-bar-hint" id="lower-bar-hint">${LOWER_BAR_HINT}</p>
       <button class="btn" id="back-dash">Back to dashboard</button>
     </div>
   </div>`;
@@ -2221,7 +2287,7 @@ function renderSummary(s: FlowViewState): string {
     </div>
     <div class="card">
       <div class="sum-card-head"><span>Summary comment · editable</span><a href="#" id="regenerate">Regenerate</a></div>
-      <textarea class="summary" id="summary-text">${e(s.summaryText)}</textarea>
+      <textarea class="summary" id="summary-text" aria-label="Summary comment">${e(s.summaryText)}</textarea>
     </div>
     ${s.changeset ? `<div class="cs-note">⧉ Posted to all ${s.changeset.memberCount} ${e(s.vocabulary.changeRequestNounPlural)} in this changeset, each comment landing in the repo it belongs to, cross-linked to ${s.changeset.linkedIssue ? renderWebLink(s.changeset.linkedIssue, s.changeset.linkedIssueUrl, s.vocabulary.platformName) : e(s.changeset.name)}.</div>` : ''}
     <div class="card">
@@ -2253,7 +2319,7 @@ function renderSummary(s: FlowViewState): string {
     }
     <div>
       <div class="crit-label">Final instructions</div>
-      <textarea class="extra" id="final-note" placeholder="Anything the author should know before they read the comments — merge conditions, follow-up issues, what you deliberately did not review.">${e(s.finalNote)}</textarea>
+      <textarea class="extra" id="final-note" aria-label="Final instructions" placeholder="Anything the author should know before they read the comments — merge conditions, follow-up issues, what you deliberately did not review.">${e(s.finalNote)}</textarea>
       <div class="presets note-presets">
         <button class="chip" data-note="Merge once both blockers are fixed; the minor items can follow up.">Merge conditions</button>
         <button class="chip" data-note="Scope note: only the changed files were reviewed — the migration path was not.">Scope note</button>
@@ -2278,7 +2344,7 @@ function renderSummary(s: FlowViewState): string {
     ${
       s.submitError
         ? `<div class="submit-fail">
-        <div class="fail-title">${e(s.vocabulary.platformName)} rejected the request · ${e(s.submitError)}</div>
+        <div class="fail-title">Could not submit to ${e(s.vocabulary.platformName)} · ${e(s.submitError)}</div>
         <div class="lede">Nothing is lost — the summary, the ${inlineAccepted.length} line comments and your final note are still here.</div>
         <div class="actions-row">
           <button class="btn btn-accent" id="reconnect">Reconnect ${e(s.vocabulary.platformName)}</button>
@@ -2402,6 +2468,20 @@ document.addEventListener('click', (ev) => {
 });
 on('model-toggle', 'toggleModelOpen');
 on('effort-toggle', 'toggleEffortOpen');
+// The host owns whether a menu is open, so close by posting the same toggle, only while open.
+const MENUS = [['agent-toggle', 'toggleAgentOpen'], ['model-toggle', 'toggleModelOpen'], ['effort-toggle', 'toggleEffortOpen']];
+const closeMenus = (keep, refocus) => {
+  for (const [id, type] of MENUS) {
+    const t = document.getElementById(id);
+    if (!t || t.getAttribute('aria-expanded') !== 'true' || (keep && keep.contains(t))) continue;
+    if (refocus) t.focus({ preventScroll: true });
+    post({ type });
+  }
+};
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && document.querySelector('.route-flow')) closeMenus(null, true); });
+document.addEventListener('click', (ev) => {
+  if (document.querySelector('.route-flow') && !ev.target.closest('.agent-select')) closeMenus(null, false);
+});
 document.addEventListener('click', (ev) => {
   const option = ev.target.closest('[data-effort]');
   if (option) post({ type: 'selectEffort', effort: option.dataset.effort });
@@ -2611,6 +2691,8 @@ document.addEventListener('keydown', (ev) => {
   const map = { a: () => verdict('accepted', !ev.shiftKey && acceptCanApplyFix()), r: () => verdict('rejected', false), s: () => verdict('skipped', false), j: () => post({ type: 'move', delta: 1 }), k: () => post({ type: 'move', delta: -1 }), u: () => { const id = itemId(); if (id) post({ type: 'undo', itemId: id }); } };
   const jump = { '1': 'blocker', '2': 'major', '3': 'minor', '4': 'nit' };
   const key = ev.key.toLowerCase();
+  // A held key repeats: only j and k may, or one press would record many verdicts.
+  if (ev.repeat && key !== 'j' && key !== 'k') return;
   if (map[key]) { ev.preventDefault(); map[key](); }
   else if (jump[ev.key]) { ev.preventDefault(); post({ type: 'jumpSeverity', severity: jump[ev.key] }); }
 });

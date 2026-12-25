@@ -2573,3 +2573,124 @@ describe('the ask box while a question is in flight', () => {
     expect(asks(posted)).toHaveLength(1);
   });
 });
+
+// ---- C135 ux fixes: F2, F4, F8, F9, F10, F11, F12, F13, F14, Q4 ---------------
+
+function loadC135(s: FlowViewState): { dom: JSDOM; posted: Array<{ type: string }> } {
+  const posted: Array<{ type: string }> = [];
+  const dom = new JSDOM(renderReviewFlowHtml(s, 'HVE Core / PR Review', 'n'), {
+    runScripts: 'dangerously',
+    virtualConsole: new VirtualConsole(),
+    beforeParse(window) {
+      (window as unknown as { acquireVsCodeApi: () => unknown }).acquireVsCodeApi = () => ({
+        postMessage: (m: { type: string }) => posted.push(stripClickId(m) as { type: string }),
+      });
+      window.scrollTo = (() => undefined) as typeof window.scrollTo;
+    },
+  });
+  return { dom, posted };
+}
+
+const key = (dom: JSDOM, k: string, init: KeyboardEventInit = {}): void => {
+  dom.window.document.body.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init }));
+};
+
+describe('C135 triage keys', () => {
+  it('a held A, R, S or U records one verdict, not one per repeat; j and k may repeat (F2)', () => {
+    const { dom, posted } = loadC135({ ...state, mode: 'split' });
+    for (const k of ['a', 'r', 's', 'u']) key(dom, k, { repeat: true });
+    expect(posted.filter((m) => m.type === 'verdict' || m.type === 'undo')).toHaveLength(0);
+    key(dom, 'a');
+    expect(posted.filter((m) => m.type === 'verdict')).toHaveLength(1);
+    key(dom, 'j', { repeat: true });
+    expect(posted.filter((m) => m.type === 'move')).toHaveLength(1);
+  });
+});
+
+describe('C135 markup', () => {
+  const split = renderReviewFlowBody({ ...state, mode: 'split' }, 'A');
+  it('split triage draws the severity label once and keeps the summary-only pill (F11)', () => {
+    const doc = new JSDOM(`<body>${renderReviewFlowBody({ ...state, mode: 'split', items: [{ ...state.items[0]!, item: { ...state.items[0]!.item, anchored: false } }] }, 'A')}</body>`).window.document;
+    expect(doc.querySelectorAll('.detail .sev')).toHaveLength(1);
+    expect(doc.body.innerHTML).toContain('summary only');
+  });
+  it('the plain code card has no Suggested change heading; the suggestion card has its own (F11)', () => {
+    const doc = new JSDOM(`<body>${split}</body>`).window.document;
+    const cards = [...doc.querySelectorAll('.code-card')];
+    expect(cards[0]!.querySelector('.sugg-head')).toBeNull();
+    expect(cards[1]!.querySelector('.sugg-head')?.textContent).toContain('Suggested change');
+    const outside = new JSDOM(`<body>${renderReviewFlowBody({ ...state, mode: 'split', items: [{ ...state.items[0]!, item: { ...state.items[0]!.item, anchored: false } }] }, 'A')}</body>`).window.document;
+    expect(outside.querySelectorAll('.code-card')[1]!.querySelector('.sugg-head')?.textContent).toContain('summary-only');
+  });
+  it('in-diff triage draws the title row once (F11)', () => {
+    const doc = new JSDOM(`<body>${renderReviewFlowBody({ ...state, mode: 'diff' }, 'A')}</body>`).window.document;
+    expect(doc.querySelectorAll('.peek-head')).toHaveLength(1);
+  });
+  it('queue marks can wrap and are named; the diff skips drawing off-screen lines (F12, F13)', () => {
+    const html = renderReviewFlowHtml({ ...state, mode: 'queue' }, 'A', 'n');
+    expect(html).toContain('.pips { flex-wrap: wrap; }');
+    expect(html).toContain('aria-label="Token remains valid after rotation"');
+    expect(html).toContain('content-visibility: auto');
+  });
+  it('the run activity log and the context box have ids (F4)', () => {
+    const doc = new JSDOM(`<body>${renderReviewFlowBody({ ...state, mode: 'split', context: { open: true, truncated: false, entries: [{ label: '', context: { title: 't', description: 'd', linkedItems: [] } }] } as unknown as ReviewContextView }, 'A')}</body>`).window.document;
+    expect(doc.getElementById('ctx-body')).not.toBeNull();
+  });
+  it('the agent and model options are buttons with menu semantics; toggles say they open a menu (F8, F10)', () => {
+    const html = renderReviewFlowBody({ ...state, screen: 'agent', agentOpen: true, modelOpen: true }, 'A');
+    const doc = new JSDOM(`<body>${html}</body>`).window.document;
+    for (const sel of ['[data-agent]', '[data-model]']) {
+      const option = doc.querySelector(sel)!;
+      expect(option.tagName).toBe('BUTTON');
+      expect(option.getAttribute('role')).toBe('menuitemradio');
+    }
+    expect(doc.getElementById('agent-toggle')!.getAttribute('aria-haspopup')).toBe('menu');
+    expect(doc.getElementById('agent-toggle')!.getAttribute('aria-expanded')).toBe('true');
+    expect(doc.getElementById('conf')!.getAttribute('aria-label')).toBeTruthy();
+    expect(doc.getElementById('extra')!.getAttribute('aria-label')).toBeTruthy();
+    expect(doc.querySelector('[data-floor="minor"]')!.getAttribute('aria-pressed')).toBe('true');
+    expect(doc.querySelector('[data-floor="nit"]')!.getAttribute('aria-pressed')).toBe('false');
+  });
+  it('says how many findings are left to decide, and which mode is on (F14, F10)', () => {
+    const doc = new JSDOM(`<body>${split}</body>`).window.document;
+    expect(doc.getElementById('bar-left')?.textContent).toBe('1 finding left to decide');
+    expect(doc.getElementById('gen-summary')?.getAttribute('aria-describedby')).toBe('bar-left');
+    expect(doc.querySelector('[data-mode="split"]')!.getAttribute('aria-pressed')).toBe('true');
+  });
+  it('names the platform when a submit fails (F14)', () => {
+    const html = renderReviewFlowBody({ ...state, screen: 'summary', submitError: 'boom' }, 'A');
+    expect(html).toContain('Could not submit to GitLab');
+  });
+  it('the clean screen button says it sets up a new run and where the hint is (Q4)', () => {
+    const doc = new JSDOM(`<body>${renderReviewFlowBody({ ...state, screen: 'clean', items: [], counts: { accepted: 0, rejected: 0, skipped: 0, undecided: 0 } }, 'A')}</body>`).window.document;
+    const b = doc.getElementById('lower-bar')!;
+    expect(b.textContent).toBe('Lower the bar and set up a new run');
+    expect(b.getAttribute('title')).toContain('whole pod');
+    expect(doc.getElementById(b.getAttribute('aria-describedby')!)?.textContent).toContain('whole pod');
+  });
+});
+
+describe('C135 menus (F9)', () => {
+  it('Escape closes an open menu through the host and puts focus on its toggle', () => {
+    const { dom, posted } = loadC135({ ...state, screen: 'agent', agentOpen: true });
+    const doc = dom.window.document;
+    (doc.querySelector('[data-agent]') as HTMLElement).focus();
+    key(dom, 'Escape');
+    expect(posted.filter((m) => m.type === 'toggleAgentOpen')).toHaveLength(1);
+    expect(doc.activeElement?.id).toBe('agent-toggle');
+  });
+  it('posts nothing for Escape or an outside click when no menu is open', () => {
+    const { dom, posted } = loadC135({ ...state, screen: 'agent' });
+    key(dom, 'Escape');
+    dom.window.document.querySelector('.lede')!.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    expect(posted.filter((m) => /Open$/.test(m.type))).toHaveLength(0);
+  });
+  it('a click outside closes an open model menu, a click inside does not', () => {
+    const { dom, posted } = loadC135({ ...state, screen: 'agent', modelOpen: true });
+    const doc = dom.window.document;
+    doc.querySelector('.agent-menu-head')!.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    expect(posted.filter((m) => m.type === 'toggleModelOpen')).toHaveLength(0);
+    doc.querySelector('.lede')!.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    expect(posted.filter((m) => m.type === 'toggleModelOpen')).toHaveLength(1);
+  });
+});
