@@ -1406,9 +1406,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         // comment thread's Accept / Reject / Skip buttons pass the thread.
         if (ReviewFlowPanel.handleCommand(id, arg)) return;
         if (ChangesetReviewPanel.handleCommand(id, arg)) return;
-        void vscode.window.showInformationMessage(
-          `Verdict: "${id}" is not implemented yet — the extension is under construction.`,
-        );
+        // Neither panel took it. Say why in plain words: no review open, a review open
+        // but its tab is not the one in front, or the tab is in front and there is
+        // no finding yet to act on.
+        const flowOpen = ReviewFlowPanel.isOpen();
+        const changesetOpen = ChangesetReviewPanel.isOpen();
+        let text = 'Verdict: there is no finding to act on yet.';
+        if (!flowOpen && !changesetOpen) {
+          text = 'Verdict: open a review first.';
+        } else if (
+          (flowOpen && !ReviewFlowPanel.isCommandTargetActive()) ||
+          (changesetOpen && !ChangesetReviewPanel.isCommandTargetActive())
+        ) {
+          text = 'Verdict: click the review tab first.';
+        }
+        void vscode.window.showInformationMessage(text);
       });
     context.subscriptions.push(vscode.commands.registerCommand(id, handler));
   }

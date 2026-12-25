@@ -1272,4 +1272,56 @@ describe('commands without their own handler pass VS Code\'s first argument on t
     await state.handlers.get('codeVerdict.skipItem')?.(thread);
     expect(changeset).toHaveBeenCalledWith('codeVerdict.skipItem', thread);
   });
+
+  describe('when neither panel takes the command', () => {
+    const IDS = [
+      'codeVerdict.runReview', 'codeVerdict.nextItem', 'codeVerdict.prevItem', 'codeVerdict.acceptItem',
+      'codeVerdict.acceptItemApplyFix', 'codeVerdict.rejectItem', 'codeVerdict.skipItem',
+      'codeVerdict.askAgent', 'codeVerdict.generateSummary', 'codeVerdict.submitReview',
+    ];
+
+    async function panelsRefusing(open: { flow: boolean; changeset: boolean }, active: { flow: boolean; changeset: boolean }) {
+      await activateWith(memoryStore());
+      const { ReviewFlowPanel } = await import('./ui/reviewFlow.js');
+      const { ChangesetReviewPanel } = await import('./ui/changesetReview.js');
+      vi.spyOn(ReviewFlowPanel, 'handleCommand').mockReturnValue(false);
+      vi.spyOn(ChangesetReviewPanel, 'handleCommand').mockReturnValue(false);
+      vi.spyOn(ReviewFlowPanel, 'isOpen').mockReturnValue(open.flow);
+      vi.spyOn(ChangesetReviewPanel, 'isOpen').mockReturnValue(open.changeset);
+      vi.spyOn(ReviewFlowPanel, 'isCommandTargetActive').mockReturnValue(active.flow);
+      vi.spyOn(ChangesetReviewPanel, 'isCommandTargetActive').mockReturnValue(active.changeset);
+    }
+
+    async function toastsAfter(id: string): Promise<string[]> {
+      const before = state.messages.length;
+      await state.handlers.get(id)?.();
+      return state.messages.slice(before).map(([, text]) => text);
+    }
+
+    it.each(IDS)('%s with no review open says to open one first', async (id) => {
+      await panelsRefusing({ flow: false, changeset: false }, { flow: false, changeset: false });
+      const toasts = await toastsAfter(id);
+      expect(toasts).toEqual(['Verdict: open a review first.']);
+      expect(toasts.join(' ')).not.toContain('not implemented');
+    });
+
+    it.each(IDS)('%s with a single review open but not in front says to click its tab', async (id) => {
+      await panelsRefusing({ flow: true, changeset: false }, { flow: false, changeset: false });
+      const toasts = await toastsAfter(id);
+      expect(toasts).toEqual(['Verdict: click the review tab first.']);
+      expect(toasts.join(' ')).not.toContain('not implemented');
+    });
+
+    it('with a changeset review open but not in front says to click its tab', async () => {
+      await panelsRefusing({ flow: false, changeset: true }, { flow: false, changeset: false });
+      expect(await toastsAfter('codeVerdict.nextItem')).toEqual(['Verdict: click the review tab first.']);
+    });
+
+    it.each(IDS)('%s with a review open and in front but nothing to act on says there is no finding yet', async (id) => {
+      await panelsRefusing({ flow: true, changeset: false }, { flow: true, changeset: false });
+      const toasts = await toastsAfter(id);
+      expect(toasts).toEqual(['Verdict: there is no finding to act on yet.']);
+      expect(toasts.join(' ')).not.toContain('not implemented');
+    });
+  });
 });
