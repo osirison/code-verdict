@@ -425,24 +425,24 @@ function agentsRegion(state: SettingsViewState): string {
 
 function contextRegion(state: SettingsViewState): string {
   return youOnly(state, `<section class="section"><div class="label">Context</div>
-      <p class="subnote">Set the limits and starting sources for new reviews. Auto-derived context is intent; attachments and diffs are reviewable evidence.</p>
+      <p class="subnote">Choose the starting sources for new reviews. Auto-derived context is intent; attachments and diffs are reviewable evidence. The three limits below do not change what a review sends today: the title and description are sent whole, and linked item text is not sent.</p>
       <div class="context-setting" data-setting-row="context.sectionBudget">
-        <label class="notification-copy" for="context-section-budget"><span class="notification-name">Per-section budget</span><span class="hint">Maximum characters from one auto-derived section.</span></label>
+        <label class="notification-copy" for="context-section-budget"><span class="notification-name">Per-section budget</span><span class="hint">Does nothing today: a review does not apply this limit.</span></label>
         <input class="input number-input" id="context-section-budget" data-context-budget="sectionBudget" type="number" min="1" step="1" value="${state.context.sectionBudget}">
       </div>
       <div class="context-setting" data-setting-row="context.totalBudget">
-        <label class="notification-copy" for="context-total-budget"><span class="notification-name">Total budget</span><span class="hint">Maximum characters across auto-derived context; attachments and diffs are separate.</span></label>
+        <label class="notification-copy" for="context-total-budget"><span class="notification-name">Total budget</span><span class="hint">Does nothing today: a review does not apply this limit.</span></label>
         <input class="input number-input" id="context-total-budget" data-context-budget="totalBudget" type="number" min="1" step="1" value="${state.context.totalBudget}">
       </div>
       <div class="context-setting" data-setting-row="context.maxLinkedItems">
-        <label class="notification-copy" for="context-max-linked-items"><span class="notification-name">Linked item limit</span><span class="hint">Maximum linked work items included in the prompt.</span></label>
+        <label class="notification-copy" for="context-max-linked-items"><span class="notification-name">Linked item limit</span><span class="hint">Does nothing today: a review never sends linked item text.</span></label>
         <input class="input number-input" id="context-max-linked-items" data-context-budget="maxLinkedItems" type="number" min="1" step="1" value="${state.context.maxLinkedItems}">
       </div>
       <div class="context-toggles">
         <button class="toggle context-toggle" data-setting-row="context.includeTitle" data-context-toggle="includeTitle" data-enabled="${state.context.includeTitle}"><span class="box">${state.context.includeTitle ? '☑' : '☐'}</span><span class="context-toggle-copy"><span class="notification-name">Include title</span><span class="hint">Start new reviews with the change request title.</span></span></button>
         <button class="toggle context-toggle" data-setting-row="context.includeDescription" data-context-toggle="includeDescription" data-enabled="${state.context.includeDescription}"><span class="box">${state.context.includeDescription ? '☑' : '☐'}</span><span class="context-toggle-copy"><span class="notification-name">Include description</span><span class="hint">Start new reviews with the change request description.</span></span></button>
         <button class="toggle context-toggle" data-setting-row="context.includeLinkedItems" data-context-toggle="includeLinkedItems" data-enabled="${state.context.includeLinkedItems}"><span class="box">${state.context.includeLinkedItems ? '☑' : '☐'}</span><span class="context-toggle-copy"><span class="notification-name">Include linked work items</span><span class="hint">Start new reviews with linked work items.</span></span></button>
-        <button class="toggle context-toggle" data-setting-row="contextUsage.enabled" data-context-toggle="usageEnabled" data-enabled="${state.context.usageEnabled}"><span class="box">${state.context.usageEnabled ? '☑' : '☐'}</span><span class="context-toggle-copy"><span class="notification-name">Show context usage</span><span class="hint">Estimate use of the selected model's input capacity.</span></span></button>
+        <button class="toggle context-toggle" data-setting-row="contextUsage.enabled" data-context-toggle="usageEnabled" data-enabled="${state.context.usageEnabled}"><span class="box">${state.context.usageEnabled ? '☑' : '☐'}</span><span class="context-toggle-copy"><span class="notification-name">Show context usage</span><span class="hint">Estimate how much of the selected model's input capacity the start of a review uses.</span></span></button>
       </div>
     </section>`);
 }

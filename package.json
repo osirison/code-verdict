@@ -162,21 +162,21 @@
           "minimum": 1,
           "default": 4000,
           "scope": "window",
-          "description": "Maximum characters sent from any single auto-derived context section. Missing or unusable values fall back to 4,000 characters."
+          "description": "Does nothing today: a review does not apply this limit. The title and description are sent whole whatever it says. Kept so existing settings files stay valid."
         },
         "codeVerdict.context.totalBudget": {
           "type": "integer",
           "minimum": 1,
           "default": 12000,
           "scope": "window",
-          "description": "Maximum total characters sent as auto-derived context. Attachments and diffs use separate limits. Missing or unusable values fall back to 12,000 characters."
+          "description": "Does nothing today: a review does not apply this limit. The title and description are sent whole whatever it says. Kept so existing settings files stay valid."
         },
         "codeVerdict.context.maxLinkedItems": {
           "type": "integer",
           "minimum": 1,
           "default": 5,
           "scope": "window",
-          "description": "Maximum linked work items sent as auto-derived context. Missing or unusable values fall back to 5 items."
+          "description": "Does nothing today: a review never sends linked work item text, so there is no count to limit. Kept so existing settings files stay valid."
         },
         "codeVerdict.context.includeTitle": {
           "type": "boolean",
@@ -200,7 +200,7 @@
           "type": "boolean",
           "default": true,
           "scope": "window",
-          "description": "Show the selected model's estimated context-window usage before a review. Context and attachment budgets still apply when this indicator is hidden."
+          "description": "Show the selected model's estimated context-window usage before a review: what the review sends when it starts (instructions, title, description, attachments). Hiding the indicator changes nothing about what is sent."
         },
         "codeVerdict.profile": {
           "type": "string",

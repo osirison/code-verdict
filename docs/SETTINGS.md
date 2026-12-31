@@ -149,33 +149,33 @@ Read when the summary is composed, so a change applies to the next summary you g
 ## Context sent to the model
 
 These control the auto-derived context — the change request's title, description and linked work
-items — assembled before a review starts. All six are read when a review screen opens. A budget that
-is not a positive number falls back to its default; fractions round down. A toggle that is not true
-or false falls back the same way.
+items. All six are read when a review screen opens. A toggle that is not true or false falls back to
+its default.
+
+**The three limits below do nothing today.** A review does not apply them: it sends the title and
+description whole (they are only shortened when they would not fit the model's input limit or the
+per-turn request limit, and the Run screen then shows "agent saw a shortened copy"), and it never
+sends linked work item text up front. They are kept so existing settings files stay valid, and they
+are not part of any profile.
 
 ### `codeVerdict.context.sectionBudget`
 
 Default: `4000`
 
-Most **characters** (not tokens) taken from any one section. A long description is cut to this
-before anything else is considered.
+Does nothing today. Once meant the most characters taken from any one section.
 
 ### `codeVerdict.context.totalBudget`
 
 Default: `12000`
 
-Most characters of auto-derived context in total, across all sections. Attachments and diffs have
-their own separate limits and are not counted here.
-
-On a changeset the total is split evenly between the change requests in the prompt, so five members
-get a fifth of it each. That is deliberate — a single shared pool let the first member's description
-consume it all and left the rest with nothing.
+Does nothing today. Once meant the most characters of auto-derived context in total.
 
 ### `codeVerdict.context.maxLinkedItems`
 
 Default: `5`
 
-Most linked work items pulled in as context.
+Does nothing today. Once meant the most linked work items pulled in as context; a review never sends
+their text.
 
 ### `codeVerdict.context.includeTitle`
 
@@ -199,9 +199,12 @@ Whether linked work items start included. Individual items can still be removed 
 
 Default: `true`
 
-Shows the estimated context-window usage of the selected model before you press Run. Hiding it
-changes nothing about what is sent — the budgets above still apply. Open review screens react to
-this immediately.
+Shows the estimated context-window usage of the selected model before you press Run. It counts what
+the review sends when it starts: the instructions and tool framing, the title and description you
+left switched on, and your attachments. It does not count the diffs (the review reads those
+afterwards, a page at a time) and it cannot see what is fetched only once the review starts (commits,
+discussion, repository policy files). Hiding it changes nothing about what is sent. Open review
+screens react to this immediately.
 
 ---
 
@@ -290,10 +293,10 @@ Add the repository's key, written `<host>/<repository path>`, and what you want 
   looked up and whether an entry was found.
 - **Nothing in your `settings.json` is changed.** A profile is read when a review starts; its
   values are never copied into your settings.
-- **The three context budget settings are not in profiles yet.** `codeVerdict.context.sectionBudget`,
-  `codeVerdict.context.totalBudget` and `codeVerdict.context.maxLinkedItems` are left out because the
-  review path does not apply them today. A later change wires them into the review and into
-  profiles.
+- **The three context budget settings are not in profiles, and do nothing.**
+  `codeVerdict.context.sectionBudget`, `codeVerdict.context.totalBudget` and
+  `codeVerdict.context.maxLinkedItems` are left out because a review does not apply them. That was
+  decided on purpose, so that a Standard review sends exactly what it always did.
 
 ### The Settings screen
 
