@@ -125,3 +125,149 @@ The lease that holds a cached repository against eviction SHALL record its own s
 
 - **WHEN** a lease file written before the field existed is read
 - **THEN** it is judged by the cache policy's lease time, as before
+
+### Requirement: The Settings screen has a Review profile region with an Editing switch
+
+The Settings screen SHALL show, right after the connection line, a Review profile region with an Editing switch that picks the layer being changed: You (every repository), or one repository of the active pod, named in the provider's word for it. The region SHALL show the three profiles with the one in force marked and who set it (built-in, you, or the repository). Choosing who to edit SHALL write no setting. A layer that is neither You nor a repository the pod or the settings know SHALL fall back to You.
+
+#### Scenario: A repository is picked
+
+- **WHEN** the person picks a repository next to Editing
+- **THEN** the region shows that repository's profile and its single changes
+- **AND** no configuration update is made
+
+#### Scenario: A layer the screen does not know
+
+- **WHEN** a message names a layer that is neither You nor a known repository
+- **THEN** the screen edits You
+
+#### Scenario: A repository chooses a profile
+
+- **WHEN** a repository is being edited and a profile is chosen
+- **THEN** that repository's entry in `codeVerdict.repositories` holds the profile and no other entry changes
+- **AND** choosing "None: use your own" removes the profile from the entry, and the entry when nothing else is in it
+
+### Requirement: Switching profile asks before it overrides single changes
+
+A switch to a profile that would give a different value to a setting the edited layer has a single change for SHALL ask first, naming how many settings are affected and listing each with the current value and the profile's. Keeping the changes SHALL set the profile only. Using the profile's values SHALL also remove those changes at that layer only. Dismissing the question SHALL change nothing. No question SHALL be asked when every such change already equals the profile's value.
+
+#### Scenario: Keep my changes
+
+- **WHEN** the layer has a change that differs from the new profile and the person keeps their changes
+- **THEN** only the profile is written
+
+#### Scenario: Use the profile's values
+
+- **WHEN** the person chooses the profile's values
+- **THEN** the profile is written and the layer's differing single changes are removed, and no other layer is touched
+
+#### Scenario: The question is dismissed
+
+- **WHEN** the question is closed without an answer
+- **THEN** nothing is written and the click ends
+
+### Requirement: A Changed list with Reset at the layer being edited
+
+The Review profile region SHALL list the single changes the edited layer has: each with its value, where it is stored (you, this folder's settings, or the repository) and a Reset that says what the setting falls back to. Reset SHALL remove the value at that layer only: for You the folder's value when one is set, otherwise the user's; for a repository the key inside its entry, dropping the entry when nothing else is left in it. The scope SHALL be worked out from what is set at the time of the click and never taken from the message. A value of another layer that the edited layer's own value hides SHALL be named.
+
+#### Scenario: You have a folder value over your own
+
+- **WHEN** both a folder value and a user value are set and Reset is pressed
+- **THEN** the folder value is removed and the user value shows again
+
+#### Scenario: A repository's last single change
+
+- **WHEN** Reset removes the only key of a repository's entry
+- **THEN** the entry is dropped, and `codeVerdict.repositories` is removed when it is then empty
+
+### Requirement: All settings lists every setting once, in groups
+
+The Settings screen SHALL have one folded section titled "All settings" with the number of settings, placed after the Review profile region and before the privacy paragraph. It SHALL hold every `codeVerdict.*` setting `package.json` declares exactly once, in these groups: Review depth (set by the profile), Model timeouts and concurrency, Budget split, Recovery and history, Context, Triage and summary, Notifications, Agents, Changesets, Connection setup, Debugging and Profile settings. A setting with no control elsewhere on the screen SHALL be drawn by one row renderer from a table, showing the value in force and where it comes from (built-in, you, this folder's settings, or for the seven profiled settings a profile or the repository), with a Reset that removes the value at the layer being edited. The two profile settings SHALL be shown with where they are edited and no control of their own. The Debugging group SHALL say it is for diagnosing problems only and that raw payloads can hold code and secrets. A test SHALL fail when a setting is declared without a row, or a row is listed for a setting that is not declared.
+
+#### Scenario: Every setting is on the screen once
+
+- **WHEN** the screen is rendered
+- **THEN** each of the declared settings appears in exactly one row
+
+#### Scenario: A value that is not allowed
+
+- **WHEN** a row's control posts a value outside its kind or bounds, or a key the table does not edit
+- **THEN** nothing is written and the click ends
+
+#### Scenario: The section survives a redraw
+
+- **WHEN** a region inside the section is redrawn after a change
+- **THEN** the section stays open or folded as it was, and the filter text stays in its box
+
+### Requirement: Rows follow the layer being edited
+
+While a repository is being edited, the seven profiled settings SHALL write that repository's entry in `codeVerdict.repositories` through the same helper Reset uses, only with a value the profile chain accepts, and SHALL show the value that repository gets. Every other row SHALL be disabled and say it applies to you only, and a message to write one SHALL write nothing. While You is edited, writes SHALL go to the user's settings.
+
+#### Scenario: A profiled number for a repository
+
+- **WHEN** a repository is edited and a profiled number is set
+- **THEN** only that repository's entry changes and no `harness.*` user setting is written
+
+#### Scenario: Another setting while a repository is edited
+
+- **WHEN** a repository is edited and a message sets a setting that is not profiled
+- **THEN** nothing is written
+
+### Requirement: The All settings rows can be filtered by name
+
+The All settings section SHALL have a filter box that hides the rows whose name does not contain the text typed and the groups left with no row. It SHALL work in the page alone, with no round trip to the host, and SHALL apply again after a region is redrawn.
+
+#### Scenario: Typing, then a redraw
+
+- **WHEN** text is typed in the filter box and a region is then redrawn with fresh rows
+- **THEN** the redrawn rows that do not match are hidden
+
+### Requirement: The settings.json preview shows only what the person set
+
+The preview SHALL show, for You, the `codeVerdict.*` values in the user's own settings and nothing else, so a default or another layer's value is never shown as typed; for a repository, its entry in `codeVerdict.repositories` as typed. Every control that writes a setting SHALL repaint it.
+
+#### Scenario: Nothing set
+
+- **WHEN** the user has set no `codeVerdict.*` value
+- **THEN** the preview is empty
+
+### Requirement: Agent folders write only the user's own list
+
+Adding or removing an agent folder SHALL read and write the user's own `codeVerdict.agentLocations` value, never the merged list that includes a workspace's entries, so a workspace's folders are never copied into user settings.
+
+#### Scenario: A workspace also lists a folder
+
+- **WHEN** a folder is added while a workspace lists another
+- **THEN** the user's list is written with the user's entries and the new folder only
+
+### Requirement: A first-run notice says kept limits stay on top of Standard
+
+When the extension first runs with profiles and any of the seven profiled settings is set in the user's or the folder's settings, it SHALL show one notice that those limits are kept as single changes on top of Standard. The notice SHALL be shown once, SHALL be remembered in the extension's own storage, and SHALL write no setting. When none is set there SHALL be no notice, and the marker is still stored.
+
+#### Scenario: Second start
+
+- **WHEN** the extension starts again after the notice was shown
+- **THEN** no notice is shown
+
+### Requirement: Opening Settings runs the two live checks side by side
+
+Opening the Settings screen SHALL run the connection check and the agent-folder scan together, each painting its own region when it is done, and neither waiting for the other. The access token SHALL be read once and handed to the connection. One failing or hanging SHALL NOT take the other's result away, and the click SHALL end when both have ended.
+
+#### Scenario: The scan is slow
+
+- **WHEN** the folder scan has not finished and the connection check has
+- **THEN** the connection line shows its result and the status line names the scan
+
+### Requirement: The two reserve percents warn when they add up to more than 100
+
+When the high-risk reserve and the final-verification reserve, as shown, add up to more than 100, both rows SHALL say "These add up to more than 100, so both fall back to 20 and 15." At exactly 100 or under they SHALL say nothing.
+
+#### Scenario: 60 and 50
+
+- **WHEN** the two are 60 and 50
+- **THEN** both rows show the warning
+
+#### Scenario: 60 and 40
+
+- **WHEN** the two are 60 and 40
+- **THEN** neither row shows it

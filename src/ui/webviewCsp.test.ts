@@ -31,6 +31,7 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { INLINE_STYLE_ATTRIBUTE } from '../testing/inlineStyle';
+import { plainProfileState } from '../testing/settingsProfileFixtures';
 import { GITLAB_HOST, GITHUB_VOCABULARY, GITLAB_VOCABULARY } from '../testing/specFixtures';
 import * as appShell from './appShell';
 import * as changesetHtml from './changesetHtml';
@@ -145,6 +146,7 @@ const settingsState = {
   notifications: [],
   agentLocations: [],
   cache: { busy: false },
+  ...plainProfileState(),
 } as unknown as settingsHtml.SettingsViewState;
 
 const onboardingState = {

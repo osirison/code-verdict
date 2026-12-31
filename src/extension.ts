@@ -55,6 +55,7 @@ import { PostedReviewsPanel } from './ui/postedReviews';
 import type { DashboardDeps } from './ui/dashboardState';
 import { ReviewFlowPanel } from './ui/reviewFlow';
 import { SettingsPanel } from './ui/settings';
+import { announceProfilesOnce } from './ui/profilesIntro';
 import { VerdictSidebarProvider, VerdictStatusBar } from './ui/sidebar';
 import type { SidebarActiveReview, SidebarPendingReview, SidebarThreads } from './ui/sidebarHtml';
 import { toSidebarActiveRuns } from './ui/sidebarState';
@@ -248,6 +249,22 @@ async function removeDeadSettingsAtActivation(now: () => number): Promise<void> 
   }
 }
 
+/**
+ * The one-time notice for review profiles (`ui/profilesIntro.ts`): said once to someone who already
+ * changed a review limit, with a button that opens the Settings screen. It writes no setting, and
+ * `announceProfilesOnce` swallows its own failures, so it can never be what stops an activation.
+ */
+async function announceProfilesAtActivation(state: vscode.Memento): Promise<void> {
+  await announceProfilesOnce(state, {
+    notify: (message, ...actions) => vscode.window.showInformationMessage(`Verdict: ${message}`, ...actions),
+    // `editCriteria` is the command that opens the Settings screen. A refusal is swallowed: the notice is
+    // housekeeping, and a rejection nobody awaits would otherwise be an unhandled one.
+    openSettings: () => {
+      Promise.resolve(vscode.commands.executeCommand(COMMANDS.editCriteria)).catch(() => undefined);
+    },
+  });
+}
+
 /** `codeVerdict.showRunDiagnostics`'s secondary notification for a not-found report — short, pointing at the channel for the real detail, never a replacement for it. */
 function hintForNotFound(reason: DiagnosticsNotFoundReason): string {
   switch (reason.kind) {
@@ -415,6 +432,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // cache eviction before it: this is housekeeping, and no part of it may be
   // what stops the extension starting.
   void removeDeadSettingsAtActivation(traceNow);
+
+  // Review profiles are new, and some people already changed review limits: say once that those
+  // changes are kept (`ui/profilesIntro.ts`). Scheduled and swallowed like the sweep above.
+  void announceProfilesAtActivation(context.globalState);
 
   // The session bridge: `connections.ts` stays vscode-free, so the editor's
   // account API is injected here. A provider that declares the 'session' mode

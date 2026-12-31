@@ -28,6 +28,7 @@ import type { ReviewRunSnapshot } from './domain/reviewRunSnapshot';
 // need the real module's type to spread its real exports.
 import type * as ObjectAcquisitionModule from './localgit/objectAcquisition';
 import type * as ConnectionsModule from './app/connections';
+import type * as SettingsModule from './ui/settings';
 
 // ---- vscode mock: the headless probe's own stub, moved into vi.mock ------------------------
 
@@ -59,7 +60,18 @@ const state = vi.hoisted(() => ({
   inputBoxImpl: (async () => undefined) as (...args: unknown[]) => Promise<unknown>,
   warningMessages: [] as string[],
   errorMessages: [] as string[],
+  /** Every command id passed to `executeCommand`, and what it resolves to (a test may make it reject). */
+  executed: [] as string[],
+  executeImpl: (async (_id: string) => undefined) as (id: string) => Promise<unknown>,
+  /** How many times the Settings screen was asked to open. */
+  settingsOpened: 0,
 }));
+
+// The Settings screen itself is covered elsewhere; here only whether a command reaches it.
+vi.mock('./ui/settings', async (importOriginal) => {
+  const real = await importOriginal<typeof SettingsModule>();
+  return { ...real, SettingsPanel: { show: async () => { state.settingsOpened += 1; } } };
+});
 
 /** A connection the test hands to `connectionForPod` (add project); unset means the real one. */
 const connectionHook = vi.hoisted(() => ({ override: undefined as undefined | (() => Promise<unknown>) }));
@@ -84,7 +96,10 @@ vi.mock('vscode', () => {
         state.handlers.set(id, fn);
         return disposable();
       },
-      executeCommand: async () => undefined,
+      executeCommand: async (id: string) => {
+        state.executed.push(id);
+        return state.executeImpl(id);
+      },
       getCommands: async () => [],
     },
     window: {
@@ -417,6 +432,9 @@ beforeEach(() => {
   state.inputBoxImpl = async () => undefined;
   state.warningMessages = [];
   state.errorMessages = [];
+  state.executed = [];
+  state.executeImpl = async () => undefined;
+  state.settingsOpened = 0;
   connectionHook.override = undefined;
 });
 
@@ -921,6 +939,40 @@ describe('activation removes the settings this version no longer declares', () =
     // `removeDeadSettings` and no line is written at all, which is the only
     // observable difference between "skipped it and carried on" and "died".
     expect(agentTraceChannel().lines.join('\n')).toContain('could not remove codeVerdict.pods from user settings');
+  });
+});
+
+describe('the review profiles notice\'s Open Settings button (C74)', () => {
+  async function pressOpenSettings(): Promise<void> {
+    state.settings['harness.maxModelTurnsPerAttempt'] = 40;
+    state.infoMessageImpl = async () => 'Open Settings';
+    await activateWith(memoryStore());
+    await flushMicrotasks();
+  }
+
+  it('is offered as "Open Settings" and runs a registered command that opens the Settings screen', async () => {
+    await pressOpenSettings();
+    expect(state.infoMessageItems).toEqual(['Open Settings']);
+    const ran = state.executed.filter((id) => id === 'codeVerdict.editCriteria');
+    expect(ran).toHaveLength(1);
+    const handler = state.handlers.get(ran[0]!);
+    expect(handler).toBeDefined();
+    await handler!();
+    expect(state.settingsOpened).toBe(1);
+  });
+
+  it('a refused command is swallowed, not left as an unhandled rejection', async () => {
+    const unhandled: unknown[] = [];
+    const listener = (reason: unknown): void => { unhandled.push(reason); };
+    process.on('unhandledRejection', listener);
+    try {
+      state.executeImpl = async () => { throw new Error('the command is gone'); };
+      await pressOpenSettings();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    } finally {
+      process.off('unhandledRejection', listener);
+    }
+    expect(unhandled).toEqual([]);
   });
 });
 

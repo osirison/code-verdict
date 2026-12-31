@@ -373,7 +373,7 @@ export interface PodRepositoryFacts {
 }
 
 /** `<host>/<repository path>` for one repository of a pod, or `undefined` when either half is unknown. A bad URL is "unknown", never an error: it must not be able to fail a review. */
-function repositoryKeyFor(pod: PodRepositoryFacts | undefined, repoId: string): string | undefined {
+export function repositoryKeyFor(pod: PodRepositoryFacts | undefined, repoId: string): string | undefined {
   const path = pod?.repos?.find((repo) => repo.id === repoId)?.path;
   if (!pod || !path) return undefined;
   try {

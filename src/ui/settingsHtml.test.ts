@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GITLAB_VOCABULARY } from '../testing/specFixtures';
+import { plainProfileState } from '../testing/settingsProfileFixtures';
 import { formatConnectionStatus, renderSettingsHtml, renderSettingsRegions, type SettingsViewState } from './settingsHtml';
 
 const state: SettingsViewState = {
@@ -37,6 +38,7 @@ const state: SettingsViewState = {
   },
   agentLocations: [{ label: '.github/agents', configured: false, status: 'ok', agentCount: 2 }],
   cache: { busy: false },
+  ...plainProfileState(),
   notifications: [
     { key: 'agentFinished', label: 'Agent finished a review', hint: 'Review results are ready to triage.', mode: 'Interrupt' },
     { key: 'replyPosted', label: 'Reply on a comment you posted', hint: 'An author replied to your review.', mode: 'Interrupt' },
@@ -55,7 +57,7 @@ describe('settings fidelity (spec §11)', () => {
     expect(html).toContain('Connection');
     expect(html).toContain('Notifications');
     expect(html).toContain('Context');
-    expect(html).toContain('Harness');
+    expect(html).toContain('Review depth');
     expect(html).toContain('Data &amp; privacy');
     expect(html).toContain('settings.json');
     expect(html).toContain('Agent finished a review');
@@ -71,6 +73,17 @@ describe('settings fidelity (spec §11)', () => {
     // tell a section with one control from a section with none.
     expect(html).not.toContain('share-rates');
     expect(html).not.toContain('setShareRates');
+  });
+
+  it('the Review profile region sits right after Connection, and its controls are delegated on document', () => {
+    const regions = Object.keys(renderSettingsRegions(state));
+    expect(regions.indexOf('set-profile')).toBe(regions.indexOf('set-connection') + 1);
+    const html = renderSettingsHtml(state, 'nonce123');
+    expect(html).toContain("type: 'setEditingLayer'");
+    expect(html).toContain("type: 'setProfile'");
+    expect(html).toContain("type: 'resetProfiledSetting'");
+    // No inline handlers: the region markup carries data attributes only.
+    expect(renderSettingsRegions(state)['set-profile']).not.toMatch(/\son[a-z]+=/);
   });
 
   it('wires controls through typed CSP-safe messages', () => {
@@ -189,7 +202,8 @@ describe('no-reconnect wording on the settings screen (D13, task 14.6)', () => {
   });
 
   it('the retained-checkpoints hint still says what those checkpoints are for, in the words the control that spends them uses', () => {
-    const harness = renderSettingsRegions(state)['set-harness'];
+    // Recovery and history is its own group inside All settings.
+    const harness = renderSettingsRegions(state)['set-harness-recovery'];
     expect(harness).toContain('Retained checkpoints');
     expect(harness).toContain('a new attempt can be started from one an earlier attempt left');
   });
