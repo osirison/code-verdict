@@ -436,7 +436,7 @@ const KEYS_SCRIPT = `
   }
   const panel = document.getElementById('verdict-keys-panel');
   let back = null;
-  const show = () => { back = document.activeElement; overlay.hidden = false; if (panel) panel.focus(); };
+  const show = () => { if (!overlay.hidden) return; back = document.activeElement; overlay.hidden = false; if (panel) panel.focus(); };
   const hide = () => {
     overlay.hidden = true;
     const el = back; back = null;
@@ -644,12 +644,13 @@ export const REGIONS_SCRIPT = `
     }
     // A control with no id (a tab, chip, filter, row) is found again by its tag
     // and data-* attributes, inside the region it was in; several matches keep
-    // their position. Never across a route change.
+    // their position. data-verdict is left out: it changes with the very action
+    // that causes the redraw. Never across a route change.
     let again;
     if (!entering && active && active !== document.body && !active.id) {
       let region = '';
       for (let p = active.parentElement; p; p = p.parentElement) if (p.id && p.id in data.regions) region = p.id;
-      const key = (el) => el.tagName + '|' + (el.tagName === 'A' ? el.getAttribute('href') : '') + '|' + Array.from(el.attributes).filter((a) => a.name.startsWith('data-')).map((a) => a.name + '=' + a.value).join('&');
+      const key = (el) => el.tagName + '|' + (el.tagName === 'A' ? el.getAttribute('href') : '') + '|' + Array.from(el.attributes).filter((a) => a.name.startsWith('data-') && a.name !== 'data-verdict').map((a) => a.name + '=' + a.value).join('&');
       const find = (box) => Array.from(box.querySelectorAll(active.tagName.toLowerCase())).filter((el) => !el.id && key(el) === wanted);
       const wanted = key(active);
       const box = region && document.getElementById(region);
@@ -1025,7 +1026,7 @@ export function renderPage(opts: {
   codicons?: CodiconAssets;
 }): string {
   const breadcrumb = opts.breadcrumb
-    ? `<nav class="app-breadcrumb" aria-label="Breadcrumb"><button class="app-back" id="app-back" type="button">‹ ${escapeHtml(opts.breadcrumb.parent ?? 'Dashboard')}</button><span class="app-crumb-separator">/</span><span class="app-crumb-current" id="app-crumb-current">${escapeHtml(opts.breadcrumb.current)}</span></nav>`
+    ? `<nav class="app-breadcrumb" aria-label="Breadcrumb"><button class="app-back" id="app-back" type="button">‹ ${escapeHtml(opts.breadcrumb.parent ?? 'Dashboard')}</button><span class="app-crumb-separator">/</span><span class="app-crumb-current" title="${escapeHtml(opts.breadcrumb.current)}" id="app-crumb-current">${escapeHtml(opts.breadcrumb.current)}</span></nav>`
     : '';
   const crumbContent = opts.breadcrumbHtml ?? breadcrumb;
   const routeContent = opts.routeClass ? `<div class="${opts.routeClass}">${opts.body}</div>` : opts.body;

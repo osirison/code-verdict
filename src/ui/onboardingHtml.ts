@@ -122,6 +122,9 @@ document.addEventListener('input', (ev) => {
   else if (ev.target.id === 'pod-name' && ev.target.value.trim()) { const h = document.getElementById('next-hint'); if (h) h.textContent = ''; }
 });
 document.addEventListener('verdict:patched', () => {
+  // Kept only while its box is on the page: a token must not reappear on a later step or a later setup.
+  if (!here() || !document.getElementById('token')) { heldToken = ''; pendingTest = false; }
+  if (!here() || !document.getElementById('source')) { heldSource = ''; pendingAdd = -1; }
   if (!here()) return;
   if (pendingTest && document.querySelector('.route-onboarding .status.ok')) { pendingTest = false; heldToken = ''; }
   if (pendingAdd >= 0 && document.querySelectorAll('.route-onboarding .source').length > pendingAdd) { pendingAdd = -1; heldSource = ''; }

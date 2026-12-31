@@ -47,6 +47,15 @@ describe('focus after a redraw, for controls without an id (F3)', () => {
     expect(doc.activeElement?.textContent).toBe('b2');
   });
 
+  it('finds a finding row again after its verdict changed', () => {
+    const rows = (verdict: string): string => `<button data-finding="f1" data-verdict="undecided">one</button><button data-finding="f2" data-verdict="${verdict}">two</button>`;
+    const { dom } = load(`<div class="route-flow"><div id="flow-body">${rows('undecided')}</div></div>`);
+    const doc = dom.window.document;
+    (doc.querySelector('[data-finding="f2"]') as HTMLElement).focus();
+    patch(dom, { 'flow-body': rows('accepted') });
+    expect(doc.activeElement?.getAttribute('data-finding')).toBe('f2');
+  });
+
   it('does nothing when the control is gone', () => {
     const { dom } = load(TABS);
     const doc = dom.window.document;
@@ -67,6 +76,17 @@ describe('the keys overlay (F9)', () => {
     dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(doc.getElementById('verdict-keys')!.hidden).toBe(true);
     expect(doc.activeElement).toBe(b);
+  });
+
+  it('still gives focus back when it is asked to show while already open', () => {
+    const { dom } = load('<div class="route-flow"><button id="b">x</button></div>');
+    const doc = dom.window.document;
+    doc.getElementById('b')!.focus();
+    const show = (): boolean => dom.window.dispatchEvent(new dom.window.MessageEvent('message', { data: { type: 'verdict:showKeys' } }));
+    show();
+    show();
+    dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(doc.activeElement?.id).toBe('b');
   });
 
   it('scrolls with the arrow, End and Home keys and blocks other keys from the screen behind', () => {

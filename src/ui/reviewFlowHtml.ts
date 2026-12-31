@@ -836,7 +836,6 @@ textarea.summary { width: 100%; min-height: 96px; border: none; background: var(
 .done-col { max-width: 560px; margin: 80px auto; text-align: center; display: flex; flex-direction: column; gap: 16px; }
 .pips { flex-wrap: wrap; }
 .pip { flex: none; }
-.diff-line:not(.diff-flagged) { content-visibility: auto; contain-intrinsic-size: auto 24px; }
 .agent-option { flex-wrap: wrap; width: 100%; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; }
 .agent-option.active { background: var(--sel); }
 .picker-menu-note { margin: 0; }
@@ -2485,6 +2484,8 @@ const closeMenus = (keep, refocus) => {
     const t = document.getElementById(id);
     if (!t || t.getAttribute('aria-expanded') !== 'true' || (keep && keep.contains(t))) continue;
     if (refocus) t.focus({ preventScroll: true });
+    // Said closed here too, so a second press before the host redraws does not toggle it open again.
+    t.setAttribute('aria-expanded', 'false');
     post({ type });
   }
 };

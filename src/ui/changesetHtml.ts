@@ -216,7 +216,7 @@ document.addEventListener('click', (ev) => {
 // focus, never a link inside it (C70).
 document.addEventListener('keydown', (ev) => {
   const row = ev.target.closest('.member[data-repo]');
-  if (!row || ev.target !== row || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+  if (!row || ev.target !== row || ev.repeat || (ev.key !== 'Enter' && ev.key !== ' ')) return;
   ev.preventDefault();
   row.click();
 });

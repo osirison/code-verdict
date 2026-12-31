@@ -2596,7 +2596,7 @@ describe('the ask box while a question is in flight', () => {
   });
 });
 
-// ---- C135 ux fixes: F2, F4, F8, F9, F10, F11, F12, F13, F14, Q4 ---------------
+// ---- C135 ux fixes: F2, F4, F8, F9, F10, F11, F12, F14, Q4 ---------------
 
 function loadC135(s: FlowViewState): { dom: JSDOM; posted: Array<{ type: string }> } {
   const posted: Array<{ type: string }> = [];
@@ -2648,11 +2648,13 @@ describe('C135 markup', () => {
     const doc = new JSDOM(`<body>${renderReviewFlowBody({ ...state, mode: 'diff' }, 'A')}</body>`).window.document;
     expect(doc.querySelectorAll('.peek-head')).toHaveLength(1);
   });
-  it('queue marks can wrap and are named; the diff skips drawing off-screen lines (F12, F13)', () => {
+  it('queue marks can wrap and are named; diff lines keep their real height, so a redraw keeps the reading place (F12)', () => {
     const html = renderReviewFlowHtml({ ...state, mode: 'queue' }, 'A', 'n');
     expect(html).toContain('.pips { flex-wrap: wrap; }');
     expect(html).toContain('aria-label="Token remains valid after rotation"');
-    expect(html).toContain('content-visibility: auto');
+    // content-visibility on diff lines redraws faster, but wrapped lines are then only guessed at 24px: in a
+    // 3,000-line diff each redraw moved the view by 48 to 150 lines (measured in Chromium).
+    expect(html).not.toContain('content-visibility');
   });
   it('the run activity log and the context box have ids (F4)', () => {
     const doc = new JSDOM(`<body>${renderReviewFlowBody({ ...state, mode: 'split', context: { open: true, truncated: false, entries: [{ label: '', context: { title: 't', description: 'd', linkedItems: [] } }] } as unknown as ReviewContextView }, 'A')}</body>`).window.document;
@@ -2704,6 +2706,13 @@ describe('C135 menus (F9)', () => {
     key(dom, 'Escape');
     expect(posted.filter((m) => m.type === 'toggleAgentOpen')).toHaveLength(1);
     expect(doc.activeElement?.id).toBe('agent-toggle');
+  });
+  it('a second Escape or click before the host redraws does not post again, which would reopen the menu', () => {
+    const { dom, posted } = loadC135({ ...state, screen: 'agent', agentOpen: true });
+    key(dom, 'Escape');
+    key(dom, 'Escape');
+    dom.window.document.querySelector('.lede')!.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    expect(posted.filter((m) => m.type === 'toggleAgentOpen')).toHaveLength(1);
   });
   it('posts nothing for Escape or an outside click when no menu is open', () => {
     const { dom, posted } = loadC135({ ...state, screen: 'agent' });

@@ -60,7 +60,9 @@ describe('the session path (spec: a provider that authenticates by host-supplied
 // ---- C135: typed text kept, Enter submits, blocked buttons explain, rows by keyboard (F6, F7, F8) ----
 
 import { JSDOM, VirtualConsole } from 'jsdom';
+import { renderShellDocument } from './appShell';
 import { renderOnboardingBody } from './onboardingHtml';
+import { extractRouteRegions } from './theme';
 
 function loadOnboarding(state: OnboardingViewState): { dom: JSDOM; posted: Array<Record<string, unknown>> } {
   const posted: Array<Record<string, unknown>> = [];
@@ -102,6 +104,32 @@ describe('onboarding keeps what was typed (F6)', () => {
     patchBody(dom, { ...base, connectionStatus: 'Bad token' });
     expect((dom.window.document.getElementById('token') as HTMLInputElement).value).toBe('glpat-secret');
     patchBody(dom, { ...base, connected: true, connectionStatus: 'Connected' });
+    expect((dom.window.document.getElementById('token') as HTMLInputElement).value).toBe('');
+  });
+
+  it('forgets a typed token when the person moves on to the next step or leaves setup', () => {
+    const next = loadOnboarding(base);
+    typeInto(next.dom, 'token', 'glpat-secret');
+    patchBody(next.dom, { ...base, step: 2, connected: true });
+    patchBody(next.dom, base);
+    expect((next.dom.window.document.getElementById('token') as HTMLInputElement).value).toBe('');
+
+    const setup = extractRouteRegions(renderOnboardingHtml(base, 'n'))!;
+    const dom = new JSDOM(renderShellDocument({ title: 'Verdict', nonce: 'n', regions: setup, routeKey: 'onboarding' }), {
+      runScripts: 'dangerously',
+      virtualConsole: new VirtualConsole(),
+      beforeParse(window) {
+        (window as unknown as { acquireVsCodeApi: () => unknown }).acquireVsCodeApi = () => ({ postMessage: () => undefined });
+        window.scrollTo = (() => undefined) as typeof window.scrollTo;
+      },
+    });
+    const go = (route: string, routeKey: string): void => {
+      dom.window.dispatchEvent(new dom.window.MessageEvent('message', { data: { type: 'verdict:regions', routeKey, regions: { 'app-route': route } } }));
+    };
+    typeInto(dom, 'token', 'glpat-secret');
+    go('<div class="route-dashboard"></div>', 'dashboard');
+    expect(dom.window.document.getElementById('token')).toBeNull();
+    go(setup.route, 'onboarding');
     expect((dom.window.document.getElementById('token') as HTMLInputElement).value).toBe('');
   });
 
