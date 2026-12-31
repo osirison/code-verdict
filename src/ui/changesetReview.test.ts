@@ -801,6 +801,37 @@ describe('budget-exhausted resume (feature) mirrored for changesets: the failure
   });
 });
 
+describe('linked items switched off on the changeset Run screen reach the run as removed numbers (review-context-controls)', () => {
+  async function runAfter(switchedOff: readonly string[]) {
+    world.crs = [
+      { ...changeRequest('7', 'Add per-tenant rate limiting'), description: 'Part-of: #11\nPart-of: #12' },
+      { ...changeRequest('8', 'Enforce the limit at the gateway'), description: 'Part-of: #21' },
+    ];
+    const runs = controllableRuns();
+    runs.trigger.mockReturnValue({ key: runKeyForChangeset(CHANGESET_ID), status: 'queued', lifecycle: 'queued' });
+    await openPanel(undefined as unknown as ChangesetDraft, runs as unknown as ReviewRunManager);
+    for (const itemId of switchedOff) await panel.state.messageHandler?.({ type: 'toggleAutoContextItem', itemId });
+    await panel.state.messageHandler?.({ type: 'run' });
+    await flush();
+    expect(runs.trigger).toHaveBeenCalled();
+    return (runs.trigger.mock.calls[0]?.[0] as { target: { members: Array<{ ref: { number: string }; context?: { linkedItems: Array<{ number: string }> }; removedLinkedItemNumbers?: string[] }> } }).target.members;
+  }
+
+  it('an item off on one member is recorded on that member only', async () => {
+    const members = await runAfter(['auto:acme/repo!7:linked:0:11']);
+    expect(members.find((member) => member.ref.number === '7')?.removedLinkedItemNumbers).toEqual(['11']);
+    expect(members.find((member) => member.ref.number === '7')?.context?.linkedItems.map((item) => item.number)).toEqual(['12']);
+    expect(members.find((member) => member.ref.number === '8')?.removedLinkedItemNumbers ?? []).toEqual([]);
+  });
+
+  it('every item off for a member, so it sends no context: its removed numbers are still recorded', async () => {
+    const members = await runAfter(['auto:acme/repo!8:title', 'auto:acme/repo!8:description', 'auto:acme/repo!8:linked:0:21']);
+    const eight = members.find((member) => member.ref.number === '8');
+    expect(eight?.context).toBeUndefined();
+    expect(eight?.removedLinkedItemNumbers).toEqual(['21']);
+  });
+});
+
 describe('changeset-panel-no-live-controls / changeset-missing-live-counts-line: the running changeset screen gets the same live surfaces the single-CR flow has', () => {
   it('shows pause/cancel controls for a running changeset review, not only while it is still queued', async () => {
     const runs = controllableRuns();

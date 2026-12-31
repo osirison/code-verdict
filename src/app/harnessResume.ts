@@ -234,8 +234,8 @@ function checkMemberDimensions(stored: ReviewRunMemberSnapshot, candidate: Revie
   if (stored.providerCapabilitySignature !== candidate.providerCapabilitySignature) {
     reasons.push(reason('providerCapabilitySignature', `Member ${stored.memberId}'s provider capability signature changed.`));
   }
-  const storedContext = { autoContextEnabled: stored.context.autoContextEnabled, titleIncluded: stored.context.titleIncluded, descriptionIncluded: stored.context.descriptionIncluded, linkedItemIdsIncluded: sortedIds(stored.context.linkedItemIdsIncluded) };
-  const candidateContext = { autoContextEnabled: candidate.context.autoContextEnabled, titleIncluded: candidate.context.titleIncluded, descriptionIncluded: candidate.context.descriptionIncluded, linkedItemIdsIncluded: sortedIds(candidate.context.linkedItemIdsIncluded) };
+  const storedContext = { autoContextEnabled: stored.context.autoContextEnabled, titleIncluded: stored.context.titleIncluded, descriptionIncluded: stored.context.descriptionIncluded, linkedItemIdsIncluded: sortedIds(stored.context.linkedItemIdsIncluded), linkedItemIdsRemoved: sortedIds(stored.context.linkedItemIdsRemoved ?? []) };
+  const candidateContext = { autoContextEnabled: candidate.context.autoContextEnabled, titleIncluded: candidate.context.titleIncluded, descriptionIncluded: candidate.context.descriptionIncluded, linkedItemIdsIncluded: sortedIds(candidate.context.linkedItemIdsIncluded), linkedItemIdsRemoved: sortedIds(candidate.context.linkedItemIdsRemoved ?? []) };
   if (canonicalStringify(storedContext) !== canonicalStringify(candidateContext)) {
     reasons.push(reason('contextSelections', `Member ${stored.memberId}'s context selection changed.`));
   }

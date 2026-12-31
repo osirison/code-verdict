@@ -41,7 +41,7 @@ import { createReviewHarnessFactory, type HarnessRuntimeDeps } from './harnessRu
 import { CONTRADICTION_CHECK_MARKER } from './harnessSynthesisVerification';
 import { clearProviders, registerProvider } from '../platform/registry';
 import type { KeyValueStore } from './storage';
-import { DEFAULT_CONTEXT_BUDGETS } from './reviewContext';
+import { DEFAULT_CONTEXT_BUDGETS, type ReviewContext } from './reviewContext';
 import type { CrRunTarget, RunInput } from './reviewRunManager';
 import type { Connection, ScmProvider, MemberCapabilities } from '../platform/provider';
 import type { InvestigationOperations, InvestigationSource } from '../platform/types';
@@ -151,8 +151,12 @@ function jsonMemoryStore(): KeyValueStore {
   };
 }
 
-function runInput(): RunInput {
-  const target: CrRunTarget = { kind: 'cr', ref: { repoId: REPO_ID, number: CR_NUMBER }, baseSha: BASE_SHA, headSha: HEAD_SHA };
+/**
+ * `reviewContext` is what the Run screen kept on. Without one the run sends no title and no
+ * description (`review-context-controls`), so a test about the description's size must pass one.
+ */
+function runInput(reviewContext?: ReviewContext): RunInput {
+  const target: CrRunTarget = { kind: 'cr', ref: { repoId: REPO_ID, number: CR_NUMBER }, baseSha: BASE_SHA, headSha: HEAD_SHA, ...(reviewContext ? { reviewContext } : {}) };
   return {
     target,
     refLabel: `!${CR_NUMBER}`,
@@ -532,6 +536,9 @@ function incidentDetailsHandler(): (request: ChangeRequestDetailRequest) => Prom
 }
 
 describe('the per-turn prompt budget, when the review\'s own untrusted commit history and description overflow it (the incident)', () => {
+  /** The reviewer kept the title and description on, as in the incident; the run sends the provider's own text, not this. */
+  const KEPT_ON: ReviewContext = { title: 'The incident change', description: 'Kept on the Run screen.', linkedItems: [] };
+
   it('caps the commit list and description before refusing, and still leaves the turn room to read', async () => {
     const CEILING = 124 * 1024; // 126,976 bytes — the incident's own reported cap.
     const policy = normalizeHarnessPolicy({
@@ -567,7 +574,7 @@ describe('the per-turn prompt budget, when the review\'s own untrusted commit hi
     };
 
     const factory = createReviewHarnessFactory({ ...baseDeps(runTurn), policy });
-    const result = await factory.create(runInput(), runOptions()).run();
+    const result = await factory.create(runInput(KEPT_ON), runOptions()).run();
 
     // The fix, stated the way it matters: this review was never refused for want of framing room.
     expect(result.outcome.limitations.map((limitation) => limitation.code)).not.toContain('promptBudgetNoRoom');
@@ -619,7 +626,7 @@ describe('the per-turn prompt budget, when the review\'s own untrusted commit hi
     };
 
     const factory = createReviewHarnessFactory({ ...baseDeps(runTurn), policy });
-    const result = await factory.create(runInput(), runOptions()).run();
+    const result = await factory.create(runInput(KEPT_ON), runOptions()).run();
 
     // The refusal happens before the first turn — an attempt with no room for evidence never starts one.
     expect(turnCount).toBe(0);

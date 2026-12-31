@@ -2374,6 +2374,36 @@ describe('opening a review reuses a fresh store instead of listing again', () =>
   });
 });
 
+describe('linked items switched off on the Run screen reach the run as removed numbers (review-context-controls)', () => {
+  async function runAfter(switchedOff: readonly string[]): Promise<{ target: { reviewContext?: { linkedItems: Array<{ number: string }> }; removedLinkedItemNumbers?: string[] } }> {
+    world.changeRequests = [{ ...changeRequest(), description: 'Part-of: #7\nPart-of: #8' }];
+    const h = await harness();
+    await h.open();
+    for (const itemId of switchedOff) await h.post({ type: 'toggleAutoContextItem', itemId });
+    h.runs.trigger.mockReturnValue({ key: runKeyForCr(REF), status: 'queued', lifecycle: 'queued' } as RunRecord);
+    void h.post({ type: 'run' });
+    await vi.waitFor(() => expect(h.runs.trigger).toHaveBeenCalled());
+    return h.runs.trigger.mock.calls[0]?.[0] as Awaited<ReturnType<typeof runAfter>>;
+  }
+
+  it('one item off: its number is recorded, the other is still in the context', async () => {
+    const input = await runAfter(['auto:linked:0:7']);
+    expect(input.target.removedLinkedItemNumbers).toEqual(['7']);
+    expect(input.target.reviewContext?.linkedItems.map((item) => item.number)).toEqual(['8']);
+  });
+
+  it('nothing off: nothing is recorded as removed', async () => {
+    const input = await runAfter([]);
+    expect(input.target.removedLinkedItemNumbers ?? []).toEqual([]);
+  });
+
+  it('every item off, so no context is sent at all: the removed numbers are still recorded', async () => {
+    const input = await runAfter(['auto:title', 'auto:description', 'auto:linked:0:7', 'auto:linked:1:8']);
+    expect(input.target.reviewContext).toBeUndefined();
+    expect(input.target.removedLinkedItemNumbers).toEqual(['7', '8']);
+  });
+});
+
 describe('the header ref is a site link only for an address on the pod\'s own host (C70)', () => {
   const headerLinks = (): string[] => {
     const doc = new JSDOM(panel.webview.html, { virtualConsole: new VirtualConsole() }).window.document;

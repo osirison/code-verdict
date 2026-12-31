@@ -501,6 +501,18 @@ export class ReviewFlowPanel {
     return { ...context, includeTitle, includeDescription, linkedItems };
   }
 
+  /**
+   * The linked-item numbers switched off on this screen. Separate from
+   * `promptReviewContext`, which returns nothing at all once every item is off:
+   * the run must still learn which items to refuse the model's lookup of.
+   */
+  private removedLinkedItemNumbers(): string[] {
+    return (this.reviewContext?.linkedItems ?? [])
+      .filter((item, index) => !(this.autoContextEnabled.get(`auto:linked:${index}:${item.number}`)
+        ?? contextSourceEnabledByDefault('linkedItem', this.autoContextDefaults)))
+      .map((item) => item.number);
+  }
+
   private attachments(): Attachment[] {
     return deduplicateAttachments([...this.manualAttachments, ...this.referenceAttachments])
       .filter((attachment) => !this.removedAttachmentKeys.has(attachmentKey(attachment)));
@@ -975,6 +987,7 @@ export class ReviewFlowPanel {
         baseSha: diff.baseSha,
         headSha: diff.headSha,
         reviewContext,
+        removedLinkedItemNumbers: this.removedLinkedItemNumbers(),
         attachments,
         workspaceRootLabel,
       },
