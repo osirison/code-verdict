@@ -1888,6 +1888,7 @@ export class ReviewRunManager {
           lineageId: result.lineageId,
           attempt: result.attempt,
           activity: result.activityLog.events,
+          contextSent: result.contextSent,
         });
         // The write comes FIRST, before anything is told the run succeeded.
         // `settle` notifies synchronously, and a panel watching this target
@@ -2045,6 +2046,7 @@ export class ReviewRunManager {
         lineageId: result.lineageId,
         attempt: result.attempt,
         activity: result.activityLog.events,
+        contextSent: result.contextSent,
       });
       await this.deps.workspaceState.update(partialRecordKeyFor(input.target), partialRecord);
       if (!this.isSettleable(key)) return;

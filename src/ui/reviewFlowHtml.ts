@@ -93,11 +93,10 @@ export interface ReviewContextView {
    */
   open: boolean;
   /**
-   * The prompt carried less than what follows — one of the context budgets cut
-   * it. The panel answers this with `reviewContextTruncatedForPrompt` over the
-   * entries the prompt itself was given, labels included: the total budget
-   * counts those, so the screen's own labels would answer for a prompt that
-   * was never sent.
+   * The run sent less than what follows — it capped or summarized a description
+   * to fit. The panel answers this from the record the run saved with its result
+   * (`runCutTheDescription`), never from a guess at what the run would do; a run
+   * saved before that record existed answers `false`.
    */
   truncated: boolean;
   /** One block per change request under review; `label` names the member in changeset scope. */
@@ -1875,9 +1874,9 @@ function reviewContextPanel(s: FlowViewState): string {
   const linkedItem = (item: LinkedWorkItem, entryIndex: number): string => {
     if (!item.resolved) {
       // Both providers list open items only, so a closed one lands here too —
-      // the reference is genuinely all the agent got.
+      // the reference is genuinely all that is known here.
       return `<div class="ctx-item"><div class="ctx-item-head">#${e(item.number)}</div>
-        <div class="ctx-none">The agent was given this reference only — the ${e(vocabulary.workItemNoun)} itself could not be read.</div></div>`;
+        <div class="ctx-none">Only the reference is known — the ${e(vocabulary.workItemNoun)} itself could not be read.</div></div>`;
     }
     const body = item.description
       ? `<div class="ctx-text">${e(item.description)}</div>`
@@ -1898,7 +1897,7 @@ function reviewContextPanel(s: FlowViewState): string {
       : `<div class="ctx-none">No description on this ${e(vocabulary.changeRequestNoun)} — the agent was given the title alone.</div>`;
     const items =
       context.linkedItems.length === 0
-        ? `<div class="ctx-none">No ${e(vocabulary.workItemNoun)} is linked from the description — the agent was given this ${e(vocabulary.changeRequestNoun)} alone.</div>`
+        ? `<div class="ctx-none">No ${e(vocabulary.workItemNoun)} is linked from the description.</div>`
         : context.linkedItems.map((item) => linkedItem(item, entryIndex)).join('');
     return `<div class="ctx-block">
       <div class="ctx-block-head">${label ? `${e(label)} · ` : ''}${e(context.title)}</div>
@@ -1916,8 +1915,8 @@ function reviewContextPanel(s: FlowViewState): string {
     ${
       view.open
         ? `<div class="ctx-body">
-      <div class="ctx-note">Handed to the agent ahead of the diffs as intent, not as evidence — a finding still has to point at a line the diff changed.</div>
-      ${view.truncated ? '<div class="ctx-cut">The agent was given a shortened copy: some of the text below did not fit its prompt. Judge what it missed against the whole of it.</div>' : ''}
+      <div class="ctx-note">The title and description are sent to the agent when the review starts, as intent, not as evidence — a finding still has to point at a line the diff changed. Linked items are shown here for you; their text is not sent.</div>
+      ${view.truncated ? '<div class="ctx-cut">The run cut the description it sent: some of the text below did not reach the agent. Judge what it missed against the whole of it.</div>' : ''}
       ${view.entries.map(block).join('')}
     </div>`
         : ''

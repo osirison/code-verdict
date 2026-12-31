@@ -1,7 +1,8 @@
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { describe, expect, it } from 'vitest';
 import { GITLAB_VOCABULARY } from '../testing/specFixtures';
-import { CONTEXT_SECTION_BUDGET, reviewContextTruncatedForPrompt, type ReviewContext } from '../app/reviewContext';
+import { runCutTheDescription } from '../app/harnessContextSent';
+import { CONTEXT_SECTION_BUDGET, type ReviewContext } from '../app/reviewContext';
 import { parseHunks } from '../domain/diffHunks';
 import type { FlowScreen, FlowViewState, ReviewContextView } from './reviewFlowHtml';
 import { renderReviewFlowBody, renderReviewFlowErrorHtml, renderReviewFlowHtml, renderReviewFlowLoadingHtml } from './reviewFlowHtml';
@@ -708,29 +709,42 @@ describe('the context the agent was given, on the screen where the human decides
   it('says plainly that nothing is linked rather than showing an empty box', () => {
     const html = render({ entries: [{ context: { ...reviewContext, linkedItems: [] } }] });
 
-    expect(html).toContain('No issue is linked from the description — the agent was given this merge request alone.');
+    expect(html).toContain('No issue is linked from the description.');
+    expect(html).not.toContain('was given this merge request alone');
   });
 
-  it('says the reference was all the agent got when the item could not be read', () => {
+  it('says only the reference is known when the item could not be read, and never that the agent was given it', () => {
     const html = render({ entries: [{ context: { ...reviewContext, linkedItems: [{ number: '1181', resolved: false }] } }] });
 
-    expect(html).toContain('The agent was given this reference only — the issue itself could not be read.');
+    expect(html).toContain('Only the reference is known — the issue itself could not be read.');
+    expect(html).not.toContain('The agent was given this reference');
   });
 
-  it('marks a prompt that was cut, and marks nothing when it was not', () => {
-    // A real over-budget description, measured by the same predicate the panel
-    // uses — the notice has to track what the prompt actually carried.
+  it('says linked items are shown for the reviewer and their text is not sent', () => {
+    const html = render({});
+
+    expect(html).toContain('The title and description are sent to the agent when the review starts');
+    expect(html).toContain('Linked items are shown here for you; their text is not sent.');
+    expect(html).not.toContain('Handed to the agent');
+  });
+
+  it('marks a run that cut the description, and marks nothing when it did not', () => {
+    // A long description the run sent whole is not a cut: the notice follows the run's own record.
     const long = { ...reviewContext, description: 'x'.repeat(CONTEXT_SECTION_BUDGET + 1) };
     const entries = [{ context: long }];
-    expect(reviewContextTruncatedForPrompt(entries)).toBe(true);
+    const sentWhole = [{ memberId: 'm', detailsState: 'complete' as const, descriptionCut: false }];
+    const sentCut = [{ memberId: 'm', detailsState: 'truncated' as const, descriptionCut: true }];
+    expect(runCutTheDescription(sentWhole)).toBe(false);
+    expect(runCutTheDescription(undefined)).toBe(false);
+    expect(runCutTheDescription(sentCut)).toBe(true);
 
-    const cut = render({ truncated: reviewContextTruncatedForPrompt(entries), entries });
+    const cut = render({ truncated: runCutTheDescription(sentCut), entries });
     expect(cut).toContain('agent saw a shortened copy');
-    expect(cut).toContain('some of the text below did not fit its prompt');
+    expect(cut).toContain('some of the text below did not reach the agent');
     // The full text is still on screen — that is what the reviewer judges against.
     expect(cut).toContain('x'.repeat(CONTEXT_SECTION_BUDGET + 1));
 
-    expect(reviewContextTruncatedForPrompt([{ context: reviewContext }])).toBe(false);
+    expect(render({ truncated: runCutTheDescription(sentWhole), entries })).not.toContain('agent saw a shortened copy');
     expect(render({})).not.toContain('agent saw a shortened copy');
   });
 

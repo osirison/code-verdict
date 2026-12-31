@@ -31,6 +31,9 @@ const world = vi.hoisted(() => ({
   submitGate: undefined as Promise<void> | undefined,
   /** What the forge says a member's diff is right now, by change request number, when a test needs it to differ from the default empty one. */
   forgeDiffs: {} as Record<string, ChangeRequestDiff>,
+  /** C74: the model's input limit; absent by default, which keeps the size meter off for every other test. */
+  modelTokens: undefined as number | undefined,
+  countPromptTokens: vi.fn(),
 }));
 
 /** The one `AppSurface` panel, with every full `webview.html` assignment logged. */
@@ -111,12 +114,18 @@ vi.mock('../app/connections', () => ({
     }),
 }));
 
+// Token counting asks `vscode.lm`; the C74 tests read what the screen asked it to count.
+vi.mock('../app/lmAgent', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, countPromptTokens: world.countPromptTokens };
+});
+
 // Discovery walks the filesystem and `vscode.lm`; a fixed selection is enough.
 vi.mock('./agentRefresh', () => ({
   loadAgentSelection: () =>
     Promise.resolve({
       agents: [BUILTIN_AGENT_DESCRIPTOR],
-      models: [{ id: 'lm:acme/turbo', label: 'Turbo' }],
+      models: [{ id: 'lm:acme/turbo', label: 'Turbo', ...(world.modelTokens ? { maxInputTokens: world.modelTokens } : {}) }],
       skippedAgents: [],
       agentId: BUILTIN_AGENT_DESCRIPTOR.id,
       modelId: 'lm:acme/turbo',
@@ -358,6 +367,8 @@ beforeEach(async () => {
   world.agentSourcesChanged = undefined;
   world.connectionError = undefined;
   world.submitGate = undefined;
+  world.modelTokens = undefined;
+  world.countPromptTokens.mockReset().mockResolvedValue(undefined);
 });
 
 /**
@@ -1249,5 +1260,68 @@ describe('the changeset review screen draws each member at the head it was revie
 
     expect(world.calls).toEqual(callsBefore);
     expect(reviewedDiffs.mock.calls.length).toBe(reviewedBefore);
+  });
+});
+
+describe('C74: the changeset size meter counts what a run sends at start', () => {
+  it('large member diffs with short descriptions read small: the diffs are not in what is counted', async () => {
+    world.modelTokens = 100_000;
+    world.crs = [
+      { ...changeRequest('7', 'Add per-tenant rate limiting'), description: 'Short note for seven.' },
+      { ...changeRequest('8', 'Enforce the limit at the gateway'), description: 'Short note for eight.' },
+    ];
+    for (const number of ['7', '8']) {
+      world.forgeDiffs[number] = {
+        ref: { repoId: 'acme/repo', number },
+        headSha: 'head',
+        files: [{ oldPath: 'src/big.ts', newPath: 'src/big.ts', diff: `@@ -1 +1 @@\n${'+BIGDIFFLINE\n'.repeat(1_500)}` }],
+        anchorRefs: undefined,
+      } as unknown as ChangeRequestDiff;
+    }
+    const counted: string[] = [];
+    world.countPromptTokens.mockImplementation(async (_modelId: string, prompt: string) => {
+      counted.push(prompt);
+      return Math.ceil(prompt.length / 4);
+    });
+    await openPanel(undefined as unknown as ChangesetDraft);
+    await panel.state.messageHandler?.({ type: 'newRun' });
+    await vi.waitFor(() => expect(counted.length).toBeGreaterThan(0), { timeout: 3_000 });
+    const sent = counted.at(-1)!;
+    expect(sent).not.toContain('BIGDIFFLINE');
+    expect(sent).toContain('Short note for seven.');
+    expect(sent).toContain('Short note for eight.');
+    expect(sent.length).toBeLessThan(60_000);
+  });
+});
+
+describe('C74: the changeset "shortened copy" hint reports what the run did, not a guess from the context budgets', () => {
+  const LONG = 'a long description. '.repeat(400);
+  const CHIP = 'agent saw a shortened copy';
+
+  async function openWith(contextSent: ChangesetDraft['contextSent'], description: string): Promise<void> {
+    world.crs = [
+      { ...changeRequest('7', 'Add per-tenant rate limiting'), description },
+      changeRequest('8', 'Enforce the limit at the gateway'),
+    ];
+    await openPanel({ ...retainedChangesetRecord(), ...(contextSent ? { contextSent } : {}) });
+    expect(panel.webview.html).toContain('What these changes are for');
+  }
+
+  it('a description over 4,000 characters that the run sent whole shows no chip', async () => {
+    await openWith([{ memberId: 'acme/repo!7', detailsState: 'complete', descriptionCut: false }], LONG);
+    expect(panel.webview.html).not.toContain(CHIP);
+  });
+
+  it('a run that cut a member\'s description shows the chip', async () => {
+    await openWith([
+      { memberId: 'acme/repo!7', detailsState: 'complete', descriptionCut: false },
+      { memberId: 'acme/repo!8', detailsState: 'truncated', descriptionCut: true },
+    ], 'short');
+    expect(panel.webview.html).toContain(CHIP);
+  });
+
+  it('a run saved before the record existed shows no chip, never a guess from the budgets', async () => {
+    await openWith(undefined, LONG);
+    expect(panel.webview.html).not.toContain(CHIP);
   });
 });

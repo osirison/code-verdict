@@ -16,13 +16,14 @@ import type { ChangesetSubmitMember, ChangesetSubmitState } from '../app/changes
 import { buildChangesetSubmitPlans, performChangesetSubmit } from '../app/changesetSubmit';
 import { DEMO_AGENT_ID } from '../app/demoAgent';
 import { modelVisiblePath, modelVisibleRootLabelForProject, workspaceRootForProject } from '../app/modelVisiblePath';
-import { AgentRunError, assembleChangesetReviewPrompt, changesetContextEntries, countPromptTokens, runFollowUpPrompt } from '../app/lmAgent';
+import { AgentRunError, countPromptTokens, runFollowUpPrompt } from '../app/lmAgent';
+import { runCutTheDescription } from '../app/harnessContextSent';
+import { runStartPrompt } from '../app/runStartPrompt';
 import type { AppStore } from '../app/appStore';
 import type { PodStore } from '../app/pods';
 import {
   budgetAttachments,
   buildReviewContext,
-  reviewContextTruncatedForPrompt,
   type Attachment,
   type ContextBudgets,
   type ReviewContext,
@@ -581,12 +582,14 @@ export class ChangesetReviewPanel {
       this.contextUsage = undefined;
       return;
     }
-    const prompt = assembleChangesetReviewPrompt(
-      this.selectedAgent(),
-      this.promptMembers(),
-      this.pod().criteria,
-      { contextBudgets: this.contextBudgets, effort: this.selectedEffort() },
-    );
+    // What a run sends when it starts — see `ReviewFlowPanel.scheduleContextUsage`. No diffs, no
+    // linked-item text; the three context budgets play no part in a run.
+    const prompt = runStartPrompt({
+      agent: this.selectedAgent(),
+      criteria: this.pod().criteria,
+      effort: this.selectedEffort(),
+      members: this.runMembers(),
+    });
     const promptHash = sha256Hex(prompt);
     this.contextUsage = undefined;
     this.contextUsageCounter.schedule({
@@ -1649,7 +1652,8 @@ export class ChangesetReviewPanel {
       context: contextEntries.length > 0
         ? {
             open: this.contextOpen,
-            truncated: reviewContextTruncatedForPrompt(changesetContextEntries(this.members), this.contextBudgets),
+            // What the run did, recorded with it. A run saved before that record existed has none: no hint.
+            truncated: runCutTheDescription(this.retained?.contextSent),
             entries: contextEntries,
             // A read linked item links by number (C70); index and number match `reviewFlowHtml`'s key.
             itemUrls: Object.fromEntries(contextEntries.flatMap((entry, index) => entry.context.linkedItems.flatMap((item) => {

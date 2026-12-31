@@ -15,14 +15,15 @@ import { BUILTIN_AGENT_DESCRIPTOR, DEMO_AGENT_DESCRIPTOR } from '../app/agents';
 import { type SkippedDefinition } from '../app/agentDefinitions';
 import { loadAgentSelection, watchAgentSources } from './agentRefresh';
 import { preferredModelFor, selectionFromPod } from '../app/podSelection';
-import { AgentRunError, assembleReviewPrompt, countPromptTokens, discoverModels, runFollowUpPrompt } from '../app/lmAgent';
+import { AgentRunError, countPromptTokens, discoverModels, runFollowUpPrompt } from '../app/lmAgent';
+import { runCutTheDescription } from '../app/harnessContextSent';
+import { runStartPrompt } from '../app/runStartPrompt';
 import type { AgentSelectionState } from './agentRefresh';
 import type { AppStore } from '../app/appStore';
 import type { PodStore } from '../app/pods';
 import {
   buildReviewContext,
   budgetAttachments,
-  reviewContextTruncatedForPrompt,
   type ReviewContext,
   type ReviewContextEntry,
   type ContextBudgets,
@@ -601,17 +602,21 @@ export class ReviewFlowPanel {
       this.contextUsage = undefined;
       return;
     }
-    const prompt = assembleReviewPrompt(
-      this.selectedAgent(),
-      this.diff,
-      this.pod().criteria,
-      this.promptReviewContext(),
-      {
+    // What a run sends when it starts, from the harness's own builder: the framing and the
+    // change-request details the Run screen's switches leave in, no diffs (the model reads those
+    // by tool) and no linked-item text. The three context budgets play no part in a run.
+    const prompt = runStartPrompt({
+      agent: this.selectedAgent(),
+      criteria: this.pod().criteria,
+      effort: this.selectedEffort(),
+      members: [{
+        ref: this.ref,
+        baseSha: this.diff.baseSha,
+        headSha: this.diff.headSha,
+        context: this.promptReviewContext(),
         attachments: this.attachments(),
-        contextBudgets: this.contextBudgets,
-        effort: this.selectedEffort(),
-      },
-    );
+      }],
+    });
     const promptHash = sha256Hex(prompt);
     const cacheKey = `${model.id}\0${promptHash}`;
     this.contextUsage = undefined;
@@ -2172,12 +2177,8 @@ export class ReviewFlowPanel {
       : { accepted: 0, rejected: 0, skipped: 0, undecided: 0 };
     const withheldInlineItemIds = this.commentDraftComposition()?.withheld.map((item) => item.id) ?? [];
     const acceptRate = acceptRateForPod(new ReviewHistory(this.deps.globalState).list(), pod.id);
-    // The same one-entry array `assembleReviewPrompt` wraps this context in
-    // (task 15.8 removed `runLmAgent`, which used to do this; the pure
-    // builder survives for the pre-run context-usage estimate and wraps
-    // context identically): the truncation notice has to answer for the
-    // prompt that estimate measures, and the budget it is measured against
-    // counts entry labels too.
+    // What the screen shows of the context: one entry for this change request. The "shortened
+    // copy" notice is not derived from it; it reads what the run recorded.
     const contextEntries: ReviewContextEntry[] = this.reviewContext ? [{ context: this.reviewContext }] : [];
     // Task 14.6: the one derivation both `runControls` (live pause/resume/
     // cancel) and `interruptedPrior` (resume-from-checkpoint) read below —
@@ -2310,7 +2311,8 @@ export class ReviewFlowPanel {
       context: contextEntries.length > 0
         ? {
             open: this.contextOpen,
-            truncated: reviewContextTruncatedForPrompt(contextEntries, this.contextBudgets),
+            // What the run did, recorded with it. A run saved before that record existed has none: no hint.
+            truncated: runCutTheDescription(this.retained?.contextSent),
             entries: contextEntries,
             // A read linked item links by number; one known by number alone has no address (C70).
             itemUrls: Object.fromEntries(contextEntries.flatMap((entry, index) => entry.context.linkedItems.flatMap((item) => {
