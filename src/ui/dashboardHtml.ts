@@ -638,9 +638,9 @@ const SCRIPT = `
 
   // A region patch rebuilds #db-body (or, on a return to this screen,
   // #app-route) from the fetched state alone, which has no notion of these
-  // client-only filters. The chosen scope and project are kept and painted
+  // client-only filters. The chosen scope and repo are kept and painted
   // onto the fresh rows once the patch has landed (REGIONS_SCRIPT announces it
-  // with 'verdict:patched'); a project that is gone, or has no rows, falls back
+  // with 'verdict:patched'); a repo that is gone, or has no rows, falls back
   // to All. Nothing happens while no loaded dashboard is on screen, so a patch
   // for another screen, or the loading skeleton, leaves the choice alone.
   document.addEventListener('verdict:patched', () => {
