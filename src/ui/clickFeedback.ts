@@ -124,8 +124,8 @@ export const CLICK_ACTIONS: Readonly<Record<string, ClickAction>> = {
     ...REVIEW_FLOW_ACTIONS,
     // A changeset has no single change request to approve: the click only goes to the dashboard.
     approve: { kind: 'navigate' },
-    // "Re-anchor" on a changeset starts a whole new review (click map, csreview:reanchor).
-    reanchor: { kind: 'work', stage: 'preparingReview', retryable: true },
+    // The changeset banner has no Re-anchor button; a stale page's message only repaints.
+    reanchor: { kind: 'local' },
   } satisfies Record<string, ClickAction>).map(([type, action]) => [`changesetReview:${type}`, action])),
 };
 

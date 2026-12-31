@@ -130,6 +130,16 @@ export class InDiffEditor {
     return this.shownItemId === itemId;
   }
 
+  /**
+   * The finding behind a comment thread VS Code handed a command, or
+   * `undefined` when it is not the thread this editor is showing right now
+   * (stale, disposed, or another panel's). Identity, not shape: only the very
+   * object `show` created counts.
+   */
+  itemIdForThread(thread: unknown): string | undefined {
+    return thread !== undefined && thread === this.thread ? this.shownItemId : undefined;
+  }
+
   clear(): void {
     for (const [, type] of this.decorations) this.decorated?.setDecorations(type, []);
     this.decorated = undefined;

@@ -1940,10 +1940,12 @@ function staleBanner(s: FlowViewState, stale: NonNullable<FlowViewState['stale']
             ? ` — including ${accepted === 1 ? 'one you accepted' : `${accepted} you accepted`} —`
             : ''
         } no longer ${stale.affected === 1 ? 'sits' : 'sit'} on the ${stale.affected === 1 ? 'line' : 'lines'} the agent read.`;
+  // A changeset has no re-anchor of its own: it would start a whole new agent run and
+  // replace the reviewer's decisions, which is what "Re-run agent" already says.
+  const reanchor = s.changeset ? '' : '<button class="btn btn-accent" id="reanchor">Re-anchor to HEAD</button>\n     ';
   return `<div class="stale">⚠ <div class="grow"><b>New commits on ${e(s.header.branch)} while you were reviewing</b>
      ${detail}</div>
-     <button class="btn btn-accent" id="reanchor">Re-anchor to HEAD</button>
-     <button class="btn" id="rerun">Re-run agent</button></div>`;
+     ${reanchor}<button class="btn" id="rerun">Re-run agent</button></div>`;
 }
 
 /** Spec §5: an item whose anchor drifted carries a "line moved" chip. */

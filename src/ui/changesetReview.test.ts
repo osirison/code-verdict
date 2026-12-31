@@ -622,15 +622,20 @@ describe('triage-only messages are refused off the triage screen (this.review ou
     // `codeVerdict.acceptItem` has no screen condition of its own — it is a
     // palette entry, reachable however the reviewer got here.
     const { ChangesetReviewPanel } = await import('./changesetReview.js');
+    const vscode = await import('vscode');
+    vi.mocked(vscode.window.showInformationMessage).mockClear();
     const dispatched = ChangesetReviewPanel.handleCommand('codeVerdict.acceptItem');
     await flush();
 
     expect(dispatched).toBe(true);
-    // Nothing is patched into the page. The command is still answered like a
-    // click (C68), so its stage and done go out; they carry no screen content.
+    // The palette is never silent: the reviewer is told, once.
+    expect(
+      vi.mocked(vscode.window.showInformationMessage).mock.calls.filter((c) => c[0] === 'Verdict: this works on the triage screen only.'),
+    ).toHaveLength(1);
+    // Nothing is patched into the page, and nothing is dispatched at all.
     const posted = panel.webview.postMessage.mock.calls.map((call) => (call[0] as { type: string }).type);
     expect(posted.filter((type) => type === 'verdict:regions')).toEqual([]);
-    expect(posted).toEqual(['verdict:stage', 'verdict:done']);
+    expect(posted).toEqual([]);
     expect(panel.state.htmlLog.length).toBe(htmlLogBefore);
 
     // A harmless, unguarded message forces a fresh render off live state: if
@@ -886,7 +891,23 @@ describe('click feedback on the changeset review (C68)', () => {
     return runs;
   }
 
-  it.each(['run', 'rerun', 'retryRun', 'reanchor'])(
+  it('reanchor from a page painted before an update starts no run and just repaints', async () => {
+    const runs = runsThatStart();
+    const opened = await openPanel(undefined as unknown as ChangesetDraft, runs as unknown as ReviewRunManager);
+    runs.trigger.mockClear();
+    opened.podStore.upsert.mockClear();
+    const log = record();
+
+    await send({ type: 'reanchor', clickId: 'c9' });
+
+    expect(runs.trigger).not.toHaveBeenCalled();
+    expect(opened.podStore.upsert).not.toHaveBeenCalled();
+    expect(panel.webview.html).not.toContain('data-flow-screen="running"');
+    expect(log.events).not.toContain('stage:Preparing the review…');
+    expect(log.events.at(-1)).toBe('done');
+  });
+
+  it.each(['run', 'rerun', 'retryRun'])(
     '%s: the stage is posted before the held reply lands, and done only once the Running screen shows',
     async (type) => {
       const runs = runsThatStart();

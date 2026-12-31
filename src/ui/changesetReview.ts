@@ -152,6 +152,11 @@ export class ChangesetReviewPanel {
     if (!panel || panel.disposed || !ChangesetReviewPanel.isCommandTargetActive()) return false;
     const message = flowCommandMessage(command, arg, panel.selectedId);
     if (!message) return false;
+    // handleMessage drops triage-only messages off the triage screen; say so here so the palette is never silent.
+    if (isTriageOnlyMessage(message) && panel.screen !== 'triage') {
+      void vscode.window.showInformationMessage('Verdict: this works on the triage screen only.');
+      return true;
+    }
     // Answered like a click the page made (C68): the stage line shows what it is doing and done ends it.
     void panel.route.command(message);
     return true;
@@ -1129,7 +1134,10 @@ export class ChangesetReviewPanel {
       case 'trackReplies': this.deps.openDashboard(); return;
       case 'openTuning': await vscode.commands.executeCommand('codeVerdict.selectAgent'); return;
       case 'reconnect': await vscode.commands.executeCommand('codeVerdict.signIn'); return;
-      case 'reanchor': await this.run(); return;
+      // The changeset banner has no Re-anchor button (it would start a new agent run and
+      // replace the reviewer's decisions). A stale page may still post it: change nothing
+      // and repaint, like the stale 'approve' above.
+      case 'reanchor': break;
     }
     this.scheduleContextUsage();
     this.render();
