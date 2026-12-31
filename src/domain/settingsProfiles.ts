@@ -224,3 +224,311 @@ export function repositoryLayers(key: string, entry: RepositoryEntry): SettingLa
   if (Object.keys(entry.values).length > 0) layers.push({ kind: 'repository', label: `repository ${key}`, values: entry.values });
   return layers;
 }
+
+/**
+ * ## What the Settings screen shows for the layer being edited (C74 part 2)
+ *
+ * Pure, like everything above: `ui/settings.ts` reads configuration with `inspect()` into
+ * `ProfileScreenInput` and `ui/settingsHtml.ts` words the result with the provider's vocabulary, so
+ * nothing here names a platform noun. "Layer being edited" is You (all repositories) or one
+ * repository, and every view below is about that one layer: its profile, its single changes, and the
+ * values of other layers that its own values hide.
+ */
+export const PROFILE_LABELS: Readonly<Record<ProfileName, string>> = {
+  quick: 'Quick',
+  standard: 'Standard',
+  thorough: 'Thorough',
+};
+
+/** One line per profile. No platform noun: the screen's own words around it carry the vocabulary. */
+export const PROFILE_DESCRIPTIONS: Readonly<Record<ProfileName, string>> = {
+  quick: 'Quicker, shallower reviews: less time, fewer turns and tool calls, only high-risk files must be read, and the investigation stays within the changed files.',
+  standard: "Today's behaviour: every setting at its default.",
+  thorough: 'Slower, deeper reviews: more time, turns and tool calls, every changed file must be read, and the investigation may read beyond the changed files.',
+};
+
+/** What `inspect()` reports for one profiled key, by scope. `undefined` means that scope sets nothing. */
+export interface KeyLayerValues {
+  readonly builtIn: unknown;
+  readonly global: unknown;
+  readonly workspace: unknown;
+}
+
+export type KeyLayerMap = Readonly<Record<ProfiledSettingKey, KeyLayerValues>>;
+
+export interface ProfileScreenInput {
+  /** `codeVerdict.profile` as the user set it; `undefined` when unset (the built-in values are Standard's). */
+  readonly youProfile: ProfileName | undefined;
+  readonly keys: KeyLayerMap;
+  /** `codeVerdict.repositories` read from the user's own value. */
+  readonly repositories: ReadonlyMap<string, RepositoryEntry>;
+}
+
+export type EditedLayer = { readonly kind: 'you' } | { readonly kind: 'repository'; readonly key: string };
+
+/** Where a single change is stored: your user settings, the open folder's settings, or a repository's entry. */
+export type ChangeScope = 'global' | 'workspace' | 'repository';
+export type ChangeFrom = 'you' | 'workspace' | 'repository';
+/** What Reset would fall back to: a profile, or the user's own value that sits lower in the chain. */
+export type ResetSource = ProfileName | 'you';
+
+export interface ProfileChoice {
+  readonly name: ProfileName;
+  readonly label: string;
+  readonly description: string;
+  readonly active: boolean;
+}
+
+export interface ChangedRow {
+  readonly key: ProfiledSettingKey;
+  readonly value: unknown;
+  readonly usable: boolean;
+  readonly scope: ChangeScope;
+  readonly from: ChangeFrom;
+  readonly resetTo: { readonly source: ResetSource; readonly value: unknown };
+  /** Set when the value equals what Reset would give. */
+  readonly sameAs?: ResetSource;
+}
+
+/** A value of the edited layer's neighbour that is not used because something nearer sets the key. */
+export interface HiddenValue {
+  readonly key: ProfiledSettingKey;
+  readonly yours: unknown;
+  readonly by: 'workspace' | 'profile' | 'repository';
+  readonly byName?: ProfileName;
+  readonly theirs: unknown;
+  /** The repository that sets it, when the layer being edited is You. */
+  readonly repository?: string;
+}
+
+export interface ProfileScreenView {
+  readonly editing: EditedLayer;
+  /** The profile that applies at the edited layer, and who set it. */
+  readonly inForce: { readonly name: ProfileName; readonly from: 'builtIn' | 'you' | 'repository' };
+  /** Your own profile, which a repository without one of its own follows. */
+  readonly yours: { readonly name: ProfileName; readonly from: 'builtIn' | 'you' };
+  readonly choices: readonly ProfileChoice[];
+  /** A repository can drop its own profile and use yours. */
+  readonly offerNone: boolean;
+  readonly noneActive: boolean;
+  readonly changes: readonly ChangedRow[];
+  readonly hidden: readonly HiddenValue[];
+  /** Keys of the repositories that have an entry setting anything; filled only when editing You. */
+  readonly repositoriesWithSettings: readonly string[];
+}
+
+function sameValue(left: unknown, right: unknown): boolean {
+  return Object.is(left, right);
+}
+
+/** Layers 0 and 1: the built-in values, then your profile when you chose one. */
+function lowLayers(input: ProfileScreenInput): SettingLayer[] {
+  const builtIn: Record<string, unknown> = {};
+  for (const key of PROFILED_SETTING_KEYS) builtIn[key] = input.keys[key].builtIn;
+  const layers: SettingLayer[] = [{ kind: 'builtIn', label: 'built-in', values: builtIn }];
+  if (input.youProfile) layers.push(profileLayer('your profile', input.youProfile));
+  return layers;
+}
+
+/** What `get()` reads without a resource: the workspace value if set, else the user's. */
+function youValue(input: ProfileScreenInput, key: ProfiledSettingKey): unknown {
+  const { workspace, global } = input.keys[key];
+  return workspace !== undefined ? workspace : global;
+}
+
+function youLayer(values: Record<string, unknown>): SettingLayer {
+  return { kind: 'you', label: 'you', values };
+}
+
+function sourceOf(layered: LayeredValue): ResetSource {
+  if (layered.kind === 'profile') {
+    const name = layered.label.split(' ').pop();
+    return isProfileName(name) ? name : 'standard';
+  }
+  return layered.kind === 'you' ? 'you' : 'standard';
+}
+
+function changedRow(
+  key: ProfiledSettingKey,
+  value: unknown,
+  scope: ChangeScope,
+  layersBelow: readonly SettingLayer[],
+): ChangedRow {
+  const below = resolveProfiledSetting(key, layersBelow, profileValues('standard')[key]);
+  const source = sourceOf(below);
+  return {
+    key,
+    value,
+    usable: isUsableProfiledValue(key, value),
+    scope,
+    from: scope === 'global' ? 'you' : scope,
+    resetTo: { source, value: below.value },
+    ...(sameValue(value, below.value) ? { sameAs: source } : {}),
+  };
+}
+
+/** Entries that set anything at all, sorted. */
+function entriesWithSettings(input: ProfileScreenInput): Array<[string, RepositoryEntry]> {
+  return [...input.repositories.entries()]
+    .filter(([, entry]) => entry.profile !== undefined || Object.keys(entry.values).length > 0)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** What a repository entry sets for one key, and through which part of the entry, if it sets a usable value. */
+function entrySets(entry: RepositoryEntry, key: ProfiledSettingKey): { by: 'profile' | 'repository'; byName?: ProfileName; value: unknown } | undefined {
+  const own = entry.values[key];
+  if (own !== undefined) return isUsableProfiledValue(key, own) ? { by: 'repository', value: own } : undefined;
+  if (entry.profile) return { by: 'profile', byName: entry.profile, value: profileValues(entry.profile)[key] };
+  return undefined;
+}
+
+export function profileScreenView(input: ProfileScreenInput, editing: EditedLayer): ProfileScreenView {
+  const entry = editing.kind === 'repository' ? input.repositories.get(editing.key) : undefined;
+  const youName = input.youProfile ?? 'standard';
+  const youFrom = input.youProfile ? ('you' as const) : ('builtIn' as const);
+  const repoProfile = entry?.profile;
+  const inForce = repoProfile ? { name: repoProfile, from: 'repository' as const } : { name: youName, from: youFrom };
+  const choices = PROFILE_NAMES.map((name) => ({
+    name,
+    label: PROFILE_LABELS[name],
+    description: PROFILE_DESCRIPTIONS[name],
+    active: editing.kind === 'you' ? name === youName : name === repoProfile,
+  }));
+
+  const changes: ChangedRow[] = [];
+  const hidden: HiddenValue[] = [];
+  const low = lowLayers(input);
+
+  if (editing.kind === 'you') {
+    for (const key of PROFILED_SETTING_KEYS) {
+      const { global, workspace } = input.keys[key];
+      if (workspace !== undefined) {
+        // Removing the workspace value leaves the user's own value (if any) in force.
+        changes.push(changedRow(key, workspace, 'workspace', [...low, youLayer({ [key]: global })]));
+        if (global !== undefined && !sameValue(global, workspace)) hidden.push({ key, yours: global, by: 'workspace', theirs: workspace });
+      } else if (global !== undefined) {
+        changes.push(changedRow(key, global, 'global', low));
+      }
+    }
+    for (const [repository, repoEntry] of entriesWithSettings(input)) {
+      for (const key of PROFILED_SETTING_KEYS) {
+        const yours = youValue(input, key);
+        const sets = entrySets(repoEntry, key);
+        if (yours === undefined || !sets || sameValue(yours, sets.value)) continue;
+        hidden.push({ key, yours, by: sets.by, ...(sets.byName ? { byName: sets.byName } : {}), theirs: sets.value, repository });
+      }
+    }
+  } else if (entry) {
+    const base = [...low, youLayer(Object.fromEntries(PROFILED_SETTING_KEYS.map((key) => [key, youValue(input, key)])))];
+    for (const key of PROFILED_SETTING_KEYS) {
+      const value = entry.values[key];
+      if (value === undefined) continue;
+      const below = entry.profile ? [...base, profileLayer('repository profile', entry.profile)] : base;
+      changes.push(changedRow(key, value, 'repository', below));
+    }
+    for (const key of PROFILED_SETTING_KEYS) {
+      const yours = youValue(input, key);
+      const sets = entrySets(entry, key);
+      if (yours === undefined || !sets || sameValue(yours, sets.value)) continue;
+      hidden.push({ key, yours, by: sets.by, ...(sets.byName ? { byName: sets.byName } : {}), theirs: sets.value });
+    }
+  }
+
+  return {
+    editing,
+    inForce,
+    yours: { name: youName, from: youFrom },
+    choices,
+    offerNone: editing.kind === 'repository',
+    noneActive: editing.kind === 'repository' && repoProfile === undefined,
+    changes,
+    hidden,
+    repositoriesWithSettings: editing.kind === 'you' ? entriesWithSettings(input).map(([key]) => key) : [],
+  };
+}
+
+/** Where the value in force for one key comes from, as the All settings rows say it. */
+export type ValueFrom =
+  | { readonly kind: 'builtIn' | 'you' | 'workspace' | 'repository' }
+  | { readonly kind: 'profile'; readonly name: ProfileName };
+
+/**
+ * The value one profiled key has at the layer being edited, who set it, and whether that layer has a
+ * single change of its own to Reset. Walks the same chain `profileScreenView` does: built-in, your
+ * profile, your change (the folder's value if set, else yours), then, for a repository, its profile and
+ * its own changes.
+ */
+export function profiledSettingInForce(
+  input: ProfileScreenInput,
+  editing: EditedLayer,
+  key: ProfiledSettingKey,
+): { value: unknown; from: ValueFrom; resettable: boolean } {
+  const entry = editing.kind === 'repository' ? input.repositories.get(editing.key) : undefined;
+  const layers = [...lowLayers(input), youLayer({ [key]: youValue(input, key) }), ...(entry && editing.kind === 'repository' ? repositoryLayers(editing.key, entry) : [])];
+  const resolved = resolveProfiledSetting(key, layers, profileValues('standard')[key]);
+  const { workspace, global } = input.keys[key];
+  let from: ValueFrom;
+  if (resolved.kind === 'profile') from = { kind: 'profile', name: sourceOf(resolved) === 'you' ? 'standard' : (sourceOf(resolved) as ProfileName) };
+  else if (resolved.kind === 'you') from = { kind: workspace !== undefined ? 'workspace' : 'you' };
+  else from = { kind: resolved.kind };
+  const resettable = editing.kind === 'you' ? workspace !== undefined || global !== undefined : entry?.values[key] !== undefined;
+  return { value: resolved.value, from, resettable };
+}
+
+/**
+ * The keys a switch to `next` would change the value of, among those the edited layer has single
+ * changes for. Empty when `next` is already the profile set at that layer, or nothing would differ.
+ * A change equal to the new profile's value is not a conflict: nothing is lost whichever way it goes.
+ */
+export function conflictingChanges(input: ProfileScreenInput, editing: EditedLayer, next: ProfileName): ProfiledSettingKey[] {
+  const entry = editing.kind === 'repository' ? input.repositories.get(editing.key) : undefined;
+  const current = editing.kind === 'you' ? input.youProfile : entry?.profile;
+  if (current === next) return [];
+  const wanted = profileValues(next);
+  return PROFILED_SETTING_KEYS.filter((key) => {
+    const set = editing.kind === 'you'
+      ? [input.keys[key].global, input.keys[key].workspace]
+      : [entry?.values[key]];
+    return set.some((value) => value !== undefined && !sameValue(value, wanted[key]));
+  });
+}
+
+/** The name an entry is stored under in the raw value, matched the way `parseRepositories` matches it: ignoring case, first in sorted order. */
+export function rawRepositoryName(raw: unknown, key: string): string | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  return Object.keys(raw).sort().find((name) => name.toLowerCase() === key && isPlainObject(raw[name]));
+}
+
+export interface RepositoryEdit {
+  /** A profile to set, or `'none'` to remove the entry's profile. Left alone when absent. */
+  readonly profile?: ProfileName | 'none';
+  /** Single changes to remove from the entry. */
+  readonly dropKeys?: readonly ProfiledSettingKey[];
+  /** Single changes to set in the entry, by the name after `codeVerdict.harness.`. Applied after `dropKeys`. */
+  readonly setValues?: Readonly<Partial<Record<ProfiledSettingKey, unknown>>>;
+}
+
+/**
+ * A copy of the raw `codeVerdict.repositories` value with one repository's entry edited, ready to
+ * write back to the user's settings. It works on the raw value, never on what `parseRepositories`
+ * returned: that drops fields this module does not read and lowercases every key, and writing it back
+ * would delete what the user typed. The entry is matched the way `parseRepositories` matches it
+ * (case-insensitively, the first in sorted order) and a new one is made under the lower-case key. An
+ * entry left with nothing in it is dropped; an empty map comes back as `undefined`, which removes
+ * the setting.
+ */
+export function editRepositories(raw: unknown, key: string, edit: RepositoryEdit): Record<string, unknown> | undefined {
+  const map: Record<string, unknown> = isPlainObject(raw) ? { ...raw } : {};
+  const existing = rawRepositoryName(raw, key);
+  const name = existing ?? key;
+  const entry: Record<string, unknown> = existing !== undefined && isPlainObject(map[existing]) ? { ...(map[existing] as Record<string, unknown>) } : {};
+  if (edit.profile === 'none') delete entry.profile;
+  else if (edit.profile !== undefined) entry.profile = edit.profile;
+  for (const dropped of edit.dropKeys ?? []) delete entry[`harness.${dropped}`];
+  for (const [setKey, value] of Object.entries(edit.setValues ?? {})) {
+    if (value !== undefined) entry[`harness.${setKey}`] = value;
+  }
+  if (Object.keys(entry).length === 0) delete map[name];
+  else map[name] = entry;
+  return Object.keys(map).length === 0 ? undefined : map;
+}

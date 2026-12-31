@@ -80,6 +80,12 @@ export interface ReviewRunSnapshotMemberInput {
   rootAgentsPolicy: ReviewRunAgentsPolicySource;
   /** Absent for a member with no auto-derived context at all (e.g. the demo agent). */
   context?: ReviewContext;
+  /**
+   * Linked-item numbers the reviewer switched off on the Run screen. Carried
+   * beside `context`, not inside it: a Run screen with every item off sends no
+   * `context` at all, and the removed numbers must still be recorded then.
+   */
+  removedLinkedItemNumbers?: readonly string[];
   /** Explicit citable evidence selected for this member. */
   attachments?: readonly Attachment[];
 }
@@ -115,12 +121,16 @@ export interface ReviewRunSnapshotInput {
 function buildContextSelections(
   context: ReviewContext | undefined,
   attachments: readonly Attachment[] | undefined,
+  removedLinkedItemNumbers: readonly string[] | undefined,
 ): ReviewRunContextSelections {
   return {
     autoContextEnabled: context !== undefined,
     titleIncluded: context !== undefined && context.includeTitle !== false,
     descriptionIncluded: context !== undefined && context.includeDescription !== false,
     linkedItemIdsIncluded: context ? context.linkedItems.map((item) => item.number) : [],
+    // Written only when there is something to record, so a run with nothing
+    // removed stores the same shape as one made before the field existed.
+    ...(removedLinkedItemNumbers && removedLinkedItemNumbers.length > 0 ? { linkedItemIdsRemoved: [...removedLinkedItemNumbers] } : {}),
     attachments: (attachments ?? []).map((attachment) => ({
       attachmentId: attachment.id,
       label: attachment.label,
@@ -154,7 +164,7 @@ function buildMemberSnapshot(member: ReviewRunSnapshotMemberInput): ReviewRunMem
     ...(member.investigationSource ? { investigationSource: member.investigationSource } : {}),
     providerCapabilitySignature: providerCapabilitySignature(member.capabilities),
     rootAgentsPolicy: member.rootAgentsPolicy,
-    context: buildContextSelections(member.context, member.attachments),
+    context: buildContextSelections(member.context, member.attachments, member.removedLinkedItemNumbers),
   };
 }
 

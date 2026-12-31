@@ -13,6 +13,7 @@ import {
   type HostToolDispatcherOptions,
   type HostToolRequest,
   type HostToolResult,
+  OMITTED_TITLE_TEXT,
 } from './harnessToolDispatcher';
 import { DEFAULT_CRITERIA } from '../domain/criteria';
 import { parseModelTurn } from '../domain/harnessProtocol';
@@ -103,8 +104,8 @@ function fullCapabilities(overrides: Partial<MemberCapabilities['reviewInvestiga
   };
 }
 
-function makeMember(connection: Connection & Partial<InvestigationOperations>, capabilities: MemberCapabilities = fullCapabilities()): DispatcherMember {
-  return { memberId: 'm1', repositoryId: SNAPSHOT.repoId, baseSha: SNAPSHOT.baseSha, headSha: SNAPSHOT.headSha, changeRequestNumber: '42', connection, capabilities, investigationSource: fakeInvestigationSource(connection) };
+function makeMember(connection: Connection & Partial<InvestigationOperations>, capabilities: MemberCapabilities = fullCapabilities(), switches: Partial<Pick<DispatcherMember, 'titleIncluded' | 'descriptionIncluded'>> & { linkedItemIdsRemoved?: readonly string[] } = {}): DispatcherMember {
+  return { memberId: 'm1', repositoryId: SNAPSHOT.repoId, baseSha: SNAPSHOT.baseSha, headSha: SNAPSHOT.headSha, changeRequestNumber: '42', connection, capabilities, investigationSource: fakeInvestigationSource(connection), titleIncluded: true, descriptionIncluded: true, linkedItemIdsRemoved: [], ...switches };
 }
 
 const NEVER_GRANTED_EVALUATION: CompletionEvaluation = evaluateCompletionGate({
@@ -258,6 +259,9 @@ describe('validation order (task 9.2)', () => {
         connection,
         capabilities: fullCapabilities(),
         investigationSource: fakeInvestigationSource(operations),
+        titleIncluded: true,
+        descriptionIncluded: true,
+        linkedItemIdsRemoved: [],
       };
     }
 
@@ -938,6 +942,87 @@ describe('search and detail tools echo the exact ledger content (D8)', () => {
     expect(result.content.detailJson).toBe(source!.exactContent);
   });
 
+  describe('Run-screen switches (review-context-controls)', () => {
+    const marked: NormalizedDetail = { title: 'TITLE-MARKER', body: 'BODY-MARKER', labels: [], commits: [], discussion: [], checkSummaries: [], relationships: [], unavailableSections: [] };
+    const markedResult: ChangeRequestDetailResult = { snapshot: SNAPSHOT, state: 'complete', value: marked };
+
+    async function fetchDetails(switches: { titleIncluded: boolean; descriptionIncluded: boolean }) {
+      const { dispatcher, ledger } = setup(makeMember(fakeConnection({ getChangeRequestDetails: async () => markedResult }), fullCapabilities(), switches));
+      const result = await dispatcher.dispatch('investigating', { tool: 'getChangeRequestDetails', requestId: nextRequestId(), memberId: 'm1', elapsedMs: 0, request: { number: '42' } });
+      if (result.state !== 'complete' || result.content.tool !== 'getChangeRequestDetails') throw new Error('expected getChangeRequestDetails content');
+      const [source] = ledger.sources();
+      return { detailJson: result.content.detailJson, exactContent: source!.exactContent };
+    }
+
+    it('a switched-off description is absent from the tool result and from the ledger source, and not reported as unavailable', async () => {
+      const { detailJson, exactContent } = await fetchDetails({ titleIncluded: true, descriptionIncluded: false });
+      for (const text of [detailJson, exactContent]) {
+        expect(text).not.toContain('BODY-MARKER');
+        expect(text).toContain('TITLE-MARKER');
+      }
+      expect(detailJson).toBe(exactContent);
+      expect((JSON.parse(detailJson) as NormalizedDetail).unavailableSections).toEqual([]);
+    });
+
+    it('a switched-off title is replaced by a neutral text in the tool result and the ledger source', async () => {
+      const { detailJson, exactContent } = await fetchDetails({ titleIncluded: false, descriptionIncluded: true });
+      for (const text of [detailJson, exactContent]) {
+        expect(text).not.toContain('TITLE-MARKER');
+        expect(text).toContain('BODY-MARKER');
+      }
+      expect(detailJson).toBe(exactContent);
+      expect((JSON.parse(detailJson) as NormalizedDetail).title).toBe(OMITTED_TITLE_TEXT);
+    });
+  });
+
+  describe('a linked item removed on the Run screen is not looked up for the model (review-context-controls)', () => {
+    const issue: NormalizedDetail = { title: 'ISSUE-MARKER', labels: [], commits: [], discussion: [], checkSummaries: [], relationships: [], unavailableSections: [] };
+    const issueResult: IssueDetailResult = { snapshot: SNAPSHOT, state: 'complete', value: issue };
+
+    async function lookup(issueNumber: string, removed: readonly string[]) {
+      let providerCalls = 0;
+      const connection = fakeConnection({ getIssueDetails: async () => { providerCalls += 1; return issueResult; } });
+      const { dispatcher, ledger } = setup(makeMember(connection, fullCapabilities(), { linkedItemIdsRemoved: removed }));
+      const result = await dispatcher.dispatch('investigating', { tool: 'getIssueDetails', requestId: nextRequestId(), memberId: 'm1', elapsedMs: 0, request: { issueRepoId: 'repo-1', issueNumber } });
+      return { result, providerCalls, sources: ledger.sources() };
+    }
+
+    it('a removed item is refused without calling the provider, and nothing is registered', async () => {
+      const { result, providerCalls, sources } = await lookup('7', ['7', '9']);
+      expect(result.state).toBe('contentDeclined');
+      expect(JSON.stringify(result)).toContain('removed this item on the Run screen');
+      expect(JSON.stringify(result)).not.toContain('ISSUE-MARKER');
+      expect(providerCalls).toBe(0);
+      expect(sources).toHaveLength(0);
+    });
+
+    it('a removed item is refused however the model spells its number (a leading #, spaces, leading zeros)', async () => {
+      for (const [asked, removed] of [['#012', ['12']], [' 12 ', ['012']], ['0', ['00']]] as const) {
+        const { result, providerCalls } = await lookup(asked, removed);
+        expect(result.state, `asked "${asked}" with "${removed[0]}" removed`).toBe('contentDeclined');
+        expect(providerCalls).toBe(0);
+      }
+    });
+
+    it('an item the reviewer kept is looked up as before', async () => {
+      const { result, providerCalls } = await lookup('8', ['7']);
+      expect(result.state).toBe('complete');
+      expect(providerCalls).toBe(1);
+    });
+
+    it('an issue that was never linked is looked up as before', async () => {
+      const { result, providerCalls } = await lookup('555', ['7']);
+      expect(result.state).toBe('complete');
+      expect(providerCalls).toBe(1);
+    });
+
+    it('with nothing removed, every lookup is as before', async () => {
+      const { result, providerCalls } = await lookup('7', []);
+      expect(result.state).toBe('complete');
+      expect(providerCalls).toBe(1);
+    });
+  });
+
   it('getIssueDetails', async () => {
     const detail: NormalizedDetail = { title: 'Issue', labels: [], commits: [], discussion: [], checkSummaries: [], relationships: [], unavailableSections: [] };
     const detailResult: IssueDetailResult = { snapshot: SNAPSHOT, state: 'complete', value: detail };
@@ -974,8 +1059,8 @@ function twoMemberSetup(
   connections: { m1: Connection & Partial<InvestigationOperations>; m2: Connection & Partial<InvestigationOperations> },
   overrides: Partial<HostToolDispatcherOptions> = {},
 ): DispatcherHarness {
-  const m1: DispatcherMember = { memberId: 'm1', repositoryId: SNAPSHOT.repoId, baseSha: SNAPSHOT.baseSha, headSha: SNAPSHOT.headSha, changeRequestNumber: '42', connection: connections.m1, capabilities: fullCapabilities(), investigationSource: fakeInvestigationSource(connections.m1) };
-  const m2: DispatcherMember = { memberId: 'm2', repositoryId: SNAPSHOT_2.repoId, baseSha: SNAPSHOT_2.baseSha, headSha: SNAPSHOT_2.headSha, changeRequestNumber: '77', connection: connections.m2, capabilities: fullCapabilities(), investigationSource: fakeInvestigationSource(connections.m2) };
+  const m1: DispatcherMember = { memberId: 'm1', repositoryId: SNAPSHOT.repoId, baseSha: SNAPSHOT.baseSha, headSha: SNAPSHOT.headSha, changeRequestNumber: '42', connection: connections.m1, capabilities: fullCapabilities(), investigationSource: fakeInvestigationSource(connections.m1), titleIncluded: true, descriptionIncluded: true, linkedItemIdsRemoved: [] };
+  const m2: DispatcherMember = { memberId: 'm2', repositoryId: SNAPSHOT_2.repoId, baseSha: SNAPSHOT_2.baseSha, headSha: SNAPSHOT_2.headSha, changeRequestNumber: '77', connection: connections.m2, capabilities: fullCapabilities(), investigationSource: fakeInvestigationSource(connections.m2), titleIncluded: true, descriptionIncluded: true, linkedItemIdsRemoved: [] };
   const ledger = createEvidenceLedger(
     { runId: 'r1', lineageId: 'l1', attempt: 1 },
     [

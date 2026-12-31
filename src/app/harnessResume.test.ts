@@ -259,6 +259,7 @@ describe('checkSnapshotCompatibility (11.5): each incompatibility dimension sepa
     ['criteria changed', 'criteria', (s) => ({ ...s, criteria: { ...s.criteria, severityFloor: 'blocker' } })],
     ['extraInstructionsDigest changed', 'extraInstructions', (s) => ({ ...s, extraInstructionsDigest: 'digest-2' })],
     ['context selection changed', 'contextSelections', (s) => ({ ...s, members: [{ ...s.members[0]!, context: { ...s.members[0]!.context, titleIncluded: false } }] })],
+    ['removed linked items changed', 'contextSelections', (s) => ({ ...s, members: [{ ...s.members[0]!, context: { ...s.members[0]!.context, linkedItemIdsRemoved: ['12'] } }] })],
     ['attachment content digest changed', 'attachmentDigests', (s) => ({ ...s, members: [{ ...s.members[0]!, context: { ...s.members[0]!.context, attachments: [{ attachmentId: 'att-1', label: 'schema.ts', contentDigest: 'digest-changed' }] } }] })],
     ['providerCapabilitySignature changed', 'providerCapabilitySignature', (s) => ({ ...s, members: [{ ...s.members[0]!, providerCapabilitySignature: 'sig-2' }] })],
     ['lineageId changed', 'lineageIdentity', (s) => ({ ...s, lineageId: 'lineage-other' })],
@@ -316,6 +317,21 @@ describe('checkSnapshotCompatibility (11.5): each incompatibility dimension sepa
     expect(codes.has('persona')).toBe(true);
     expect(codes.has('headRevision')).toBe(true);
     expect(codes.size).toBeGreaterThanOrEqual(4);
+  });
+
+  it('a stored snapshot from before the removed-items field (absent) resumes against a candidate with none removed, absent or empty', () => {
+    // `testSnapshot` carries no `linkedItemIdsRemoved`, exactly as a run stored before the field existed.
+    expect(stored.members[0]!.context).not.toHaveProperty('linkedItemIdsRemoved');
+    const emptyCandidate = testSnapshot();
+    emptyCandidate.members[0]!.context = { ...emptyCandidate.members[0]!.context, linkedItemIdsRemoved: [] };
+    expect(checkSnapshotCompatibility(stored, testSnapshot())).toEqual([]);
+    expect(checkSnapshotCompatibility(stored, emptyCandidate)).toEqual([]);
+    expect(checkSnapshotCompatibility(emptyCandidate, stored)).toEqual([]);
+  });
+
+  it('a removed-items list in a different order is the same selection', () => {
+    const withOrder = (ids: readonly string[]) => testSnapshot({ members: [{ ...testSnapshot().members[0]!, context: { ...testSnapshot().members[0]!.context, linkedItemIdsRemoved: ids } }] });
+    expect(checkSnapshotCompatibility(withOrder(['12', '13']), withOrder(['13', '12']))).toEqual([]);
   });
 
   it('an identical candidate snapshot (only attempt/createdAt differ) has no reasons at all', () => {

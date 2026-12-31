@@ -108,6 +108,23 @@ describe('credential selection follows the modes the provider declares', () => {
     await expect(connectionForPod(pod('fixture', 'https://demo.invalid'), secretsWith())).resolves.toBeDefined();
   });
 
+  it('uses a token the caller already read, without reading the secret store again', async () => {
+    registerBuiltInProviders();
+    let reads = 0;
+    const secrets = { ...secretsWith(), get: () => { reads += 1; return Promise.resolve('never-read'); } };
+    await expect(connectionForPod(pod('gitlab', 'https://gitlab.com'), secrets, { token: 'glpat_read_once' })).resolves.toBeDefined();
+    expect(reads).toBe(0);
+  });
+
+  it('treats a supplied "no token" as read-and-absent, not as a reason to read again', async () => {
+    registerBuiltInProviders();
+    let reads = 0;
+    const secrets = { ...secretsWith(), get: () => { reads += 1; return Promise.resolve('would-be-found'); } };
+    await expect(connectionForPod(pod('gitlab', 'https://gitlab.com'), secrets, { token: undefined }))
+      .rejects.toMatchObject({ kind: 'auth' });
+    expect(reads).toBe(0);
+  });
+
   it('reports no session available when nothing is wired, even for github.com', () => {
     registerBuiltInProviders();
     expect(sessionAvailableFor('github', 'https://github.com')).toBe(false);

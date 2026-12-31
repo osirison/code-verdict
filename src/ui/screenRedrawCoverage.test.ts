@@ -424,6 +424,72 @@ describe('every screen redraws in place on a state change, never a rebuild', () 
     expect(Object.keys(lastPosted().regions ?? {}).length).toBeGreaterThan(0);
   });
 
+  // The Review profile region (C74): each of its controls patches in place, never a new document.
+  it('settings: choosing who the Review profile region edits patches it and the preview without a new document', async () => {
+    const { SettingsPanel } = await import('./settings.js');
+    const podStore = podStoreFor(pod());
+    await SettingsPanel.show({ podStore, secrets, objectCache: () => { throw new Error('never clears the cache'); } });
+    await flush();
+    handlers.message?.({ type: 'verdictReady' });
+    const htmlBefore = panel.webview.html;
+    panel.webview.postMessage.mockClear();
+
+    handlers.message?.({ type: 'setEditingLayer', layer: 'github.example/acme/repo' });
+    await flush();
+
+    expectInPlacePatch(htmlBefore);
+    // The profile region and the preview, and every region inside All settings: each row's controls follow who is edited.
+    const { ALL_SETTINGS_REGION_IDS } = await import('./settingsHtml.js');
+    expect(Object.keys(lastPosted().regions ?? {}).sort()).toEqual([...ALL_SETTINGS_REGION_IDS, 'set-json', 'set-profile'].sort());
+    expect(lastPosted().regions!['set-profile']).toContain('Applies to github.example/acme/repo only');
+  });
+
+  // All settings (C74): each row's own region, patched in place, with the folded section and the filter box outside it.
+  for (const [message, regions] of [
+    [{ type: 'setSetting', key: 'autoAdvance', value: false }, ['set-json', 'set-rows-triage']],
+    [{ type: 'setSetting', key: 'agentRun.maxConcurrent', value: 2 }, ['set-json', 'set-rows-timeouts']],
+    [{ type: 'setSetting', key: 'notifications.pollIntervalSeconds', value: 90 }, ['set-json', 'set-rows-notifications']],
+    [{ type: 'setSetting', key: 'changesets.trailer', value: 'Refs:' }, ['set-json', 'set-rows-changesets']],
+    [{ type: 'setSetting', key: 'instanceUrl', value: 'https://example.test' }, ['set-json', 'set-rows-connection']],
+    [{ type: 'setSetting', key: 'trace.timing', value: true }, ['set-json', 'set-rows-debugging']],
+    [{ type: 'setSetting', key: 'harness.scopeInvestigationToChangedFiles', value: true }, ['set-json', 'set-profile', 'set-rows-review']],
+    [{ type: 'setHarnessNumber', key: 'highRiskReservePercent', value: 30 }, ['set-harness-budget', 'set-json']],
+    [{ type: 'setHarnessNumber', key: 'transientRetriesPerOperation', value: 2 }, ['set-harness-recovery', 'set-json']],
+    [{ type: 'setHarnessNumber', key: 'maxPromptKilobytesPerTurn', value: 128 }, ['set-harness-timeouts', 'set-json']],
+  ] as const) {
+    it(`settings: ${message.type} ${'key' in message ? message.key : ''} patches ${regions.join(' and ')} without a new document`, async () => {
+      const { SettingsPanel } = await import('./settings.js');
+      const podStore = podStoreFor(pod());
+      await SettingsPanel.show({ podStore, secrets, objectCache: () => { throw new Error('never clears the cache'); } });
+      await flush();
+      handlers.message?.({ type: 'verdictReady' });
+      const htmlBefore = panel.webview.html;
+      panel.webview.postMessage.mockClear();
+
+      handlers.message?.(message);
+      await flush();
+
+      expectInPlacePatch(htmlBefore);
+      expect(Object.keys(lastPosted().regions ?? {}).sort()).toEqual([...regions].sort());
+    });
+  }
+
+  it('settings: choosing a profile patches the profile, Review depth, scope row and preview regions without a new document', async () => {
+    const { SettingsPanel } = await import('./settings.js');
+    const podStore = podStoreFor(pod());
+    await SettingsPanel.show({ podStore, secrets, objectCache: () => { throw new Error('never clears the cache'); } });
+    await flush();
+    handlers.message?.({ type: 'verdictReady' });
+    const htmlBefore = panel.webview.html;
+    panel.webview.postMessage.mockClear();
+
+    handlers.message?.({ type: 'setProfile', profile: 'quick' });
+    await flush();
+
+    expectInPlacePatch(htmlBefore);
+    expect(Object.keys(lastPosted().regions ?? {}).sort()).toEqual(['set-harness', 'set-json', 'set-profile', 'set-rows-review']);
+  });
+
   it('tuning: a repaint (pod switch, or a review landing) patches tune-body without a new document', async () => {
     const { TuningPanel } = await import('./tuning.js');
     const activePod = pod();

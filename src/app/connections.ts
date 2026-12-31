@@ -44,6 +44,11 @@ export function sessionAvailableFor(providerId: string, instanceUrl: string): bo
   );
 }
 
+/** A token the caller has already read: `undefined` means "read, and nothing is stored". */
+interface KnownToken {
+  readonly token: string | undefined;
+}
+
 /**
  * Build the credential for a pod from the modes its provider declares for that
  * host, best first. A session pod stores no secret, so a missing secret is only
@@ -59,7 +64,7 @@ export function sessionAvailableFor(providerId: string, instanceUrl: string): bo
  * provider, or beside each thing that logs — means a future channel that logs
  * something nobody anticipated is covered without being told about it.
  */
-async function credentialForPod(pod: Pod, secrets: SecretStore): Promise<Credential> {
+async function credentialForPod(pod: Pod, secrets: SecretStore, known?: KnownToken): Promise<Credential> {
   const declared: readonly AuthMode[] = getProvider(pod.providerId).authModesFor(pod.instanceUrl);
   // A pod that recorded its mode uses that one only. Falling through to another
   // would change which identity the pod runs as.
@@ -76,7 +81,9 @@ async function credentialForPod(pod: Pod, secrets: SecretStore): Promise<Credent
       continue;
     }
     if (mode === 'token') {
-      const token = await readToken(secrets, pod.providerId, pod.instanceUrl);
+      // A caller that has already read the token passes it on; "read, and there is none" is a
+      // present `token` field holding `undefined`, which is not the same as "not read".
+      const token = known ? known.token : await readToken(secrets, pod.providerId, pod.instanceUrl);
       if (token !== undefined && token !== '') {
         registerSecretValue(token);
         return { kind: 'token', token };
@@ -101,7 +108,7 @@ async function credentialForPod(pod: Pod, secrets: SecretStore): Promise<Credent
 export async function connectionForPod(
   pod: Pod,
   secrets: SecretStore,
-  opts: { intent?: ConnectionIntent } = {},
+  opts: { intent?: ConnectionIntent; token?: string | undefined } = {},
 ): Promise<Connection> {
   const provider = tryGetProvider(pod.providerId);
   // A pod naming a provider this build does not have is reported, never
@@ -111,7 +118,7 @@ export async function connectionForPod(
   }
   return provider.connect({
     instanceUrl: pod.instanceUrl,
-    credential: await credentialForPod(pod, secrets),
+    credential: await credentialForPod(pod, secrets, 'token' in opts ? { token: opts.token } : undefined),
     intent: opts.intent,
   });
 }

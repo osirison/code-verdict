@@ -103,6 +103,7 @@ import type {
   ChangedFileManifestResult,
   ChangeRequestDetailRequest,
   DetailSection,
+  NormalizedDetail,
   DiffPageRequest,
   DiffSearchRequest,
   FileRangeRequest,
@@ -139,6 +140,51 @@ export interface DispatcherMember extends EvidenceLedgerMember {
    * question about a change request.
    */
   readonly investigationSource: InvestigationSource;
+  /**
+   * The reviewer's Run-screen switches for this member (`review-context-controls`,
+   * "Removing an auto-derived item"), read from the run snapshot. A switched-off
+   * title or description is not sent on this run, whichever route it would have
+   * taken: the host's own bootstrap fetch and the model's own
+   * `getChangeRequestDetails` call both land in `handleGetChangeRequestDetails`.
+   *
+   * **Required, not defaulted.** A default of "included" is how the switches
+   * were silently ignored; a member built without them must fail to compile.
+   */
+  readonly titleIncluded: boolean;
+  readonly descriptionIncluded: boolean;
+  /**
+   * The linked-item numbers the reviewer removed on the Run screen. The model's
+   * own `getIssueDetails` lookup of one of them is refused; every other lookup,
+   * including an issue the description never linked, is unchanged. A linked item
+   * records only its number (never a repository), so the match is by number alone.
+   */
+  readonly linkedItemIdsRemoved: readonly string[];
+}
+
+/**
+ * One spelling for a linked-item number, so "#012", " 12 " and "12" name the same removed item.
+ * A linked number is the digits the description's trailer wrote; the model may add a `#`, spaces
+ * or leading zeros, and a provider may still resolve that spelling to the same item.
+ */
+function linkedItemKey(value: string): string {
+  return value.trim().replace(/^#/, '').trim().replace(/^0+(?=\d)/, '');
+}
+
+/** What the model sees in place of a title the reviewer switched off; `title` is a required string on the normalised detail. */
+export const OMITTED_TITLE_TEXT = '(title left out by the reviewer)';
+
+/**
+ * Drops what the reviewer switched off from one change-request detail, before
+ * the ledger registers it, so the evidence record is exactly what the model
+ * saw. The removed field is not listed under `unavailableSections`: that list
+ * means "the provider could not populate this", which would be false here.
+ */
+function withoutSwitchedOffFields(detail: NormalizedDetail, member: DispatcherMember): NormalizedDetail {
+  if (member.titleIncluded && member.descriptionIncluded) return detail;
+  const filtered: NormalizedDetail = { ...detail };
+  if (!member.descriptionIncluded) delete filtered.body;
+  if (!member.titleIncluded) filtered.title = OMITTED_TITLE_TEXT;
+  return filtered;
 }
 
 /**
@@ -1305,7 +1351,8 @@ export function createHostToolDispatcher(options: HostToolDispatcherOptions): Ho
       case 'truncated': {
         const cancelled = cancelledBeforeRegistration(request);
         if (cancelled) return cancelled;
-        const registration = options.ledger.registerChangeRequestDetail(member.memberId, result);
+        const shown = { ...result, value: withoutSwitchedOffFields(result.value, member) };
+        const registration = options.ledger.registerChangeRequestDetail(member.memberId, shown);
         if (!registration.ok) return registrationRefusal(request, registration);
         const source = registration.source;
         if (result.state === 'paginated') cursorRegistry.issue(cursorScopeKey(request), result.cursor);
@@ -1337,6 +1384,11 @@ export function createHostToolDispatcher(options: HostToolDispatcherOptions): Ho
   async function handleGetIssueDetails(member: DispatcherMember, request: GetIssueDetailsToolRequest, execute: ProviderCallExecutor): Promise<{ result: HostToolResult; evidenceBytes: number }> {
     const method = member.connection.getIssueDetails;
     if (!method) return { result: nonContent(request, 'unavailable', 'This connection cannot fetch issue details.'), evidenceBytes: 0 };
+    // Before the provider is asked: what the reviewer removed is not fetched, not registered, not shown.
+    const asked = linkedItemKey(String(request.request.issueNumber));
+    if (member.linkedItemIdsRemoved.some((removed) => linkedItemKey(removed) === asked)) {
+      return { result: nonContent(request, 'contentDeclined', 'The reviewer removed this item on the Run screen, so it is not sent on this run.'), evidenceBytes: 0 };
+    }
     const result = await execute(() => method.call(member.connection, { ...request.request, snapshot: snapshotOf(member) }));
     switch (result.state) {
       case 'complete':

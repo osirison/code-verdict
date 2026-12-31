@@ -113,7 +113,7 @@ function fullCapabilities(overrides: Partial<MemberCapabilities['reviewInvestiga
 }
 
 function makeMember(connection: Connection & Partial<InvestigationOperations>, capabilities: MemberCapabilities = fullCapabilities()): DispatcherMember {
-  return { memberId: 'm1', repositoryId: SNAPSHOT.repoId, baseSha: SNAPSHOT.baseSha, headSha: SNAPSHOT.headSha, changeRequestNumber: '42', connection, capabilities, investigationSource: fakeInvestigationSource(connection) };
+  return { memberId: 'm1', repositoryId: SNAPSHOT.repoId, baseSha: SNAPSHOT.baseSha, headSha: SNAPSHOT.headSha, changeRequestNumber: '42', connection, capabilities, investigationSource: fakeInvestigationSource(connection), titleIncluded: true, descriptionIncluded: true, linkedItemIdsRemoved: [] };
 }
 
 function stubAgentsPolicyResolver(): AgentsPolicyResolver {

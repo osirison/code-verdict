@@ -123,6 +123,13 @@ import { modelVisibleRootLabelForProject, providerRelativePath } from '../app/mo
  */
 const HEAD_POLL_MS = 45_000;
 
+/** The three commands the in-diff comment thread's title menu carries (package.json `comments/commentThread/title`). */
+const THREAD_BUTTON_COMMANDS: ReadonlySet<string> = new Set([
+  'codeVerdict.acceptItem',
+  'codeVerdict.rejectItem',
+  'codeVerdict.skipItem',
+]);
+
 export interface ReviewFlowDeps {
   podStore: PodStore;
   /**
@@ -186,7 +193,16 @@ export class ReviewFlowPanel {
 
   static handleCommand(command: string, arg?: unknown): boolean {
     const panel = ReviewFlowPanel.current;
-    if (!panel || panel.disposed || !ReviewFlowPanel.isCommandTargetActive()) return false;
+    if (!panel || panel.disposed) return false;
+    // The Accept / Reject / Skip buttons on the in-diff comment thread are clicked in
+    // the file beside the review, so this tab is not the active one — the thread this
+    // panel's own editor is showing is the proof the click is meant for it, and the
+    // verdict goes to the finding that thread shows, not to `selectedId`.
+    if (THREAD_BUTTON_COMMANDS.has(command)) {
+      const threadItemId = panel.inDiff.itemIdForThread(arg);
+      if (threadItemId !== undefined) return panel.dispatchCommand(command, arg, threadItemId);
+    }
+    if (!ReviewFlowPanel.isCommandTargetActive()) return false;
     return panel.dispatchCommand(command, arg);
   }
 
@@ -483,6 +499,18 @@ export class ReviewFlowPanel {
       return undefined;
     }
     return { ...context, includeTitle, includeDescription, linkedItems };
+  }
+
+  /**
+   * The linked-item numbers switched off on this screen. Separate from
+   * `promptReviewContext`, which returns nothing at all once every item is off:
+   * the run must still learn which items to refuse the model's lookup of.
+   */
+  private removedLinkedItemNumbers(): string[] {
+    return (this.reviewContext?.linkedItems ?? [])
+      .filter((item, index) => !(this.autoContextEnabled.get(`auto:linked:${index}:${item.number}`)
+        ?? contextSourceEnabledByDefault('linkedItem', this.autoContextDefaults)))
+      .map((item) => item.number);
   }
 
   private attachments(): Attachment[] {
@@ -959,6 +987,7 @@ export class ReviewFlowPanel {
         baseSha: diff.baseSha,
         headSha: diff.headSha,
         reviewContext,
+        removedLinkedItemNumbers: this.removedLinkedItemNumbers(),
         attachments,
         workspaceRootLabel,
       },
@@ -1963,9 +1992,14 @@ export class ReviewFlowPanel {
 
   // ---- commands from the palette / keybindings -------------------------------------
 
-  dispatchCommand(command: string, arg?: unknown): boolean {
-    const message = flowCommandMessage(command, arg, this.selectedId);
+  dispatchCommand(command: string, arg?: unknown, itemId: string | undefined = this.selectedId): boolean {
+    const message = flowCommandMessage(command, arg, itemId);
     if (!message) return false;
+    // handleMessage drops triage-only messages off the triage screen; say so here so the palette is never silent.
+    if (isTriageOnlyMessage(message) && this.screen !== 'triage') {
+      void vscode.window.showInformationMessage('Verdict: this works on the triage screen only.');
+      return true;
+    }
     // Answered like a click the page made (C68): the stage line shows what it is doing and done ends it.
     void this.route.command(message);
     return true;

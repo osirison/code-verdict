@@ -156,6 +156,10 @@ vi.mock('./inDiffEditor', () => ({
       if (target) void this.locate?.(target.item);
       return Promise.resolve(false);
     }
+    /** Same contract as the real one: only the thread on screen maps to its finding. */
+    itemIdForThread(thread: unknown): string | undefined {
+      return thread !== undefined && thread === world.shownThread?.thread ? world.shownThread.itemId : undefined;
+    }
     dispose(): void {}
   },
   locateInWorkspace: () => Promise.resolve(undefined),
@@ -180,6 +184,8 @@ vi.mock('./reviewedRevisionDocument', () => ({
 }));
 
 const world = vi.hoisted(() => ({
+  /** The comment thread the in-diff editor is showing, and the finding it shows. */
+  shownThread: undefined as { thread: object; itemId: string } | undefined,
   submitReview: undefined as ((submission: { comments: Array<{ key: string }>; requestChanges: boolean }) => Promise<unknown>) | undefined,
   submitCalls: [] as Array<{ storedAtCall: unknown }>,
   approve: undefined as ((ref: ChangeRequestRef) => Promise<void>) | undefined,
@@ -484,6 +490,8 @@ beforeEach(() => {
   world.submitCalls = [];
   world.approve = undefined;
   world.diffGate = undefined;
+  world.shownThread = undefined;
+  panel.active = true;
   world.calls = { changeRequests: 0, diffs: 0, workItems: 0, submits: 0 };
   world.forgeDiff = undefined;
   reviewedByHead.clear();
@@ -1705,6 +1713,9 @@ describe('triage-only messages are refused off the triage screen (this.review ou
     // `codeVerdict.acceptItem` has no screen condition of its own — it is a
     // palette entry, reachable however the reviewer got here.
     const { ReviewFlowPanel } = await import('./reviewFlow.js');
+    const vscode = await import('vscode');
+    const toast = 'Verdict: this works on the triage screen only.';
+    vi.mocked(vscode.window.showInformationMessage).mockClear();
     const dispatched = ReviewFlowPanel.handleCommand('codeVerdict.acceptItem');
 
     expect(dispatched).toBe(true);
@@ -1713,6 +1724,106 @@ describe('triage-only messages are refused off the triage screen (this.review ou
     // selected) — but it never reached the switch: still rejected.
     expect(h.stored()?.review.verdicts['i2']?.verdict).toBe('rejected');
     expect(panel.webview.html).toContain('1 accepted, 1 rejected, 0 skipped');
+    // The palette is never silent: the reviewer is told, once.
+    expect(vi.mocked(vscode.window.showInformationMessage).mock.calls.filter((c) => c[0] === toast)).toHaveLength(1);
+
+    // A move command is refused the same way.
+    vi.mocked(vscode.window.showInformationMessage).mockClear();
+    expect(ReviewFlowPanel.handleCommand('codeVerdict.nextItem')).toBe(true);
+    expect(vi.mocked(vscode.window.showInformationMessage).mock.calls.filter((c) => c[0] === toast)).toHaveLength(1);
+  });
+
+  it('palette Accept on the triage screen shows no triage-only toast', async () => {
+    const h = await harness(retainedRecord(['i1', 'i2']));
+    await h.open();
+    const { ReviewFlowPanel } = await import('./reviewFlow.js');
+    const vscode = await import('vscode');
+    vi.mocked(vscode.window.showInformationMessage).mockClear();
+
+    expect(ReviewFlowPanel.handleCommand('codeVerdict.acceptItem')).toBe(true);
+    await vi.waitFor(() => expect(h.stored()).toBeDefined());
+    expect(vi.mocked(vscode.window.showInformationMessage).mock.calls.filter((c) => c[0] === 'Verdict: this works on the triage screen only.')).toHaveLength(0);
+  });
+});
+
+// ---- the buttons on the in-diff comment thread --------------------------------
+
+describe('the in-diff thread buttons act while the review tab is not focused', () => {
+  // The reviewer clicked in the file beside the review: the tab is no longer active.
+  const unfocusTab = (): void => {
+    panel.active = false;
+    handlers.viewState?.({ webviewPanel: { active: false, visible: true } });
+  };
+
+  it('records the verdict on the finding the thread shows, not the selected one', async () => {
+    const h = await harness(retainedRecord(['i1', 'i2']));
+    await h.open();
+    // i1 is selected; the thread (the file beside the review) shows i2.
+    const thread = {};
+    world.shownThread = { thread, itemId: 'i2' };
+    unfocusTab();
+
+    const { ReviewFlowPanel } = await import('./reviewFlow.js');
+    expect(ReviewFlowPanel.handleCommand('codeVerdict.rejectItem', thread)).toBe(true);
+
+    handlers.windowState?.({ focused: false });
+    expect(h.stored()?.review.verdicts['i2']?.verdict).toBe('rejected');
+    expect(h.stored()?.review.verdicts['i1']).toBeUndefined();
+  });
+
+  it('refuses a thread that is not the one on screen', async () => {
+    const h = await harness(retainedRecord(['i1', 'i2']));
+    await h.open();
+    world.shownThread = { thread: {}, itemId: 'i2' };
+    unfocusTab();
+
+    const { ReviewFlowPanel } = await import('./reviewFlow.js');
+    expect(ReviewFlowPanel.handleCommand('codeVerdict.acceptItem', {})).toBe(false);
+
+    handlers.windowState?.({ focused: false });
+    expect(h.stored()?.review.verdicts['i1']).toBeUndefined();
+    expect(h.stored()?.review.verdicts['i2']).toBeUndefined();
+  });
+
+  it('still refuses the palette path (no thread) while the tab is not focused', async () => {
+    const h = await harness(retainedRecord(['i1', 'i2']));
+    await h.open();
+    world.shownThread = { thread: {}, itemId: 'i2' };
+    unfocusTab();
+
+    const { ReviewFlowPanel } = await import('./reviewFlow.js');
+    expect(ReviewFlowPanel.handleCommand('codeVerdict.acceptItem')).toBe(false);
+
+    handlers.windowState?.({ focused: false });
+    expect(h.stored()?.review.verdicts['i1']).toBeUndefined();
+  });
+
+  it('takes the thread route for the three verdict buttons only', async () => {
+    const h = await harness(retainedRecord(['i1', 'i2']));
+    await h.open();
+    const thread = {};
+    world.shownThread = { thread, itemId: 'i2' };
+    unfocusTab();
+
+    const { ReviewFlowPanel } = await import('./reviewFlow.js');
+    expect(ReviewFlowPanel.handleCommand('codeVerdict.nextItem', thread)).toBe(false);
+  });
+
+  it('changes nothing when the triage screen is not showing', async () => {
+    const h = await harness(retainedRecord(['i1', 'i2']));
+    await h.open();
+    await h.post({ type: 'verdict', itemId: 'i1', verdict: 'accepted' });
+    await h.post({ type: 'verdict', itemId: 'i2', verdict: 'rejected' });
+    await h.post({ type: 'generateSummary' });
+    const thread = {};
+    world.shownThread = { thread, itemId: 'i2' };
+    unfocusTab();
+
+    const { ReviewFlowPanel } = await import('./reviewFlow.js');
+    ReviewFlowPanel.handleCommand('codeVerdict.acceptItem', thread);
+
+    handlers.windowState?.({ focused: false });
+    expect(h.stored()?.review.verdicts['i2']?.verdict).toBe('rejected');
   });
 });
 
@@ -2260,6 +2371,36 @@ describe('opening a review reuses a fresh store instead of listing again', () =>
     const items = (fromHeld as { linkedItems: Array<{ number: string; resolved: boolean }> }).linkedItems;
     expect(items.map((i) => i.number)).toEqual(['7', '3', '1', '6', '2', '5', '4']);
     expect(items.find((i) => i.number === '3')?.resolved).toBe(false);
+  });
+});
+
+describe('linked items switched off on the Run screen reach the run as removed numbers (review-context-controls)', () => {
+  async function runAfter(switchedOff: readonly string[]): Promise<{ target: { reviewContext?: { linkedItems: Array<{ number: string }> }; removedLinkedItemNumbers?: string[] } }> {
+    world.changeRequests = [{ ...changeRequest(), description: 'Part-of: #7\nPart-of: #8' }];
+    const h = await harness();
+    await h.open();
+    for (const itemId of switchedOff) await h.post({ type: 'toggleAutoContextItem', itemId });
+    h.runs.trigger.mockReturnValue({ key: runKeyForCr(REF), status: 'queued', lifecycle: 'queued' } as RunRecord);
+    void h.post({ type: 'run' });
+    await vi.waitFor(() => expect(h.runs.trigger).toHaveBeenCalled());
+    return h.runs.trigger.mock.calls[0]?.[0] as Awaited<ReturnType<typeof runAfter>>;
+  }
+
+  it('one item off: its number is recorded, the other is still in the context', async () => {
+    const input = await runAfter(['auto:linked:0:7']);
+    expect(input.target.removedLinkedItemNumbers).toEqual(['7']);
+    expect(input.target.reviewContext?.linkedItems.map((item) => item.number)).toEqual(['8']);
+  });
+
+  it('nothing off: nothing is recorded as removed', async () => {
+    const input = await runAfter([]);
+    expect(input.target.removedLinkedItemNumbers ?? []).toEqual([]);
+  });
+
+  it('every item off, so no context is sent at all: the removed numbers are still recorded', async () => {
+    const input = await runAfter(['auto:title', 'auto:description', 'auto:linked:0:7', 'auto:linked:1:8']);
+    expect(input.target.reviewContext).toBeUndefined();
+    expect(input.target.removedLinkedItemNumbers).toEqual(['7', '8']);
   });
 });
 

@@ -80,6 +80,10 @@ vi.mock('../ui/inDiffEditor', () => ({
     show(): Promise<boolean> {
       return Promise.resolve(false);
     }
+    // No thread is ever shown here, so no command argument is one.
+    itemIdForThread(): string | undefined {
+      return undefined;
+    }
     dispose(): void {}
   },
   locateInWorkspace: () => Promise.resolve(undefined),
@@ -263,8 +267,11 @@ for (const profile of PROFILES) {
 
     it('cmd:codeVerdict.nextItem / acceptItem (keyboard commands)', async () => {
       await reviewReady(profile);
-      results.push(await measure('cmd:codeVerdict.nextItem', profile, () => ReviewFlowPanel.handleCommand(COMMANDS.nextItem), { surfaces: ['panel'] }));
-      results.push(await measure('cmd:codeVerdict.acceptItem', profile, () => ReviewFlowPanel.handleCommand(COMMANDS.acceptItem), { surfaces: ['panel'] }));
+      const next = await measure('cmd:codeVerdict.nextItem', profile, () => ReviewFlowPanel.handleCommand(COMMANDS.nextItem), { surfaces: ['panel'] });
+      const accept = await measure('cmd:codeVerdict.acceptItem', profile, () => ReviewFlowPanel.handleCommand(COMMANDS.acceptItem), { surfaces: ['panel'] });
+      results.push(next, accept);
+      // A row whose click threw measured nothing; the table must not carry it as a number.
+      for (const row of [next, accept]) expect(row.notes.filter((note) => note.startsWith('click threw'))).toEqual([]);
     });
 
     it('review:verdict (record a verdict)', async () => {

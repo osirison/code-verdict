@@ -22,6 +22,7 @@ import type { ScmProvider } from '../platform/provider';
 import { clearProviders, registerProvider } from '../platform/registry';
 import { GITHUB_VOCABULARY } from '../testing/specFixtures';
 import type { SettingsPanelDeps } from './settings';
+import { SETTINGS_REGION_IDS } from './settingsHtml';
 
 // ---- vscode and module mocks ---------------------------------------------------
 
@@ -313,7 +314,8 @@ describe('SettingsPanel — the connection test and the agent scan run only on o
     expect(world.discoverAgents).not.toHaveBeenCalled();
     expect(configBacking.get('harness.maxModelTurnsPerAttempt')).toBe(128);
     const posted = lastPosted();
-    expect(Object.keys(posted.regions).sort()).toEqual(['set-harness', 'set-json']);
+    // The Review profile region is patched too: a harness change can add or remove one of its single changes.
+    expect(Object.keys(posted.regions).sort()).toEqual(['set-harness', 'set-json', 'set-profile']);
     expect(posted.regions['set-harness']).toContain('data-harness-number="maxModelTurnsPerAttempt" type="number" min="1" step="1" value="128"');
     expect(posted.regions['set-json']).toContain('&quot;codeVerdict.harness.maxModelTurnsPerAttempt&quot;: 128');
   });
@@ -344,7 +346,7 @@ describe('SettingsPanel — the connection test and the agent scan run only on o
     await flush();
     expect(configBacking.get('harness.requireInspectionMinRisk')).toBe('medium');
     const posted = lastPosted();
-    expect(Object.keys(posted.regions).sort()).toEqual(['set-harness', 'set-json']);
+    expect(Object.keys(posted.regions).sort()).toEqual(['set-harness', 'set-json', 'set-profile']);
     expect(posted.regions['set-harness']).toMatch(/class="active" data-min-risk="medium"/);
 
     panel.webview.postMessage.mockClear();
@@ -372,9 +374,7 @@ describe('SettingsPanel — the connection test and the agent scan run only on o
     // Every region, not just connection/agents — re-test is also the only
     // remaining path that picks up a config edit made outside this page
     // while it was already open (see `testLiveState`'s comment).
-    expect(Object.keys(posted.regions).sort()).toEqual(
-      ['set-agents', 'set-connection', 'set-context', 'set-harness', 'set-json', 'set-notifications', 'set-privacy', 'set-storage'].sort(),
-    );
+    expect(Object.keys(posted.regions).sort()).toEqual([...SETTINGS_REGION_IDS].sort());
     expect(posted.regions['set-connection']).toContain('connection failed');
   });
 
@@ -454,12 +454,12 @@ describe('the settings panel renders the notification preferences the notifier r
     expect(html).toContain('All events use their selected delivery mode.');
     expect(html).toContain('<button class="chip compact active" data-cadence="End of day">');
     expect(html).toContain('<button class="active " data-notification="agentFinished" data-mode="Interrupt">');
-    // The settings.json preview is the panel's own claim about what is in the
-    // file, so it has to carry the resolved values too rather than echoing
-    // back the string that produced them.
-    expect(html).toContain('&quot;codeVerdict.notifications.quietMode&quot;: false');
-    expect(html).toContain('&quot;codeVerdict.notifications.digestCadence&quot;: &quot;End of day&quot;');
-    expect(html).not.toContain('&quot;interrupt&quot;');
+    // The settings.json preview is the file's own content (C74): it lists what the user typed, as
+    // typed, so a rejected value shows in the preview as the value that is in the file, while the
+    // controls above show what is actually in force.
+    expect(html).toContain('&quot;codeVerdict.notifications.quietMode&quot;: &quot;yes&quot;');
+    expect(html).toContain('&quot;codeVerdict.notifications.digestCadence&quot;: &quot;hourly&quot;');
+    expect(html).toContain('&quot;interrupt&quot;');
   });
 
   it('passes a well-formed value through untouched, so normalizing is not a second opinion about a valid setting', async () => {

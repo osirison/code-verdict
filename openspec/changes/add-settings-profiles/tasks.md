@@ -28,9 +28,18 @@
 - [x] 5.2 A test runs the check, and a second proves it fails on a hand-edited table.
 - [x] 5.3 `docs/SETTINGS.md`: "Review profiles", the setting count, the maintainers' note on regenerating.
 
-## 6. Later changes (not in this one)
+## 6. The Settings screen (C74 part 2)
 
-- [ ] 6.1 The Settings screen: choose a profile, edit `codeVerdict.repositories` entries, show what a repository will use.
-- [ ] 6.2 Wire the three context budget settings (`context.sectionBudget`, `context.totalBudget`, `context.maxLinkedItems`) into the review, then into profiles.
-- [ ] 6.3 Per-ticket settings, as extra layers above the repository layers (`resolveAttemptSettings` already accepts them).
-- [ ] 6.4 Run `openspec validate add-settings-profiles` (not run when this change was written).
+- [x] 6.1 The Review profile region: the Editing switch (You or one repository), the three profiles with the one in force marked, the switch prompt, the Changed list with Reset at the layer being edited, and the true settings.json preview.
+- [x] 6.2 Agent folders read and write only the user's own list; a workspace's folders are never copied into user settings.
+- [x] 6.3 The first-run notice, shown once, remembered outside settings, writing no setting.
+- [x] 6.4 Opening Settings runs the connection check and the folder scan side by side, with the token read once.
+- [x] 6.5 All settings: one folded section with the twelve groups, every setting once, one row renderer for the settings with no control of their own, the filter box, and layer-aware rows (the seven profiled settings write a repository's entry; the rest apply to you only). A test ties the table and the existing controls to `package.json`.
+- [x] 6.6 The reserve pair warning, over, at and under 100.
+- [x] 6.7 `docs/SETTINGS.md` describes the screen; the OpenSpec requirements for all of the above are in `specs/settings-profiles/spec.md`.
+
+## 7. Later changes (not in this one)
+
+- [ ] 7.1 Wire the three context budget settings (`context.sectionBudget`, `context.totalBudget`, `context.maxLinkedItems`) into the review, then into profiles.
+- [ ] 7.2 Per-ticket settings, as extra layers above the repository layers (`resolveAttemptSettings` already accepts them).
+- [ ] 7.3 Run `openspec validate add-settings-profiles` (not run when this change was written).

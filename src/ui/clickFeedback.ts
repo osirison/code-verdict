@@ -106,6 +106,12 @@ export const CLICK_ACTIONS: Readonly<Record<string, ClickAction>> = {
   'settings:setContextToggle': { kind: 'local', stage: 'saving' },
   'settings:setHarnessNumber': { kind: 'local', stage: 'saving' },
   'settings:setHarnessMinRisk': { kind: 'local', stage: 'saving' },
+  // Choosing which layer to edit writes nothing: it only repaints.
+  'settings:setEditingLayer': { kind: 'local' },
+  'settings:setProfile': { kind: 'local', stage: 'saving' },
+  'settings:resetProfiledSetting': { kind: 'local', stage: 'saving' },
+  'settings:setSetting': { kind: 'local', stage: 'saving' },
+  'settings:resetSetting': { kind: 'local', stage: 'saving' },
   'settings:addAgentLocation': { kind: 'work', stage: 'scanningAgentFolders' },
   'settings:removeAgentLocation': { kind: 'work', stage: 'scanningAgentFolders' },
   'settings:clearCache': { kind: 'work', stage: 'clearingCache' },
@@ -124,8 +130,8 @@ export const CLICK_ACTIONS: Readonly<Record<string, ClickAction>> = {
     ...REVIEW_FLOW_ACTIONS,
     // A changeset has no single change request to approve: the click only goes to the dashboard.
     approve: { kind: 'navigate' },
-    // "Re-anchor" on a changeset starts a whole new review (click map, csreview:reanchor).
-    reanchor: { kind: 'work', stage: 'preparingReview', retryable: true },
+    // The changeset banner has no Re-anchor button; a stale page's message only repaints.
+    reanchor: { kind: 'local' },
   } satisfies Record<string, ClickAction>).map(([type, action]) => [`changesetReview:${type}`, action])),
 };
 

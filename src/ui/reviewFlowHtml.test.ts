@@ -428,6 +428,28 @@ describe('stale anchors during triage (spec §5)', () => {
     // An item that did not move carries no chip.
     expect(stale({ mode: 'split' })).not.toContain('line moved');
   });
+
+  it('keeps both buttons on a single review', () => {
+    const html = stale({ stale: { newHead: 'ff31ac2', affected: 1, affectedAccepted: 0 } });
+
+    expect(html).toContain('id="reanchor"');
+    expect(html).toContain('id="rerun"');
+  });
+
+  it('offers only Re-run agent on a changeset review, because re-anchoring there would start a new agent run', () => {
+    const html = stale({
+      stale: { newHead: 'ff31ac2', affected: 1, affectedAccepted: 0 },
+      changeset: {
+        id: 'trailer:1180', name: 'Key rotation, end to end', linkedIssue: '#1180',
+        memberCount: 2, projectCount: 2, refs: ['!812', '!2841'],
+      },
+    });
+
+    expect(html).not.toContain('id="reanchor"');
+    expect(html).not.toContain('Re-anchor to HEAD');
+    expect(html).toContain('id="rerun"');
+    expect(html).toContain('Re-run agent');
+  });
 });
 
 describe('changeset triage fidelity (spec §15)', () => {

@@ -28,6 +28,7 @@ import type { ReviewRunSnapshot } from './domain/reviewRunSnapshot';
 // need the real module's type to spread its real exports.
 import type * as ObjectAcquisitionModule from './localgit/objectAcquisition';
 import type * as ConnectionsModule from './app/connections';
+import type * as SettingsModule from './ui/settings';
 
 // ---- vscode mock: the headless probe's own stub, moved into vi.mock ------------------------
 
@@ -59,7 +60,18 @@ const state = vi.hoisted(() => ({
   inputBoxImpl: (async () => undefined) as (...args: unknown[]) => Promise<unknown>,
   warningMessages: [] as string[],
   errorMessages: [] as string[],
+  /** Every command id passed to `executeCommand`, and what it resolves to (a test may make it reject). */
+  executed: [] as string[],
+  executeImpl: (async (_id: string) => undefined) as (id: string) => Promise<unknown>,
+  /** How many times the Settings screen was asked to open. */
+  settingsOpened: 0,
 }));
+
+// The Settings screen itself is covered elsewhere; here only whether a command reaches it.
+vi.mock('./ui/settings', async (importOriginal) => {
+  const real = await importOriginal<typeof SettingsModule>();
+  return { ...real, SettingsPanel: { show: async () => { state.settingsOpened += 1; } } };
+});
 
 /** A connection the test hands to `connectionForPod` (add project); unset means the real one. */
 const connectionHook = vi.hoisted(() => ({ override: undefined as undefined | (() => Promise<unknown>) }));
@@ -84,7 +96,10 @@ vi.mock('vscode', () => {
         state.handlers.set(id, fn);
         return disposable();
       },
-      executeCommand: async () => undefined,
+      executeCommand: async (id: string) => {
+        state.executed.push(id);
+        return state.executeImpl(id);
+      },
       getCommands: async () => [],
     },
     window: {
@@ -417,6 +432,9 @@ beforeEach(() => {
   state.inputBoxImpl = async () => undefined;
   state.warningMessages = [];
   state.errorMessages = [];
+  state.executed = [];
+  state.executeImpl = async () => undefined;
+  state.settingsOpened = 0;
   connectionHook.override = undefined;
 });
 
@@ -924,6 +942,40 @@ describe('activation removes the settings this version no longer declares', () =
   });
 });
 
+describe('the review profiles notice\'s Open Settings button (C74)', () => {
+  async function pressOpenSettings(): Promise<void> {
+    state.settings['harness.maxModelTurnsPerAttempt'] = 40;
+    state.infoMessageImpl = async () => 'Open Settings';
+    await activateWith(memoryStore());
+    await flushMicrotasks();
+  }
+
+  it('is offered as "Open Settings" and runs a registered command that opens the Settings screen', async () => {
+    await pressOpenSettings();
+    expect(state.infoMessageItems).toEqual(['Open Settings']);
+    const ran = state.executed.filter((id) => id === 'codeVerdict.editCriteria');
+    expect(ran).toHaveLength(1);
+    const handler = state.handlers.get(ran[0]!);
+    expect(handler).toBeDefined();
+    await handler!();
+    expect(state.settingsOpened).toBe(1);
+  });
+
+  it('a refused command is swallowed, not left as an unhandled rejection', async () => {
+    const unhandled: unknown[] = [];
+    const listener = (reason: unknown): void => { unhandled.push(reason); };
+    process.on('unhandledRejection', listener);
+    try {
+      state.executeImpl = async () => { throw new Error('the command is gone'); };
+      await pressOpenSettings();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    } finally {
+      process.off('unhandledRejection', listener);
+    }
+    expect(unhandled).toEqual([]);
+  });
+});
+
 /**
  * `isDebugBootstrapPodActive` (`debugBootstrap.test.ts`) has its own thorough coverage; what it
  * cannot prove is that `activate()` actually consults it. A regression back to the unconditional
@@ -1244,6 +1296,84 @@ describe('palette Refresh shows progress and answers when nothing changed (C68)'
       expect(state.errorMessages).toEqual(['Verdict: offline']);
       expect(state.progress.reports).not.toContainEqual({ message: 'Up to date' });
       expect(state.progress.open).toBe(0);
+    });
+  });
+});
+
+/**
+ * The Accept / Reject / Skip buttons on the in-diff comment thread reach the extension as the
+ * command with the thread as its first argument. The fallback handler used to take no arguments,
+ * so the review panel never saw the thread and refused the click as "tab not focused".
+ */
+describe('commands without their own handler pass VS Code\'s first argument on to the review panels', () => {
+  it('hands the comment thread to both review panels, and does not show the not-implemented toast when one takes it', async () => {
+    await activateWith(memoryStore());
+    const { ReviewFlowPanel } = await import('./ui/reviewFlow.js');
+    const { ChangesetReviewPanel } = await import('./ui/changesetReview.js');
+    const flow = vi.spyOn(ReviewFlowPanel, 'handleCommand').mockReturnValue(true);
+    const changeset = vi.spyOn(ChangesetReviewPanel, 'handleCommand').mockReturnValue(false);
+    const thread = {};
+
+    await state.handlers.get('codeVerdict.rejectItem')?.(thread);
+
+    expect(flow).toHaveBeenCalledWith('codeVerdict.rejectItem', thread);
+    expect(changeset).not.toHaveBeenCalled();
+    expect(state.messages.filter(([, text]) => text.includes('not implemented'))).toEqual([]);
+
+    flow.mockReturnValue(false);
+    await state.handlers.get('codeVerdict.skipItem')?.(thread);
+    expect(changeset).toHaveBeenCalledWith('codeVerdict.skipItem', thread);
+  });
+
+  describe('when neither panel takes the command', () => {
+    const IDS = [
+      'codeVerdict.runReview', 'codeVerdict.nextItem', 'codeVerdict.prevItem', 'codeVerdict.acceptItem',
+      'codeVerdict.acceptItemApplyFix', 'codeVerdict.rejectItem', 'codeVerdict.skipItem',
+      'codeVerdict.askAgent', 'codeVerdict.generateSummary', 'codeVerdict.submitReview',
+    ];
+
+    async function panelsRefusing(open: { flow: boolean; changeset: boolean }, active: { flow: boolean; changeset: boolean }) {
+      await activateWith(memoryStore());
+      const { ReviewFlowPanel } = await import('./ui/reviewFlow.js');
+      const { ChangesetReviewPanel } = await import('./ui/changesetReview.js');
+      vi.spyOn(ReviewFlowPanel, 'handleCommand').mockReturnValue(false);
+      vi.spyOn(ChangesetReviewPanel, 'handleCommand').mockReturnValue(false);
+      vi.spyOn(ReviewFlowPanel, 'isOpen').mockReturnValue(open.flow);
+      vi.spyOn(ChangesetReviewPanel, 'isOpen').mockReturnValue(open.changeset);
+      vi.spyOn(ReviewFlowPanel, 'isCommandTargetActive').mockReturnValue(active.flow);
+      vi.spyOn(ChangesetReviewPanel, 'isCommandTargetActive').mockReturnValue(active.changeset);
+    }
+
+    async function toastsAfter(id: string): Promise<string[]> {
+      const before = state.messages.length;
+      await state.handlers.get(id)?.();
+      return state.messages.slice(before).map(([, text]) => text);
+    }
+
+    it.each(IDS)('%s with no review open says to open one first', async (id) => {
+      await panelsRefusing({ flow: false, changeset: false }, { flow: false, changeset: false });
+      const toasts = await toastsAfter(id);
+      expect(toasts).toEqual(['Verdict: open a review first.']);
+      expect(toasts.join(' ')).not.toContain('not implemented');
+    });
+
+    it.each(IDS)('%s with a single review open but not in front says to click its tab', async (id) => {
+      await panelsRefusing({ flow: true, changeset: false }, { flow: false, changeset: false });
+      const toasts = await toastsAfter(id);
+      expect(toasts).toEqual(['Verdict: click the review tab first.']);
+      expect(toasts.join(' ')).not.toContain('not implemented');
+    });
+
+    it('with a changeset review open but not in front says to click its tab', async () => {
+      await panelsRefusing({ flow: false, changeset: true }, { flow: false, changeset: false });
+      expect(await toastsAfter('codeVerdict.nextItem')).toEqual(['Verdict: click the review tab first.']);
+    });
+
+    it.each(IDS)('%s with a review open and in front but nothing to act on says there is no finding yet', async (id) => {
+      await panelsRefusing({ flow: true, changeset: false }, { flow: true, changeset: false });
+      const toasts = await toastsAfter(id);
+      expect(toasts).toEqual(['Verdict: there is no finding to act on yet.']);
+      expect(toasts.join(' ')).not.toContain('not implemented');
     });
   });
 });

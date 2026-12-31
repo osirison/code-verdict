@@ -673,3 +673,15 @@ describe('no sidebar screen writes an inline style attribute (issue #45, task 8.
     }
   });
 });
+
+describe('every icon-btn in the sidebar is a real button', () => {
+  it('is a <button> with an id, so none is styled as clickable yet does nothing', () => {
+    const html = renderSidebarHtml(state, 'n');
+    const tags = [...html.matchAll(/<(\w+)\b[^>]*class="[^"]*\bicon-btn\b[^"]*"[^>]*>/g)];
+    expect(tags.length).toBeGreaterThan(0);
+    for (const [tag, name] of tags) {
+      expect(name, tag).toBe('button');
+      expect(tag, tag).toMatch(/\sid="[^"]+"/);
+    }
+  });
+});

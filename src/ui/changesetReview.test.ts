@@ -622,15 +622,20 @@ describe('triage-only messages are refused off the triage screen (this.review ou
     // `codeVerdict.acceptItem` has no screen condition of its own — it is a
     // palette entry, reachable however the reviewer got here.
     const { ChangesetReviewPanel } = await import('./changesetReview.js');
+    const vscode = await import('vscode');
+    vi.mocked(vscode.window.showInformationMessage).mockClear();
     const dispatched = ChangesetReviewPanel.handleCommand('codeVerdict.acceptItem');
     await flush();
 
     expect(dispatched).toBe(true);
-    // Nothing is patched into the page. The command is still answered like a
-    // click (C68), so its stage and done go out; they carry no screen content.
+    // The palette is never silent: the reviewer is told, once.
+    expect(
+      vi.mocked(vscode.window.showInformationMessage).mock.calls.filter((c) => c[0] === 'Verdict: this works on the triage screen only.'),
+    ).toHaveLength(1);
+    // Nothing is patched into the page, and nothing is dispatched at all.
     const posted = panel.webview.postMessage.mock.calls.map((call) => (call[0] as { type: string }).type);
     expect(posted.filter((type) => type === 'verdict:regions')).toEqual([]);
-    expect(posted).toEqual(['verdict:stage', 'verdict:done']);
+    expect(posted).toEqual([]);
     expect(panel.state.htmlLog.length).toBe(htmlLogBefore);
 
     // A harmless, unguarded message forces a fresh render off live state: if
@@ -796,6 +801,37 @@ describe('budget-exhausted resume (feature) mirrored for changesets: the failure
   });
 });
 
+describe('linked items switched off on the changeset Run screen reach the run as removed numbers (review-context-controls)', () => {
+  async function runAfter(switchedOff: readonly string[]) {
+    world.crs = [
+      { ...changeRequest('7', 'Add per-tenant rate limiting'), description: 'Part-of: #11\nPart-of: #12' },
+      { ...changeRequest('8', 'Enforce the limit at the gateway'), description: 'Part-of: #21' },
+    ];
+    const runs = controllableRuns();
+    runs.trigger.mockReturnValue({ key: runKeyForChangeset(CHANGESET_ID), status: 'queued', lifecycle: 'queued' });
+    await openPanel(undefined as unknown as ChangesetDraft, runs as unknown as ReviewRunManager);
+    for (const itemId of switchedOff) await panel.state.messageHandler?.({ type: 'toggleAutoContextItem', itemId });
+    await panel.state.messageHandler?.({ type: 'run' });
+    await flush();
+    expect(runs.trigger).toHaveBeenCalled();
+    return (runs.trigger.mock.calls[0]?.[0] as { target: { members: Array<{ ref: { number: string }; context?: { linkedItems: Array<{ number: string }> }; removedLinkedItemNumbers?: string[] }> } }).target.members;
+  }
+
+  it('an item off on one member is recorded on that member only', async () => {
+    const members = await runAfter(['auto:acme/repo!7:linked:0:11']);
+    expect(members.find((member) => member.ref.number === '7')?.removedLinkedItemNumbers).toEqual(['11']);
+    expect(members.find((member) => member.ref.number === '7')?.context?.linkedItems.map((item) => item.number)).toEqual(['12']);
+    expect(members.find((member) => member.ref.number === '8')?.removedLinkedItemNumbers ?? []).toEqual([]);
+  });
+
+  it('every item off for a member, so it sends no context: its removed numbers are still recorded', async () => {
+    const members = await runAfter(['auto:acme/repo!8:title', 'auto:acme/repo!8:description', 'auto:acme/repo!8:linked:0:21']);
+    const eight = members.find((member) => member.ref.number === '8');
+    expect(eight?.context).toBeUndefined();
+    expect(eight?.removedLinkedItemNumbers).toEqual(['21']);
+  });
+});
+
 describe('changeset-panel-no-live-controls / changeset-missing-live-counts-line: the running changeset screen gets the same live surfaces the single-CR flow has', () => {
   it('shows pause/cancel controls for a running changeset review, not only while it is still queued', async () => {
     const runs = controllableRuns();
@@ -886,7 +922,23 @@ describe('click feedback on the changeset review (C68)', () => {
     return runs;
   }
 
-  it.each(['run', 'rerun', 'retryRun', 'reanchor'])(
+  it('reanchor from a page painted before an update starts no run and just repaints', async () => {
+    const runs = runsThatStart();
+    const opened = await openPanel(undefined as unknown as ChangesetDraft, runs as unknown as ReviewRunManager);
+    runs.trigger.mockClear();
+    opened.podStore.upsert.mockClear();
+    const log = record();
+
+    await send({ type: 'reanchor', clickId: 'c9' });
+
+    expect(runs.trigger).not.toHaveBeenCalled();
+    expect(opened.podStore.upsert).not.toHaveBeenCalled();
+    expect(panel.webview.html).not.toContain('data-flow-screen="running"');
+    expect(log.events).not.toContain('stage:Preparing the review…');
+    expect(log.events.at(-1)).toBe('done');
+  });
+
+  it.each(['run', 'rerun', 'retryRun'])(
     '%s: the stage is posted before the held reply lands, and done only once the Running screen shows',
     async (type) => {
       const runs = runsThatStart();
