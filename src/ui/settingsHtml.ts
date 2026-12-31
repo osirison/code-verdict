@@ -425,7 +425,7 @@ function agentsRegion(state: SettingsViewState): string {
 
 function contextRegion(state: SettingsViewState): string {
   return youOnly(state, `<section class="section"><div class="label">Context</div>
-      <p class="subnote">Choose the starting sources for new reviews. Auto-derived context is intent; attachments and diffs are reviewable evidence. The three limits below do not change what a review sends today: the title and description are sent whole, and linked item text is not sent.</p>
+      <p class="subnote">Choose the starting sources for new reviews. Auto-derived context is intent; attachments and diffs are reviewable evidence. The three limits below do not change what a review sends today: the description goes whole unless the whole request is too large, and linked item text is not sent when the review starts (the agent can look an item up itself, unless you removed it on the Run screen).</p>
       <div class="context-setting" data-setting-row="context.sectionBudget">
         <label class="notification-copy" for="context-section-budget"><span class="notification-name">Per-section budget</span><span class="hint">Does nothing today: a review does not apply this limit.</span></label>
         <input class="input number-input" id="context-section-budget" data-context-budget="sectionBudget" type="number" min="1" step="1" value="${state.context.sectionBudget}">
@@ -435,7 +435,7 @@ function contextRegion(state: SettingsViewState): string {
         <input class="input number-input" id="context-total-budget" data-context-budget="totalBudget" type="number" min="1" step="1" value="${state.context.totalBudget}">
       </div>
       <div class="context-setting" data-setting-row="context.maxLinkedItems">
-        <label class="notification-copy" for="context-max-linked-items"><span class="notification-name">Linked item limit</span><span class="hint">Does nothing today: a review never sends linked item text.</span></label>
+        <label class="notification-copy" for="context-max-linked-items"><span class="notification-name">Linked item limit</span><span class="hint">Does nothing today: there is no count of linked items for it to limit.</span></label>
         <input class="input number-input" id="context-max-linked-items" data-context-budget="maxLinkedItems" type="number" min="1" step="1" value="${state.context.maxLinkedItems}">
       </div>
       <div class="context-toggles">

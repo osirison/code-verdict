@@ -119,6 +119,16 @@ describe('settings fidelity (spec §11)', () => {
     expect(html).toContain('Number.isInteger(value) && value > 0');
   });
 
+  it('says the three limits do nothing without claiming the description is always whole or linked items can never be read', () => {
+    const html = renderSettingsHtml(state, 'nonce123');
+    expect(html).toContain('do not change what a review sends today');
+    expect(html).toContain('the description goes whole unless the whole request is too large');
+    expect(html).toContain('the agent can look an item up itself, unless you removed it on the Run screen');
+    expect(html).toContain('there is no count of linked items for it to limit');
+    expect(html).not.toContain('the title and description are sent whole');
+    expect(html).not.toContain('a review never sends linked item text');
+  });
+
   it('renders every harness setting this change exposes, and only those', () => {
     const html = renderSettingsHtml(state, 'nonce123');
     expect(html).toContain('data-harness-number="maxElapsedSecondsPerAttempt" type="number" min="1" step="1" value="1800"');

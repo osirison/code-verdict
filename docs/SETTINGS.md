@@ -152,11 +152,15 @@ These control the auto-derived context — the change request's title, descripti
 items. All six are read when a review screen opens. A toggle that is not true or false falls back to
 its default.
 
-**The three limits below do nothing today.** A review does not apply them: it sends the title and
-description whole (they are only shortened when they would not fit the model's input limit or the
-per-turn request limit, and the Run screen then shows "agent saw a shortened copy"), and it never
-sends linked work item text up front. They are kept so existing settings files stay valid, and they
-are not part of any profile.
+**The three limits below do nothing today.** A review does not apply them, so they do not change
+what is sent. The description goes whole unless the whole request is too large. It is shortened
+in these cases, none tied to these settings: the provider could not return the details in full; the
+details with commits and discussion are over the tool result size limit, which replaces them with a
+short summary; or the opening prompt would not fit the model's input limit or the per-turn request
+limit. In each case the screen that shows the review's findings says "agent saw a shortened copy".
+Linked work item text is not sent when the review starts; the agent can look an item up itself,
+unless you removed it on the Run screen. The limits are kept so existing settings files stay valid,
+and they are not part of any profile.
 
 ### `codeVerdict.context.sectionBudget`
 
@@ -174,8 +178,9 @@ Does nothing today. Once meant the most characters of auto-derived context in to
 
 Default: `5`
 
-Does nothing today. Once meant the most linked work items pulled in as context; a review never sends
-their text.
+Does nothing today. Once meant the most linked work items pulled in as context; there is no count of
+items for it to limit. Linked item text is not sent when the review starts, but the agent can look an
+item up itself, unless you removed it on the Run screen.
 
 ### `codeVerdict.context.includeTitle`
 
@@ -203,7 +208,8 @@ Shows the estimated context-window usage of the selected model before you press 
 the review sends when it starts: the instructions and tool framing, the title and description you
 left switched on, and your attachments. It does not count the diffs (the review reads those
 afterwards, a page at a time) and it cannot see what is fetched only once the review starts (commits,
-discussion, repository policy files). Hiding it changes nothing about what is sent. Open review
+discussion, repository policy files). It also does not count the list of every changed file in the
+opening prompt, so it under-counts a change with many files. Hiding it changes nothing about what is sent. Open review
 screens react to this immediately.
 
 ---

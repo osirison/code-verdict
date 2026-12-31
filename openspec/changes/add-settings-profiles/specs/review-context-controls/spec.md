@@ -2,7 +2,7 @@
 
 ### Requirement: Context size is shown before the run
 
-The system SHALL show an indication of how much of the selected model's input capacity the review's opening prompt will use, updating as items are added and removed, and SHALL warn as the capacity is approached. The opening prompt is what the review sends when it starts: the framing and instructions, the change request title and description the reviewer left switched on, and the attachments. It SHALL be measured with the same builder and renderer the run uses. It SHALL NOT include the diffs, which the review reads afterwards through tools, and SHALL NOT include linked work item text, which a review does not send. Data the review only fetches once it starts (commits, discussion, repository policy files) is not counted. The indicator SHALL be suppressible by setting.
+The system SHALL show an indication of how much of the selected model's input capacity the review's opening prompt will use, updating as items are added and removed, and SHALL warn as the capacity is approached. The opening prompt is what the review sends when it starts: the framing and instructions, the change request title and description the reviewer left switched on, and the attachments. It SHALL be measured with the same builder and renderer the run uses. It SHALL NOT include the diffs, which the review reads afterwards through tools, and SHALL NOT include linked work item text, which a review does not send when it starts (the agent can still look an item up itself, unless the reviewer removed it on the Run screen). Data the review only fetches once it starts (commits, discussion, repository policy files) is not counted, and neither is the list of every changed file that the opening prompt carries, so the figure under-counts a change with many files. The indicator SHALL be suppressible by setting.
 
 #### Scenario: Usage indicator
 
@@ -12,7 +12,7 @@ The system SHALL show an indication of how much of the selected model's input ca
 #### Scenario: Large diff, short description
 
 - **WHEN** a change request has a very large diff and a short description
-- **THEN** the indicator reflects the short opening prompt, not the size of the diff
+- **THEN** the indicator does not count the diff text
 
 #### Scenario: A switched-off description
 
@@ -43,7 +43,7 @@ The system SHALL show an indication of how much of the selected model's input ca
 
 ### Requirement: Budgets and auto-context sources are configurable
 
-Each auto-derived source SHALL have a persistent default for whether it is included. The settings `codeVerdict.context.sectionBudget`, `codeVerdict.context.totalBudget` and `codeVerdict.context.maxLinkedItems` SHALL remain accepted so existing settings files stay valid, and SHALL NOT change what a review sends: a review sends the title and description whole and never sends linked work item text. The Settings screen and the setting descriptions SHALL say so. A value that is missing or unusable SHALL fall back to the documented default rather than blocking the run.
+Each auto-derived source SHALL have a persistent default for whether it is included. The settings `codeVerdict.context.sectionBudget`, `codeVerdict.context.totalBudget` and `codeVerdict.context.maxLinkedItems` SHALL remain accepted so existing settings files stay valid, and SHALL NOT change what a review sends: the description goes whole unless the whole request is too large, and linked work item text is not sent when the review starts (the agent can still look an item up itself, unless the reviewer removed it on the Run screen). The description is shortened only when the provider could not return the details in full, when the details with commits and discussion are over the tool result size limit (which replaces them with a short summary), or when the opening prompt would not fit the model's input limit or the per-turn request limit; none of these is tied to the three settings. The Settings screen and the setting descriptions SHALL say so. A value that is missing or unusable SHALL fall back to the documented default rather than blocking the run.
 
 #### Scenario: Raising a budget
 

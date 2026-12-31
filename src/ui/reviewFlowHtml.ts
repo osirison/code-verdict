@@ -1915,7 +1915,7 @@ function reviewContextPanel(s: FlowViewState): string {
     ${
       view.open
         ? `<div class="ctx-body">
-      <div class="ctx-note">The title and description are sent to the agent when the review starts, as intent, not as evidence — a finding still has to point at a line the diff changed. Linked items are shown here for you; their text is not sent.</div>
+      <div class="ctx-note">The title and description are sent to the agent when the review starts, as intent, not as evidence — a finding still has to point at a line the diff changed. Linked items are shown here for you; their text is not sent when the review starts, but the agent can look an item up itself unless you removed it here.</div>
       ${view.truncated ? '<div class="ctx-cut">The run cut the description it sent: some of the text below did not reach the agent. Judge what it missed against the whole of it.</div>' : ''}
       ${view.entries.map(block).join('')}
     </div>`

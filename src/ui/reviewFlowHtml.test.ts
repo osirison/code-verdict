@@ -720,11 +720,13 @@ describe('the context the agent was given, on the screen where the human decides
     expect(html).not.toContain('The agent was given this reference');
   });
 
-  it('says linked items are shown for the reviewer and their text is not sent', () => {
+  it('says linked items are shown for the reviewer, their text is not sent at the start, and the agent can still look one up', () => {
     const html = render({});
 
     expect(html).toContain('The title and description are sent to the agent when the review starts');
-    expect(html).toContain('Linked items are shown here for you; their text is not sent.');
+    expect(html).toContain('their text is not sent when the review starts, but the agent can look an item up itself unless you removed it here.');
+    // The old claim was too strong: the agent can fetch an item it was not given.
+    expect(html).not.toContain('their text is not sent.');
     expect(html).not.toContain('Handed to the agent');
   });
 
