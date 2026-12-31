@@ -724,7 +724,9 @@ describe('the context the agent was given, on the screen where the human decides
     const html = render({});
 
     expect(html).toContain('The title and description are sent to the agent when the review starts');
-    expect(html).toContain('their text is not sent when the review starts, but the agent can look an item up itself unless you removed it here.');
+    expect(html).toContain('their text is not sent when the review starts, but the agent can look an item up itself unless you removed it on the Run screen.');
+    // Items are removed on the Run screen; this note sits on the findings screen.
+    expect(html).not.toContain('unless you removed it here');
     // The old claim was too strong: the agent can fetch an item it was not given.
     expect(html).not.toContain('their text is not sent.');
     expect(html).not.toContain('Handed to the agent');
