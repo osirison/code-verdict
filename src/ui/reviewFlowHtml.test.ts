@@ -748,6 +748,13 @@ describe('the context the agent was given, on the screen where the human decides
     expect(render({})).not.toContain('agent saw a shortened copy');
   });
 
+  it('treats a stored sent-record that is not an array as no hint instead of throwing', () => {
+    // A hand-edited or damaged saved review can hold anything here.
+    for (const damaged of ['text', 7, {}, { some: true }, null]) {
+      expect(runCutTheDescription(damaged as never)).toBe(false);
+    }
+  });
+
   it('names the linked item in the platform own noun', () => {
     const html = render({}, {
       vocabulary: { ...GITLAB_VOCABULARY, workItemNoun: 'ticket', workItemNounPlural: 'tickets' },

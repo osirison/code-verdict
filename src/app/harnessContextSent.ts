@@ -23,7 +23,8 @@ export interface ContextSentMember {
 
 /** The Run screen's hint: did the run cut any member's description? `undefined` (a run saved before the record, or one that never fitted a bootstrap) is "no hint", never a guess. */
 export function runCutTheDescription(sent: readonly ContextSentMember[] | undefined): boolean {
-  return sent?.some((member) => member.descriptionCut) ?? false;
+  // The record is read back from storage unvalidated: anything but an array is "no hint".
+  return Array.isArray(sent) && sent.some((member) => member?.descriptionCut === true);
 }
 
 /**
