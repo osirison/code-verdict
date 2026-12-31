@@ -2657,6 +2657,10 @@ describe('C135 markup', () => {
     expect(doc.getElementById('gen-summary')?.getAttribute('aria-describedby')).toBe('bar-left');
     expect(doc.querySelector('[data-mode="split"]')!.getAttribute('aria-pressed')).toBe('true');
   });
+  it('the summary box is named by the heading above it (F10)', () => {
+    const doc = new JSDOM(`<body>${renderReviewFlowBody({ ...state, screen: 'summary' }, 'A')}</body>`).window.document;
+    expect(doc.querySelector('label[for="summary-text"]')?.textContent).toBe('Summary comment · editable');
+  });
   it('names the platform when a submit fails (F14)', () => {
     const html = renderReviewFlowBody({ ...state, screen: 'summary', submitError: 'boom' }, 'A');
     expect(html).toContain('Could not submit to GitLab');

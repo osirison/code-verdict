@@ -346,6 +346,7 @@ ${WIDTH_CSS}
 .thread-title { display: block; overflow: hidden; color: var(--fg-hi); font: 500 11.5px/1.3 var(--font-ui); text-overflow: ellipsis; white-space: nowrap; }
 .thread-meta { display: block; margin-top: 2px; overflow: hidden; color: var(--fg-dimmer); font: 9.5px/1.3 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
 .thread-row.selected .thread-meta { color: var(--fg-dim); }
+.pod-row-wrap:hover .pod-meta, .review:hover .review-meta, .issue:hover .issue-label, .finding.decided:hover .finding-title, .finding:hover .finding-verdict:not(.accepted):not(.rejected), .thread-row:hover .thread-meta { color: var(--fg2); } /* hovered-row text */
 /* Codicon chrome sits on the mono baseline the prototype uses for nav glyphs. */
 .nav-glyph .codicon { font-size: 14px; vertical-align: -2px; }
 .icon-btn .codicon { font-size: 14px; }

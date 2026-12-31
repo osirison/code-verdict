@@ -12,8 +12,8 @@
  *     --brand-fg keeps #fc6d26 for orange used as text
  *   --accent-h #1a86e0 -> #006cbd, --ok-strong-h #2ea043 -> #1e7a31 (hover
  *     states now darken, because white must stay readable on them)
- *   --agent #a371f7 -> #b085f8, --sev-blocker #f85149 -> #ff6a63,
- *     --sev-minor #4a9eff -> #66adff (on their tints)
+ *   --agent #a371f7 -> #b085f8, --sev-blocker #f85149 -> #ff6a63
+ *     (on their tints)
  * .pill and .sev-nit use --fg-dim: the nit tint is too light for the dimmer greys.
  *
  * Product decision (overriding the README's theme-variable rule): the POC
@@ -70,7 +70,7 @@ export const VERDICT_TOKENS_CSS = `
   --sev-blocker-b: #f8514966;
   --sev-major: #d29922;
   --sev-major-t: #d2992222;
-  --sev-minor: #66adff;
+  --sev-minor: #4a9eff;
   --sev-minor-t: #4a9eff22;
   --nit-t: #8b8b8b22;
   --ok: #3fb950;
@@ -153,12 +153,12 @@ body {
   color: var(--fg-dim); font-size: 11.5px;
 }
 .app-back {
-  display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 4px 2px;
+  display: inline-flex; flex: none; align-items: center; gap: 6px; border: 0; padding: 4px 2px; white-space: nowrap;
   background: none; color: var(--link); font: 500 11.5px/1 var(--font-ui); cursor: pointer;
 }
 .app-back:hover { color: var(--fg-hi); }
 .app-crumb-separator { color: var(--fg-dimmer); }
-.app-crumb-current { color: var(--fg2); }
+.app-crumb-current { min-width: 0; overflow: hidden; color: var(--fg2); text-overflow: ellipsis; white-space: nowrap; }
 .app-content { min-height: calc(100vh - 38px); }
 a { color: var(--link); text-decoration: none; }
 /* A word that opens its page on the site (C70): the one link look for every item. */
@@ -201,6 +201,9 @@ button:active, a:active, [role=button]:active { filter: brightness(.9); }
   .app-stage.is-active .app-stage-bar::after { width: 100%; opacity: .6; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+/* Narrow screens let any text break (overflow-wrap: anywhere), which also lets a flex row squeeze
+   a short label to one letter a line. These keep their longest word whole. */
+.btn, .tool, .kbd, .sev, .pill, .agent-badge { overflow-wrap: break-word; }
 /* A keyboard focus line on every control, boxes included (several boxes set outline: none). */
 :focus-visible { outline: 1px solid var(--accent) !important; outline-offset: 1px; }
 
@@ -690,19 +693,6 @@ export const REGIONS_SCRIPT = `
 })();
 `;
 
-/**
- * The shell document is size-budgeted (appShell.test.ts), and the screens'
- * rationale comments live inside their CSS and script strings. They are for
- * the reader of the source, not of the page, so the page never carries them:
- * block comments in CSS, and whole-line `//` comments in scripts.
- */
-function dropCssComments(css: string): string {
-  return css.replace(/\/\*[\s\S]*?\*\//g, '');
-}
-function dropScriptComments(script: string): string {
-  return script.split('\n').filter((line) => !line.trimStart().startsWith('//')).join('\n');
-}
-
 export function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -1058,8 +1048,8 @@ export function renderPage(opts: {
   const bootstrap = opts.script || opts.breadcrumb || opts.regions || !opts.embedded
     ? `window.verdictVscode=acquireVsCodeApi();${opts.embedded ? '' : CLICK_SCRIPT + WEB_LINK_SCRIPT}${backScript}${opts.script ?? ''}${keysScript}${regionsScript}`
     : `${keysScript}${regionsScript}`;
-  const script = bootstrap ? `<script nonce="${opts.nonce}">${dropScriptComments(bootstrap)}</script>` : '';
-  const css = dropCssComments(opts.routeClass ? scopeRouteCss(opts.routeClass, opts.css) : opts.css);
+  const script = bootstrap ? `<script nonce="${opts.nonce}">${bootstrap}</script>` : '';
+  const css = opts.routeClass ? scopeRouteCss(opts.routeClass, opts.css) : opts.css;
   const codicons = opts.codicons;
   const styleSrc = codicons ? `'nonce-${opts.nonce}' ${codicons.cspSource}` : `'nonce-${opts.nonce}'`;
   const fontSrc = codicons ? ` font-src ${codicons.cspSource};` : '';
@@ -1071,7 +1061,7 @@ export function renderPage(opts: {
 <head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${styleSrc}; script-src 'nonce-${opts.nonce}';${fontSrc}">${codiconLink}
-<style nonce="${opts.nonce}">${dropCssComments(VERDICT_TOKENS_CSS + VERDICT_BASE_CSS + (opts.embedded ? '' : KEYS_CSS))}${css}</style>
+<style nonce="${opts.nonce}">${VERDICT_TOKENS_CSS}${VERDICT_BASE_CSS}${opts.embedded ? '' : KEYS_CSS}${css}</style>
 <title>${escapeHtml(opts.title)}</title>
 </head>
 <body>

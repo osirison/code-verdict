@@ -572,7 +572,7 @@ h1 { font-size: 19px; font-weight: 600; color: var(--fg-max); }
 .picker-stack { display: flex; flex-direction: column; gap: 10px; }
 .picker-label { font-size: 11px; color: var(--fg-dim); margin-bottom: 5px; }
 .notice { display: flex; align-items: flex-start; gap: 8px; border: 1px solid var(--line2); border-left: 2px solid var(--agent); border-radius: 4px; background: var(--bg2); padding: 8px 11px; font-size: 11.5px; color: var(--fg-dim); }
-.notice .dismiss { margin-left: auto; color: var(--fg-dimmer); cursor: pointer; background: none; border: none; font-family: var(--font-ui); font-size: 11.5px; }
+.notice .dismiss { flex: none; margin-left: auto; color: var(--fg-dimmer); cursor: pointer; background: none; border: none; font-family: var(--font-ui); font-size: 11.5px; }
 
 .crit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .crit-label { font-size: 11px; color: var(--fg-dim); margin-bottom: 6px; }
@@ -818,7 +818,7 @@ ${ITEM_SEV_CSS}
 .sum-card-head { display: flex; justify-content: space-between; padding: 9px 14px; background: var(--bg2); border-bottom: 1px solid var(--line); font-size: 11px; color: var(--fg-dim); }
 textarea.summary { width: 100%; min-height: 96px; border: none; background: var(--card); color: var(--fg); font-size: 12.5px; line-height: 1.7; padding: 12px 14px; resize: vertical; outline: none; font-family: var(--font-ui); }
 .comment-row { display: grid; grid-template-columns: 20px 148px minmax(0,1fr) 90px; gap: 10px; padding: 9px 14px; border-bottom: 1px solid var(--row); font-size: 12px; align-items: center; }
-.comment-loc { font-family: var(--font-mono); font-size: 10.5px; color: var(--fg-dim); }
+.comment-loc { min-width: 0; font-family: var(--font-mono); font-size: 10.5px; color: var(--fg-dim); overflow-wrap: anywhere; }
 .comment-title { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sugg-mark { color: var(--agent); font-family: var(--font-mono); font-size: 10.5px; text-align: right; }
 .rejected-row { color: var(--fg-dimmer); font-size: 12px; padding: 7px 14px; border-bottom: 1px solid var(--row); }
@@ -856,6 +856,11 @@ textarea.summary { width: 100%; min-height: 96px; border: none; background: var(
   .mode { margin-left: 0; }
   .tallies { flex-wrap: wrap; }
   .stale, .changeset-scope { flex-wrap: wrap; padding: 9px 14px; }
+  .stale .grow { flex: 1 1 100%; }
+  .agent-row { flex-wrap: wrap; row-gap: 4px; }
+  .qrow { flex-wrap: wrap; }
+  .ask-row .input { min-width: 0; }
+  .ask-row .kbd { flex: none; white-space: nowrap; }
   .changeset-scope a { margin-left: 0; }
   .ctx-head { flex-wrap: wrap; padding: 9px 14px; }
   .ctx-chip { margin-left: 0; }
@@ -2289,8 +2294,8 @@ function renderSummary(s: FlowViewState): string {
       <div class="tally tally-skip"><b>${s.counts.skipped}</b>skipped</div>
     </div>
     <div class="card">
-      <div class="sum-card-head"><span>Summary comment · editable</span><a href="#" id="regenerate">Regenerate</a></div>
-      <textarea class="summary" id="summary-text" aria-label="Summary comment">${e(s.summaryText)}</textarea>
+      <div class="sum-card-head"><label for="summary-text">Summary comment · editable</label><a href="#" id="regenerate">Regenerate</a></div>
+      <textarea class="summary" id="summary-text">${e(s.summaryText)}</textarea>
     </div>
     ${s.changeset ? `<div class="cs-note">⧉ Posted to all ${s.changeset.memberCount} ${e(s.vocabulary.changeRequestNounPlural)} in this changeset, each comment landing in the repo it belongs to, cross-linked to ${s.changeset.linkedIssue ? renderWebLink(s.changeset.linkedIssue, s.changeset.linkedIssueUrl, s.vocabulary.platformName) : e(s.changeset.name)}.</div>` : ''}
     <div class="card">

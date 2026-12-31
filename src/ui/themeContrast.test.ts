@@ -3,8 +3,12 @@
  * dark token set, computed from the tokens themselves. Tints are composited over
  * the surface they sit on. Disabled controls are exempt.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { VERDICT_TOKENS_CSS } from './theme';
+
+const SIDEBAR_CSS = readFileSync(join(__dirname, 'sidebarHtml.ts'), 'utf8');
 
 const dark = VERDICT_TOKENS_CSS.slice(0, VERDICT_TOKENS_CSS.indexOf('[data-verdict-theme="light"]'));
 const token = (name: string): string => {
@@ -63,6 +67,19 @@ describe('dark palette contrast (Q1)', () => {
     for (const t of ['fg-hi', 'fg', 'fg2', 'fg-dim', 'link']) {
       expect(ratio(rgb(token(t)), rgb(token('sel'))), t).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  it('the "waiting on you" badge on a hovered posted-review row is at least 4.5:1', () => {
+    expect(ratio(rgb(token('sev-minor')), over(token('sev-minor-t'), rgb(token('bg3'))))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('faint sidebar text gets a token that reaches 4.5:1 on a hovered row', () => {
+    const rule = /([^{}]*:hover [^{}]*)\{ color: var\(--([\w-]+)\); \} \/\* hovered-row text \*\//.exec(SIDEBAR_CSS);
+    if (!rule) throw new Error('no hovered-row text rule');
+    for (const part of ['.pod-meta', '.review-meta', '.issue-label', '.finding-title', '.finding-verdict', '.thread-meta']) {
+      expect(rule[1], part).toContain(part);
+    }
+    expect(ratio(rgb(token(rule[2] as string)), rgb(token('hover')))).toBeGreaterThanOrEqual(4.5);
   });
 
   it('accent text on its tint and on the selected-row tint is at least 4.5:1', () => {
