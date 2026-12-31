@@ -327,8 +327,13 @@ describe('the first-paint size bound (task 8.7)', () => {
    * only the All settings section instead of the whole body from load, which costs about 700 more
    * characters of script. 143,597 measured, plus the same 7,100 margin the previous limit had over
    * its measured size, so the limit is a measure plus a margin, not a round number left standing.
+   *
+   * Set to 160,900 by the narrow-panel and keyboard work (C135): 157,780 measured, about 14,200
+   * more. The growth is the narrow-width CSS of all seven routes, and the scripts for focus kept
+   * after a patch, filters kept after a patch, Escape and outside clicks on menus, Enter and Space
+   * on rows, and the setup form's held text, with their comments. The margin is 2%.
    */
-  const BUDGET_CHARS = 150_700;
+  const BUDGET_CHARS = 160_900;
 
   it(`the shell document stays under ${BUDGET_CHARS} characters`, () => {
     const doc = renderShellDocument({
