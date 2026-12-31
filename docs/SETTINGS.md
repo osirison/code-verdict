@@ -209,8 +209,8 @@ the review sends when it starts: the instructions and tool framing, the title an
 left switched on, and your attachments. It does not count the diffs (the review reads those
 afterwards, a page at a time) and it cannot see what is fetched only once the review starts (commits,
 discussion, repository policy files). It also does not count the list of every changed file in the
-opening prompt, so it under-counts a change with many files. Hiding it changes nothing about what is sent. Open review
-screens react to this immediately.
+opening prompt, so it under-counts a change with many files. Hiding it changes nothing about what is
+sent. Open review screens react to this immediately.
 
 ---
 

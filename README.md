@@ -35,9 +35,10 @@ The settings `codeVerdict.context.sectionBudget`, `codeVerdict.context.totalBudg
 `codeVerdict.context.maxLinkedItems` do nothing today: a review does not apply them, so they do not
 change what is sent. The description goes whole unless the whole request is too large; then the
 review's results say "agent saw a shortened copy". Linked work item text is not sent when the review
-starts; the agent can look an item up itself, unless you removed it on the Run screen. New reviews include the title, description, and linked work
-items by default; use `codeVerdict.context.includeTitle`, `codeVerdict.context.includeDescription`,
-and `codeVerdict.context.includeLinkedItems` to change those starting choices.
+starts; the agent can look an item up itself, unless you removed it on the Run screen. New reviews
+include the title, description, and linked work items by default; use
+`codeVerdict.context.includeTitle`, `codeVerdict.context.includeDescription`, and
+`codeVerdict.context.includeLinkedItems` to change those starting choices.
 `codeVerdict.contextUsage.enabled` controls the usage indicator and defaults to `true`; hiding it
 changes nothing about what is sent. The indicator counts what a review sends when it starts (the
 instructions, the title and description you left on, and your attachments), not the diffs the
