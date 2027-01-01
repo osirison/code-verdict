@@ -179,7 +179,7 @@ export const OMITTED_TITLE_TEXT = '(title left out by the reviewer)';
  * saw. The removed field is not listed under `unavailableSections`: that list
  * means "the provider could not populate this", which would be false here.
  */
-function withoutSwitchedOffFields(detail: NormalizedDetail, member: DispatcherMember): NormalizedDetail {
+export function withoutSwitchedOffFields(detail: NormalizedDetail, member: Pick<DispatcherMember, 'titleIncluded' | 'descriptionIncluded'>): NormalizedDetail {
   if (member.titleIncluded && member.descriptionIncluded) return detail;
   const filtered: NormalizedDetail = { ...detail };
   if (!member.descriptionIncluded) delete filtered.body;

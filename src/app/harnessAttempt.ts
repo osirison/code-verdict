@@ -216,6 +216,8 @@ import {
   type BootstrapToolSchema,
 } from '../domain/harnessBootstrap';
 import { bootstrapShrinkAttempts, fitBootstrapToModel } from './harnessBootstrapBudget';
+import { contextDeclarationFor } from './harnessContextDeclaration';
+import { contextSentFrom, type ContextSentMember } from './harnessContextSent';
 import type { Limitation, Plan, RunPhase } from '../domain/harnessActivity';
 import type { BudgetConsumption, FileInspectionState, MemberCoverage, RiskLevel, UnresolvedWork } from '../domain/harnessCoverage';
 import { effortPrompt } from '../domain/effort';
@@ -730,6 +732,14 @@ export interface HarnessAttemptResult {
    * (`finalizeBootstrapFailure`) — there is no evaluation to report, not an empty one.
    */
   readonly completionEvaluation?: CompletionEvaluation;
+  /**
+   * What the run did to each member's description on the way to the model — whole or capped or
+   * summarized (`harnessContextSent.ts`). Present once the bootstrap envelope was fitted; absent
+   * when the attempt ended before that. A plain record for the Run screen's hint: not a
+   * limitation, not part of the activity log, never rendered into a prompt, and read by neither
+   * the completeness classification nor the resume check.
+   */
+  readonly contextSent?: readonly ContextSentMember[];
 }
 
 export interface HarnessAttempt {
@@ -1160,6 +1170,10 @@ export function createHarnessAttempt(options: HarnessAttemptOptions): HarnessAtt
   let currentPhase: RunPhase = 'bootstrap';
   /** The fitted bootstrap envelope (`runBootstrap`'s own `fit.envelope`) — assigned once `fitBootstrapToModel` confirms it fits the model's token limit, and reassigned once more if `runBootstrap`'s own per-turn byte-cap retry has to shrink it further (see that function's doc comment) — always before the first turn, and handed to `options.modelSeam.askModel` on every `planning`/`investigating`/`verifying` call `runPhaseLoop` makes. See `HarnessModelSeam.envelope`'s own doc comment. */
   let fittedEnvelope: BootstrapEnvelope | undefined;
+  /** Each member's description as the dispatcher handed it to bootstrap (a switched-off one is already gone), so the result can say whether the model got it whole — see `harnessContextSent.ts`. */
+  const bootstrapDescriptions = new Map<string, string | undefined>();
+  /** Members whose details could not be fetched for bootstrap although their description was switched on — the model got no description for them. */
+  const bootstrapDetailsUnfetched = new Set<string>();
   /** Seeded from the prior attempt's checkpoint on a resume — a fresh attempt still creates its own on the first planning turn, same as always. */
   let plan: Plan | undefined = resumeSeed?.payload.plan;
   /** See `HarnessAttemptOutcome.conclusion` — set once, by a granted `completionRequest`. */
@@ -3483,20 +3497,7 @@ export function createHarnessAttempt(options: HarnessAttemptOptions): HarnessAtt
   // ---- Bootstrap/inventory ----------------------------------------------------------
 
   function buildContextDeclaration(): string {
-    return options.members
-      .map((member) => {
-        const context = snapshotMember(member.memberId).context;
-        const bits = context.autoContextEnabled
-          ? [
-              `title ${context.titleIncluded ? 'included' : 'excluded'}`,
-              `description ${context.descriptionIncluded ? 'included' : 'excluded'}`,
-              `${context.linkedItemIdsIncluded.length} linked item(s)`,
-            ]
-          : ['no auto-context'];
-        bits.push(`${context.attachments.length} attachment(s)`);
-        return `${member.memberId}: ${bits.join(', ')}`;
-      })
-      .join(' | ');
+    return contextDeclarationFor(options.members.map((member) => ({ memberId: member.memberId, context: snapshotMember(member.memberId).context })));
   }
 
   /** One root-policy identity-plus-text per member (task 15.1 fix — see the file header). */
@@ -3620,8 +3621,10 @@ export function createHarnessAttempt(options: HarnessAttemptOptions): HarnessAtt
     } else {
       detail = { title: '(unavailable)', labels: [], commits: [], discussion: [], checkSummaries: [], relationships: [], unavailableSections: ALL_DETAIL_SECTIONS };
       extraLimitations.push({ code: 'bootstrapDetailUnavailable', message: `Change-request details for member ${member.memberId} could not be fetched for bootstrap.` });
+      if (snap.context.descriptionIncluded) bootstrapDetailsUnfetched.add(member.memberId);
     }
     const digest = sha256Hex(canonicalStringify(detail));
+    bootstrapDescriptions.set(member.memberId, detail.body);
     const section = buildBootstrapSection({
       kind: 'changeRequestDetails',
       sectionId: `crd:${member.memberId}`,
@@ -4036,6 +4039,7 @@ export function createHarnessAttempt(options: HarnessAttemptOptions): HarnessAtt
       toolCallsUsed: consumption.toolCallsUsed,
       contradicted: latestContradicted,
       completionEvaluation: evaluation,
+      ...(fittedEnvelope ? { contextSent: contextSentFrom(fittedEnvelope, bootstrapDescriptions, bootstrapDetailsUnfetched) } : {}),
     };
   }
 

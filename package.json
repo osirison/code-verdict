@@ -162,21 +162,21 @@
           "minimum": 1,
           "default": 4000,
           "scope": "window",
-          "description": "Maximum characters sent from any single auto-derived context section. Missing or unusable values fall back to 4,000 characters."
+          "description": "Does nothing today: a review does not apply this limit, so it does not change what is sent. The description goes whole unless the whole request is too large; then the review says the agent saw a shortened copy. Kept so existing settings files stay valid."
         },
         "codeVerdict.context.totalBudget": {
           "type": "integer",
           "minimum": 1,
           "default": 12000,
           "scope": "window",
-          "description": "Maximum total characters sent as auto-derived context. Attachments and diffs use separate limits. Missing or unusable values fall back to 12,000 characters."
+          "description": "Does nothing today: a review does not apply this limit, so it does not change what is sent. The description goes whole unless the whole request is too large; then the review says the agent saw a shortened copy. Kept so existing settings files stay valid."
         },
         "codeVerdict.context.maxLinkedItems": {
           "type": "integer",
           "minimum": 1,
           "default": 5,
           "scope": "window",
-          "description": "Maximum linked work items sent as auto-derived context. Missing or unusable values fall back to 5 items."
+          "description": "Does nothing today: there is no count of linked items for it to limit. Linked item text is not sent when the review starts, but the agent can look an item up itself unless you removed it on the Run screen. Kept so existing settings files stay valid."
         },
         "codeVerdict.context.includeTitle": {
           "type": "boolean",
@@ -200,7 +200,7 @@
           "type": "boolean",
           "default": true,
           "scope": "window",
-          "description": "Show the selected model's estimated context-window usage before a review. Context and attachment budgets still apply when this indicator is hidden."
+          "description": "Show the selected model's estimated context-window usage before a review: what the review sends when it starts (instructions, title, description, attachments). Hiding the indicator changes nothing about what is sent."
         },
         "codeVerdict.profile": {
           "type": "string",

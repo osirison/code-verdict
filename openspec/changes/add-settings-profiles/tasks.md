@@ -40,6 +40,6 @@
 
 ## 7. Later changes (not in this one)
 
-- [ ] 7.1 Wire the three context budget settings (`context.sectionBudget`, `context.totalBudget`, `context.maxLinkedItems`) into the review, then into profiles.
+- [x] 7.1 Wire the three context budget settings (`context.sectionBudget`, `context.totalBudget`, `context.maxLinkedItems`) into the review, then into profiles. **Closed as decided (C74): they stay out of the run.** They stay as settings that do nothing, and the screens and docs say so; the size meter and the "shortened copy" hint now show what the run really sends and did. See `specs/review-context-controls/spec.md`.
 - [ ] 7.2 Per-ticket settings, as extra layers above the repository layers (`resolveAttemptSettings` already accepts them).
 - [ ] 7.3 Run `openspec validate add-settings-profiles` (not run when this change was written).
