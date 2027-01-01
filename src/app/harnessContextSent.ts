@@ -21,10 +21,19 @@ export interface ContextSentMember {
   readonly descriptionCut: boolean;
 }
 
-/** The Run screen's hint: did the run cut any member's description? `undefined` (a run saved before the record, or one that never fitted a bootstrap) is "no hint", never a guess. */
-export function runCutTheDescription(sent: readonly ContextSentMember[] | undefined): boolean {
+/**
+ * The findings screen's hint: did the run cut any member's description? `undefined` (a run saved before the record, or one that never fitted a bootstrap) is "no hint", never a guess.
+ *
+ * `hasDescription`, when given, says whether the screen holds a description for a member. A member whose details
+ * could not be fetched at all is recorded as cut, because the run never saw the text; a change request with no
+ * description had nothing to cut, so it must not raise the hint.
+ */
+export function runCutTheDescription(
+  sent: readonly ContextSentMember[] | undefined,
+  hasDescription?: (memberId: string) => boolean,
+): boolean {
   // The record is read back from storage unvalidated: anything but an array is "no hint".
-  return Array.isArray(sent) && sent.some((member) => member?.descriptionCut === true);
+  return Array.isArray(sent) && sent.some((member) => member?.descriptionCut === true && (hasDescription?.(member.memberId) ?? true));
 }
 
 /**

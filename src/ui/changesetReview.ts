@@ -18,7 +18,7 @@ import { DEMO_AGENT_ID } from '../app/demoAgent';
 import { modelVisiblePath, modelVisibleRootLabelForProject, workspaceRootForProject } from '../app/modelVisiblePath';
 import { AgentRunError, countPromptTokens, runFollowUpPrompt } from '../app/lmAgent';
 import { runCutTheDescription } from '../app/harnessContextSent';
-import { runStartPrompt } from '../app/runStartPrompt';
+import { memberIdFor, runStartPrompt } from '../app/runStartPrompt';
 import type { AppStore } from '../app/appStore';
 import type { PodStore } from '../app/pods';
 import {
@@ -1653,7 +1653,11 @@ export class ChangesetReviewPanel {
         ? {
             open: this.contextOpen,
             // What the run did, recorded with it. A run saved before that record existed has none: no hint.
-            truncated: runCutTheDescription(this.retained?.contextSent),
+            // A member with no description had nothing to cut (see `runCutTheDescription`).
+            truncated: runCutTheDescription(
+              this.retained?.contextSent,
+              (memberId) => this.members.some((member) => memberIdFor(member.ref) === memberId && Boolean(member.context?.description)),
+            ),
             entries: contextEntries,
             // A read linked item links by number (C70); index and number match `reviewFlowHtml`'s key.
             itemUrls: Object.fromEntries(contextEntries.flatMap((entry, index) => entry.context.linkedItems.flatMap((item) => {

@@ -759,6 +759,13 @@ describe('the context the agent was given, on the screen where the human decides
     }
   });
 
+  it('counts a recorded cut only for a member the screen holds a description for', () => {
+    const sent = [{ memberId: 'r!1', detailsState: 'truncated' as const, descriptionCut: true }];
+    expect(runCutTheDescription(sent, (memberId) => memberId === 'r!1')).toBe(true);
+    expect(runCutTheDescription(sent, () => false)).toBe(false);
+    expect(runCutTheDescription(sent)).toBe(true);
+  });
+
   it('names the linked item in the platform own noun', () => {
     const html = render({}, {
       vocabulary: { ...GITLAB_VOCABULARY, workItemNoun: 'ticket', workItemNounPlural: 'tickets' },

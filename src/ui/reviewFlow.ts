@@ -2312,7 +2312,8 @@ export class ReviewFlowPanel {
         ? {
             open: this.contextOpen,
             // What the run did, recorded with it. A run saved before that record existed has none: no hint.
-            truncated: runCutTheDescription(this.retained?.contextSent),
+            // A change request with no description had nothing to cut (see `runCutTheDescription`).
+            truncated: runCutTheDescription(this.retained?.contextSent, () => Boolean(this.reviewContext?.description)),
             entries: contextEntries,
             // A read linked item links by number; one known by number alone has no address (C70).
             itemUrls: Object.fromEntries(contextEntries.flatMap((entry, index) => entry.context.linkedItems.flatMap((item) => {

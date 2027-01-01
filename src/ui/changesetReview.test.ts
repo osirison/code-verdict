@@ -1298,10 +1298,10 @@ describe('C74: the changeset "shortened copy" hint reports what the run did, not
   const LONG = 'a long description. '.repeat(400);
   const CHIP = 'agent saw a shortened copy';
 
-  async function openWith(contextSent: ChangesetDraft['contextSent'], description: string): Promise<void> {
+  async function openWith(contextSent: ChangesetDraft['contextSent'], description: string, descriptionOf8?: string): Promise<void> {
     world.crs = [
       { ...changeRequest('7', 'Add per-tenant rate limiting'), description },
-      changeRequest('8', 'Enforce the limit at the gateway'),
+      { ...changeRequest('8', 'Enforce the limit at the gateway'), ...(descriptionOf8 !== undefined ? { description: descriptionOf8 } : {}) },
     ];
     await openPanel({ ...retainedChangesetRecord(), ...(contextSent ? { contextSent } : {}) });
     expect(panel.webview.html).toContain('What these changes are for');
@@ -1316,8 +1316,16 @@ describe('C74: the changeset "shortened copy" hint reports what the run did, not
     await openWith([
       { memberId: 'acme/repo!7', detailsState: 'complete', descriptionCut: false },
       { memberId: 'acme/repo!8', detailsState: 'truncated', descriptionCut: true },
-    ], 'short');
+    ], 'short', 'The gateway rejects calls over the limit.');
     expect(panel.webview.html).toContain(CHIP);
+  });
+
+  it('a cut recorded for a member with no description shows no chip: the run could not fetch its details, and nothing was cut', async () => {
+    await openWith([
+      { memberId: 'acme/repo!7', detailsState: 'complete', descriptionCut: false },
+      { memberId: 'acme/repo!8', detailsState: 'truncated', descriptionCut: true },
+    ], 'short');
+    expect(panel.webview.html).not.toContain(CHIP);
   });
 
   it('a run saved before the record existed shows no chip, never a guess from the budgets', async () => {

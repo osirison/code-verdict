@@ -2810,4 +2810,16 @@ describe('C74: the "shortened copy" hint reports what the run did, not a guess f
     expect(panel.webview.html).toContain('What this change is for');
     expect(panel.webview.html).not.toContain(CHIP);
   });
+
+  it('a change request with no description shows no chip, even when the run could not fetch its details and recorded a cut', async () => {
+    // The run cannot see the text when the details fetch fails, so it records a cut for a switched-on
+    // description. With no description on the change request, nothing was cut.
+    world.changeRequests = [{ ...changeRequest(), description: '' }, changeRequest(REF_B, 'Change B')];
+    const seed: SessionDraft = { ...retainedRecord(['i1']), contextSent: [{ memberId: `${REF.repoId}!${REF.number}`, detailsState: 'truncated', descriptionCut: true }] };
+    const h = await harness(seed);
+    await h.open();
+    await settle(h);
+    expect(panel.webview.html).toContain('What this change is for');
+    expect(panel.webview.html).not.toContain(CHIP);
+  });
 });

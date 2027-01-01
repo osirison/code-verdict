@@ -58,8 +58,8 @@ export interface RunStartPromptInput {
   readonly policy?: HarnessPolicy;
 }
 
-/** Same spelling as `harnessRuntime.ts`'s member id. */
-function memberIdFor(ref: ChangeRequestRef): string {
+/** Same spelling as `harnessRuntime.ts`'s member id; the changeset screen also uses it to match the run's record to its members. */
+export function memberIdFor(ref: ChangeRequestRef): string {
   return `${ref.repoId}!${ref.number}`;
 }
 
