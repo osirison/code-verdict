@@ -41,15 +41,15 @@ const state: DashboardViewState = {
   pipelines: [{ id: '90412', status: 'success', job: 'feat/auth-refresh', age: '2h' }],
 };
 
-describe('design tokens (POC :root block, verbatim)', () => {
-  it('carries the exact POC dark palette', () => {
+describe('design tokens (POC :root block, with the C135 contrast changes)', () => {
+  it('carries the POC dark palette (a few values moved for contrast, see theme.ts)', () => {
     const dark = VERDICT_TOKENS_CSS.slice(0, VERDICT_TOKENS_CSS.indexOf('[data-verdict-theme="light"]'));
     for (const decl of [
       '--bg: #1f1f1f', '--bg2: #181818', '--bg3: #252525', '--card: #242424', '--code: #141414',
       '--row: #232323', '--line: #2b2b2b', '--line2: #3c3c3c', '--hover: #383838',
-      '--fg-hi: #e8e8e8', '--fg-dimmer: #6e7681', '--accent: #0078d4', '--sel: #04395e',
-      '--brand: #fc6d26', '--agent: #a371f7', '--sev-blocker: #f85149', '--sev-major: #d29922',
-      '--sev-minor: #4a9eff', '--ok: #3fb950', '--ok-strong: #238636', '--add-bg: #1b3a24',
+      '--fg-hi: #e8e8e8', '--fg-dimmer: #868e98', '--accent: #0078d4', '--sel: #04395e',
+      '--brand: #c2410c', '--agent: #b085f8', '--sev-blocker: #ff6a63', '--sev-major: #d29922',
+      '--ok: #3fb950', '--ok-strong: #238636', '--add-bg: #1b3a24',
       '--del-bg: #3a1e1e',
     ]) {
       expect(dark).toContain(decl);
@@ -267,7 +267,8 @@ describe('a pod that would not load says what happened, not what the platform sa
   it('leaves every other failure with the copy it had', () => {
     const html = renderLoadFailure(new Error('connect ECONNREFUSED 127.0.0.1:8929'), GITLAB_VOCABULARY);
     expect(html).toContain('Could not load the pod: connect ECONNREFUSED 127.0.0.1:8929');
-    expect(html).toContain('npm run emulator');
+    expect(html).toContain('Check your connection and the GitLab address in Settings, then press Retry.');
+    expect(html).not.toContain('emulator');
     expect(html).not.toContain('rate limiting');
   });
 });

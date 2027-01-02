@@ -1,7 +1,20 @@
 /**
  * The Verdict webview design system — the POC's design tokens
  * (`spec/prototypes/GitLab AI Review - Prototype.dc.html` :root block)
- * verbatim, so every screen resolves pixel-identical to the prototype.
+ * so every screen resolves like the prototype, with ONE exception (C135):
+ * a few dark values were moved so text reaches 4.5:1 and diff line numbers
+ * 3:1 (themeContrast.test.ts computes the ratios from these tokens). Same
+ * hues, a step lighter or darker:
+ *   --fg-dim #9d9d9d -> #a0a0a0 (text on the selected-row blue)
+ *   --fg-dim2 #8b8b8b -> #8e8e8e, --fg-dimmer #6e7681 -> #868e98
+ *   --gutter #5a5a5a -> #808080 (diff line numbers, 3:1)
+ *   --brand #fc6d26 -> #c2410c, --brand-h #ff8144 -> #cc460f (white label on it);
+ *     --brand-fg keeps #fc6d26 for orange used as text
+ *   --accent-h #1a86e0 -> #006cbd, --ok-strong-h #2ea043 -> #1e7a31 (hover
+ *     states now darken, because white must stay readable on them)
+ *   --agent #a371f7 -> #b085f8, --sev-blocker #f85149 -> #ff6a63
+ *     (on their tints)
+ * .pill and .sev-nit use --fg-dim: the nit tint is too light for the dimmer greys.
  *
  * Product decision (overriding the README's theme-variable rule): the POC
  * palette is canonical. Host theme classes do not replace product colors;
@@ -33,25 +46,26 @@ export const VERDICT_TOKENS_CSS = `
   --fg-hi: #e8e8e8;
   --fg: #cccccc;
   --fg2: #bdbdbd;
-  --fg-dim: #9d9d9d;
-  --fg-dim2: #8b8b8b;
-  --fg-dimmer: #6e7681;
-  --gutter: #5a5a5a;
+  --fg-dim: #a0a0a0;
+  --fg-dim2: #8e8e8e;
+  --fg-dimmer: #868e98;
+  --gutter: #808080;
   --link: #4daafc;
   /* Accents */
   --accent: #0078d4;
-  --accent-h: #1a86e0;
+  --accent-h: #006cbd;
   --accent-fg: #ffffff;
   --sel: #04395e;
   --sel-soft: #04395e33;
-  --brand: #fc6d26;
-  --brand-h: #ff8144;
-  --agent: #a371f7;
+  --brand: #c2410c;
+  --brand-fg: #fc6d26;
+  --brand-h: #cc460f;
+  --agent: #b085f8;
   --agent-t: #a371f722;
   --agent-b: #a371f755;
   --agent-f: #a371f70f;
   /* Semantic */
-  --sev-blocker: #f85149;
+  --sev-blocker: #ff6a63;
   --sev-blocker-t: #f8514922;
   --sev-blocker-b: #f8514966;
   --sev-major: #d29922;
@@ -62,7 +76,7 @@ export const VERDICT_TOKENS_CSS = `
   --ok: #3fb950;
   --ok-t: #3fb95022;
   --ok-strong: #238636;
-  --ok-strong-h: #2ea043;
+  --ok-strong-h: #1e7a31;
   --ok-strong-t: #23863622;
   --add-bg: #1b3a24;
   --add-fg: #8ddaa0;
@@ -96,6 +110,7 @@ export const VERDICT_TOKENS_CSS = `
   --sel: #cce4f7;
   --sel-soft: #cce4f755;
   --brand: #b8341d;
+  --brand-fg: #b8341d;
   --brand-h: #d14526;
   --agent: #6b3fc7;
   --agent-t: #6b3fc71f;
@@ -138,12 +153,12 @@ body {
   color: var(--fg-dim); font-size: 11.5px;
 }
 .app-back {
-  display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 4px 2px;
+  display: inline-flex; flex: none; align-items: center; gap: 6px; border: 0; padding: 4px 2px; white-space: nowrap;
   background: none; color: var(--link); font: 500 11.5px/1 var(--font-ui); cursor: pointer;
 }
 .app-back:hover { color: var(--fg-hi); }
 .app-crumb-separator { color: var(--fg-dimmer); }
-.app-crumb-current { color: var(--fg2); }
+.app-crumb-current { min-width: 0; overflow: hidden; color: var(--fg2); text-overflow: ellipsis; white-space: nowrap; }
 .app-content { min-height: calc(100vh - 38px); }
 a { color: var(--link); text-decoration: none; }
 /* A word that opens its page on the site (C70): the one link look for every item. */
@@ -182,7 +197,15 @@ button:active, a:active, [role=button]:active { filter: brightness(.9); }
 .app-stage-text { flex: 1; }
 .app-stage-btn { border: 1px solid var(--line2); background: none; color: var(--link); border-radius: 4px; padding: 2px 8px; font: 500 11px/1.4 var(--font-ui); cursor: pointer; }
 @keyframes stage-slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
-@media (prefers-reduced-motion: reduce) { .app-stage.is-active .app-stage-bar::after { animation: none; width: 100%; opacity: .6; } }
+@media (prefers-reduced-motion: reduce) {
+  .app-stage.is-active .app-stage-bar::after { width: 100%; opacity: .6; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+/* Narrow screens let any text break (overflow-wrap: anywhere), which also lets a flex row squeeze
+   a short label to one letter a line. These keep their longest word whole. */
+.btn, .tool, .kbd, .sev, .pill, .agent-badge { overflow-wrap: break-word; }
+/* A keyboard focus line on every control, boxes included (several boxes set outline: none). */
+:focus-visible { outline: 1px solid var(--accent) !important; outline-offset: 1px; }
 
 .mono { font-family: var(--font-mono); }
 .dim { color: var(--fg-dim); }
@@ -229,7 +252,7 @@ button:active, a:active, [role=button]:active { filter: brightness(.9); }
 /* Small state pills: 5px/8px padding, 3px radius */
 .pill {
   display: inline-block; font-family: var(--font-mono); font-size: 11px;
-  padding: 5px 8px; border-radius: 3px; color: var(--fg-dimmer);
+  padding: 5px 8px; border-radius: 3px; color: var(--fg-dim);
   background: var(--nit-t);
 }
 .pill-warn { color: var(--sev-major); background: var(--sev-major-t); }
@@ -247,7 +270,7 @@ button:active, a:active, [role=button]:active { filter: brightness(.9); }
 .sev-blocker { color: var(--sev-blocker); background: var(--sev-blocker-t); }
 .sev-major { color: var(--sev-major); background: var(--sev-major-t); }
 .sev-minor { color: var(--sev-minor); background: var(--sev-minor-t); }
-.sev-nit { color: var(--fg-dim2); background: var(--nit-t); }
+.sev-nit { color: var(--fg-dim); background: var(--nit-t); }
 
 /* Cards: 1px line border, 6px radius */
 .card { border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
@@ -288,6 +311,7 @@ button:active, a:active, [role=button]:active { filter: brightness(.9); }
 const KEYS_CSS = `
 .keys-overlay { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-start; justify-content: center; padding: 36px; background: rgba(0,0,0,.58); }
 .keys-overlay[hidden] { display: none; }
+#verdict-keys-panel:focus-visible { outline: none !important; }
 .keys-panel { width: 720px; max-width: 100%; max-height: 100%; overflow-y: auto; background: var(--bg3); border: 1px solid var(--line2); border-radius: 8px; box-shadow: 0 20px 60px rgba(0,0,0,.6); animation: tin .18s ease-out; }
 .keys-head { display: flex; align-items: baseline; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--line2); }
 .keys-title { color: var(--fg-max); font-size: 13px; font-weight: 600; }
@@ -410,14 +434,34 @@ const KEYS_SCRIPT = `
     });
     overlay.dataset.mac = String(clientMac);
   }
-  const show = () => { overlay.hidden = false; document.getElementById('verdict-keys-panel')?.focus(); };
-  const hide = () => { overlay.hidden = true; };
+  const panel = document.getElementById('verdict-keys-panel');
+  let back = null;
+  const show = () => { if (!overlay.hidden) return; back = document.activeElement; overlay.hidden = false; if (panel) panel.focus(); };
+  const hide = () => {
+    overlay.hidden = true;
+    const el = back; back = null;
+    if (el && el.isConnected && el.focus) el.focus({ preventScroll: true });
+  };
   window.verdictKeysShow = show;
+  // The other notation for a hint outside the overlay (a data-hint element), re-run after every patch.
+  window.verdictKeysHints = () => {
+    for (const el of document.querySelectorAll('[data-hint][data-alt]')) {
+      if (el.dataset.mac === String(clientMac)) continue;
+      const shown = el.textContent;
+      el.textContent = el.dataset.alt; el.dataset.alt = shown; el.dataset.mac = String(clientMac);
+    }
+  };
+  window.verdictKeysHints();
+  const SCROLL = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'];
   overlay.addEventListener('click', (ev) => { if (ev.target === overlay) hide(); });
   window.addEventListener('message', (ev) => { if (ev.data && ev.data.type === 'verdict:showKeys') show(); });
   window.addEventListener('keydown', (ev) => {
     if (!overlay.hidden) {
       if (ev.key === 'Escape') hide();
+      else if (panel && SCROLL.includes(ev.key) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        const k = ev.key, page = panel.clientHeight * 0.9;
+        panel.scrollTop = k === 'Home' ? 0 : k === 'End' ? panel.scrollHeight : panel.scrollTop + (k === 'ArrowUp' ? -40 : k === 'ArrowDown' ? 40 : k === 'PageUp' ? -page : page);
+      }
       ev.preventDefault();
       ev.stopPropagation();
       return;
@@ -598,6 +642,20 @@ export const REGIONS_SCRIPT = `
       } catch {}
       if (typed.has(active.id) && typed.get(active.id) === active.value) focus.value = active.value;
     }
+    // A control with no id (a tab, chip, filter, row) is found again by its tag
+    // and data-* attributes, inside the region it was in; several matches keep
+    // their position. data-verdict is left out: it changes with the very action
+    // that causes the redraw. Never across a route change.
+    let again;
+    if (!entering && active && active !== document.body && !active.id) {
+      let region = '';
+      for (let p = active.parentElement; p; p = p.parentElement) if (p.id && p.id in data.regions) region = p.id;
+      const key = (el) => el.tagName + '|' + (el.tagName === 'A' ? el.getAttribute('href') : '') + '|' + Array.from(el.attributes).filter((a) => a.name.startsWith('data-') && a.name !== 'data-verdict').map((a) => a.name + '=' + a.value).join('&');
+      const find = (box) => Array.from(box.querySelectorAll(active.tagName.toLowerCase())).filter((el) => !el.id && key(el) === wanted);
+      const wanted = key(active);
+      const box = region && document.getElementById(region);
+      if (box) again = { region, find, index: Math.max(0, find(box).indexOf(active)) };
+    }
     const before = entering ? undefined : captureView();
     for (const id of Object.keys(data.regions)) {
       // Not every region id exists on every screen (e.g. a page with no
@@ -606,6 +664,8 @@ export const REGIONS_SCRIPT = `
       const el = document.getElementById(id);
       if (el) el.innerHTML = data.regions[id];
     }
+    if (window.verdictKeysHints) window.verdictKeysHints();
+    document.dispatchEvent(new Event('verdict:patched'));
     if (window.verdictClickPatched) window.verdictClickPatched(entering);
     if (entering) {
       currentRoute = data.routeKey;
@@ -624,6 +684,11 @@ export const REGIONS_SCRIPT = `
       pendingView = undefined;
     } else {
       applyView(before, focus);
+    }
+    if (again) {
+      const box = document.getElementById(again.region);
+      const found = box ? again.find(box) : [];
+      if (found.length) found[Math.min(again.index, found.length - 1)].focus({ preventScroll: true });
     }
   });
 })();
@@ -961,7 +1026,7 @@ export function renderPage(opts: {
   codicons?: CodiconAssets;
 }): string {
   const breadcrumb = opts.breadcrumb
-    ? `<nav class="app-breadcrumb" aria-label="Breadcrumb"><button class="app-back" id="app-back" type="button">‹ ${escapeHtml(opts.breadcrumb.parent ?? 'Dashboard')}</button><span class="app-crumb-separator">/</span><span class="app-crumb-current" id="app-crumb-current">${escapeHtml(opts.breadcrumb.current)}</span></nav>`
+    ? `<nav class="app-breadcrumb" aria-label="Breadcrumb"><button class="app-back" id="app-back" type="button">‹ ${escapeHtml(opts.breadcrumb.parent ?? 'Dashboard')}</button><span class="app-crumb-separator">/</span><span class="app-crumb-current" title="${escapeHtml(opts.breadcrumb.current)}" id="app-crumb-current">${escapeHtml(opts.breadcrumb.current)}</span></nav>`
     : '';
   const crumbContent = opts.breadcrumbHtml ?? breadcrumb;
   const routeContent = opts.routeClass ? `<div class="${opts.routeClass}">${opts.body}</div>` : opts.body;

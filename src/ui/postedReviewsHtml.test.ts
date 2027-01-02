@@ -673,3 +673,74 @@ describe('the reply draft is flushed before anything repaints over it', () => {
     expect(html).toContain("window.addEventListener('blur', flushReplyDrafts)");
   });
 });
+
+// ---- C135: keyboard (F8, F2), names (F10), the standard note (Q3) ----------------
+
+import { JSDOM, VirtualConsole } from 'jsdom';
+
+function loadPosted(s: PostedViewState): { dom: JSDOM; posted: Array<{ type: string }> } {
+  const posted: Array<{ type: string }> = [];
+  const dom = new JSDOM(renderPostedReviewsHtml(s, 'n'), {
+    runScripts: 'dangerously',
+    virtualConsole: new VirtualConsole(),
+    beforeParse(window) {
+      (window as unknown as { acquireVsCodeApi: () => unknown }).acquireVsCodeApi = () => ({
+        postMessage: (m: { type: string }) => posted.push(m),
+      });
+      window.scrollTo = (() => undefined) as typeof window.scrollTo;
+    },
+  });
+  return { dom, posted };
+}
+
+describe('posted reviews by keyboard and for assistive technology (C135)', () => {
+  const open = (): PostedViewState => state([row([thread()])], { expandedThreadId: 'thread-1' });
+  const press = (dom: JSDOM, el: Element, key: string, repeat = false): void => {
+    el.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, repeat }));
+  };
+
+  it('review rows and thread headers are buttons; the header says whether it is open (F8)', () => {
+    const doc = new JSDOM(renderPostedReviewsHtml(open(), 'n')).window.document;
+    const rev = doc.querySelector('.rev-row')!;
+    expect(rev.getAttribute('role')).toBe('button');
+    expect(rev.getAttribute('tabindex')).toBe('0');
+    const head = doc.querySelector('.th-head')!;
+    expect(head.getAttribute('role')).toBe('button');
+    expect(head.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('Enter and Space on a focused row or header act once; a held key does not repeat; skeleton rows stay inert (F8, F2)', () => {
+    const space = loadPosted(open());
+    press(space.dom, space.dom.window.document.querySelector('.rev-row')!, ' ');
+    expect(space.posted.filter((m) => m.type === 'selectReview')).toHaveLength(1);
+    const { dom, posted } = loadPosted(open());
+    const doc = dom.window.document;
+    press(dom, doc.querySelector('.rev-row')!, 'Enter', true);
+    expect(posted.filter((m) => m.type === 'selectReview')).toHaveLength(0);
+    press(dom, doc.querySelector('.rev-row')!, 'Enter');
+    expect(posted.filter((m) => m.type === 'selectReview')).toHaveLength(1);
+    press(dom, doc.querySelector('.th-head')!, ' ');
+    expect(posted.filter((m) => m.type === 'toggleThread')).toHaveLength(1);
+    press(dom, doc.querySelector('.th-title')!, 'Enter');
+    expect(posted.filter((m) => m.type === 'toggleThread')).toHaveLength(1);
+
+    const skeleton = new JSDOM(renderPostedReviewsHtml(state([], { loading: true, pendingRows: [{ refLabel: '!1', project: 'core', age: '1d' }] }), 'n')).window.document;
+    expect(skeleton.querySelector('.rev-row')!.getAttribute('role')).toBeNull();
+  });
+
+  it('the reply box has a name (F10)', () => {
+    const doc = new JSDOM(renderPostedReviewsHtml(open(), 'n')).window.document;
+    expect(doc.getElementById('reply-input')!.getAttribute('aria-label')).toBeTruthy();
+  });
+
+  it('the fixed text is a "Standard note" and says it was not written by an agent (Q3)', () => {
+    const html = renderPostedReviewsHtml(state([row([thread()])], { expandedThreadId: 'thread-1', opinions: { 'thread-1': 'It holds up.' } }), 'n');
+    expect(html).toContain('Show standard note');
+    expect(html).toContain('Standard note');
+    expect(html).toContain('Fixed text, not written by an agent.');
+    expect(html).not.toContain('Ask the agent');
+    expect(html).not.toContain('second opinion');
+    expect(html).not.toContain('btn-agent');
+    expect(html).not.toContain('entry-agent');
+  });
+});

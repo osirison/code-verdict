@@ -138,12 +138,16 @@ header .on-you { font-size: 11.5px; color: var(--sev-minor); }
 .rev-repo { font-family: var(--font-mono); font-size: 11px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .badge { font-family: var(--font-mono); font-size: 10.5px; padding: 3px 7px; border-radius: 3px; }
 .badge-you { color: var(--sev-minor); background: var(--sev-minor-t); }
-.badge-none { color: var(--fg-dimmer); background: var(--nit-t); }
+.badge-none { color: var(--fg-dim); background: var(--nit-t); }
+.rev-skel { cursor: default; }
+.rev-skel:hover { background: none; }
 .cell-age { font-family: var(--font-mono); font-size: 10.5px; color: var(--fg-dimmer); }
+.rev-row.selected .cell-age, .rev-row.selected .rev-ref { color: var(--fg-dim); }
+.rev-row.selected .badge-you, .rev-row.selected .badge-none { color: var(--fg-hi); }
 /* A revealed archived row has to read as archived, or the filter looks
    broken: same row, dimmed, with the pill saying why it is normally absent. */
 .rev-row.archived .rev-title { color: var(--fg-dim); }
-.pill-archived { margin-left: 7px; color: var(--fg-dimmer); background: var(--nit-t); }
+.pill-archived { margin-left: 7px; color: var(--fg-dim); background: var(--nit-t); }
 
 .sel-bar { display: flex; align-items: center; gap: 18px; background: var(--bg2); padding: 12px 20px; border-bottom: 1px solid var(--line); }
 .sel-bar .who { font-size: 13px; font-weight: 600; color: var(--fg-hi); }
@@ -164,16 +168,15 @@ header .on-you { font-size: 11.5px; color: var(--sev-minor); }
 .entry { padding: 9px 13px; font-size: 12.5px; line-height: 1.6; color: var(--fg); }
 .entry-label { font-family: var(--font-mono); font-size: 9.5px; text-transform: uppercase; letter-spacing: .07em; margin-bottom: 4px; }
 .entry-you { border-left: 2px solid var(--accent); background: var(--sel-soft); }
-.entry-you .entry-label { color: var(--accent); }
+.entry-you .entry-label { color: var(--link); }
 .entry-author { border-left: 2px solid var(--sev-minor); background: var(--sev-minor-t); }
 .entry-author .entry-label { color: var(--sev-minor); }
-.entry-agent { border-left: 2px solid var(--agent); background: var(--agent-f); }
-.entry-agent .entry-label { color: var(--agent); }
+.entry-note { border-left: 2px solid var(--line3); background: var(--bg3); }
+.entry-note .entry-label { color: var(--fg-dim); }
+.entry-fixed { margin-top: 4px; font-size: 11px; color: var(--fg-dim); }
 .stale-note { font-size: 11.5px; color: var(--sev-major); }
 .closed-note { font-size: 11.5px; color: var(--ok); display: flex; gap: 12px; align-items: center; }
 .th-actions { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
-.btn-agent { background: none; border: 1px solid var(--agent-b); color: var(--agent); }
-.btn-agent:hover { background: var(--agent-t); }
 .reply-row { display: flex; gap: 8px; align-items: center; flex: 1; }
 .empty { text-align: center; padding: 70px 20px; color: var(--fg-dim); font-size: 12.5px; }
 .empty .btn { margin-top: 14px; }
@@ -188,6 +191,23 @@ header .on-you { font-size: 11.5px; color: var(--sev-minor); }
 .skel-count { width: 60px; height: 14px; }
 .thread-error, .load-error { color: var(--sev-blocker); font-size: 12px; padding: 8px 0; }
 .load-error { padding: 16px 20px; }
+@media (max-width: 720px) {
+  & { overflow-wrap: anywhere; }
+  header { flex-wrap: wrap; padding: 12px 14px; gap: 6px 12px; }
+  .head-right { margin-left: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+  .thead { display: none; }
+  .rev-row { grid-template-columns: minmax(0,1fr); gap: 4px; padding-left: 14px; padding-right: 14px; }
+  .rev-title, .th-title { white-space: normal; }
+  .rev-repo { white-space: normal; }
+  .sel-bar { flex-wrap: wrap; gap: 8px 14px; padding: 12px 14px; }
+  .sel-bar .grow { display: none; }
+  .th-row { padding: 10px 14px; }
+  .th-head { flex-wrap: wrap; }
+  .th-title { flex: 1 1 100%; }
+  .th-actions { flex-wrap: wrap; }
+  .reply-row { flex: 1 1 100%; }
+  .load-error, .empty { padding-left: 14px; padding-right: 14px; }
+}
 ${MARKDOWN_CSS}
 `;
 
@@ -195,7 +215,7 @@ function threadRow(t: PostedThreadView, expanded: boolean, opinion: string | und
   const chip = STATUS_CHIP[t.status];
   const open = t.status !== 'resolved' && t.status !== 'conceded';
   return `<div class="th-row" data-thread="${e(t.threadId)}">
-    <div class="th-head" data-toggle="${e(t.threadId)}">
+    <div class="th-head" data-toggle="${e(t.threadId)}" role="button" tabindex="0" aria-expanded="${expanded}">
       ${t.severity ? `<span class="sev sev-${e(t.severity)}">${e(t.severity)}</span>` : ''}
       <span class="th-title">${e(t.title)}</span>
       ${t.file ? `<span class="th-loc">${e(t.file)}${t.line !== undefined ? `:${e(String(t.line))}` : ''}</span>` : ''}
@@ -217,16 +237,16 @@ function threadRow(t: PostedThreadView, expanded: boolean, opinion: string | und
         )
         .join('')}
       ${t.status === 'stale' ? `<div class="stale-note">⚠ Line moved in new commits — ${e(vocabulary.platformName)} dropped the anchor.</div>` : ''}
-      ${opinion ? `<div class="entry entry-agent"><div class="entry-label">agent · second opinion</div>${e(opinion)}</div>` : ''}
+      ${opinion ? `<div class="entry entry-note"><div class="entry-label">Standard note</div>${e(opinion)}<div class="entry-fixed">Fixed text, not written by an agent.</div></div>` : ''}
       ${error ? `<div class="thread-error" role="alert">${e(error)}</div>` : ''}
       ${
         open
           ? `<div class="th-actions">
-        <button class="btn btn-agent" data-opinion="${e(t.threadId)}" data-busy-key="opinion:${e(t.threadId)}">Ask the agent</button>
+        <button class="btn" data-opinion="${e(t.threadId)}" data-busy-key="opinion:${e(t.threadId)}">Show standard note</button>
         <button class="btn btn-ok" data-resolve="${e(t.threadId)}" data-busy-key="resolve:${e(t.threadId)}">Resolve thread</button>
         <button class="btn" data-concede="${e(t.threadId)}" data-busy-key="concede:${e(t.threadId)}">Concede — they're right</button>
         <div class="reply-row">
-          <input class="input" id="reply-input" data-reply="${e(t.threadId)}" value="${e(draft)}" placeholder="Reply…">
+          <input class="input" id="reply-input" data-reply="${e(t.threadId)}" value="${e(draft)}" placeholder="Reply…" aria-label="Reply to this thread">
           <button class="btn" data-reply-send="${e(t.threadId)}" data-busy-key="reply:${e(t.threadId)}">Send</button>
           <span class="kbd">↩</span>
         </div>
@@ -273,7 +293,7 @@ function postedRowsRegion(state: PostedViewState): string {
     // patch settles it a moment later instead.
     const rows = (state.pendingRows ?? [])
       .map(
-        (row) => `<div class="rev-row">
+        (row) => `<div class="rev-row rev-skel">
         <div>
           <div class="rev-title">${e(row.refLabel)} · <span class="skel skel-title"></span></div>
           <div class="breakdown skel skel-meta"></div>
@@ -320,7 +340,7 @@ function postedRowsRegion(state: PostedViewState): string {
         // Addressed by ref, never by index: the visible set shrinks and grows
         // with the filter, so an index would point at a different review the
         // moment archived rows join or leave it.
-        (row) => `<div class="rev-row ${row === selected ? 'selected' : ''}${row.archived ? ' archived' : ''}" data-repo="${e(row.view.repoId)}" data-number="${e(row.view.crNumber)}">
+        (row) => `<div class="rev-row ${row === selected ? 'selected' : ''}${row.archived ? ' archived' : ''}" data-repo="${e(row.view.repoId)}" data-number="${e(row.view.crNumber)}" role="button" tabindex="0">
         <div>
           <div class="rev-title">${renderWebLink(row.refLabel, row.webUrl, state.vocabulary.platformName)} · ${e(row.title)}${row.archived ? '<span class="pill pill-archived">archived</span>' : ''}</div>
           <div class="breakdown">${row.view.counts.you} you · ${row.view.counts.author} author · ${row.view.counts.closed} closed</div>
@@ -411,6 +431,13 @@ const SCRIPT = `
   document.addEventListener('click', (ev) => {
     const row = ev.target.closest('.rev-row');
     if (row) selectRevRow(row);
+  });
+  document.addEventListener('keydown', (ev) => {
+    if ((ev.key !== 'Enter' && ev.key !== ' ') || ev.repeat) return;
+    const el = ev.target.closest('.rev-row[data-number], [data-toggle]');
+    if (!el || el !== ev.target) return;
+    ev.preventDefault();
+    el.click();
   });
   // .th-head (data-toggle) and .th-body (the resolve/concede/opinion/reply
   // actions below) are SIBLINGS inside .th-row, not ancestor and descendant —

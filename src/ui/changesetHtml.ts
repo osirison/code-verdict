@@ -116,6 +116,24 @@ h1 { color: var(--fg-max); font-size: 19px; font-weight: 600; }
 .skel-cs-line { width: 80%; height: 12px; }
 .skel-cs-step { width: 12px; height: 12px; border-radius: 50%; }
 .skel-cs-state { width: 60px; height: 10.5px; }
+.member-title, .member-meta, .reason { display: block; }
+#cs-body { display: flex; flex-direction: column; gap: 24px; }
+.member:not([data-repo]) { cursor: default; }
+.member:not([data-repo]):hover { background: none; }
+@media (max-width: 720px) {
+  & { overflow-wrap: anywhere; }
+  .wrap { padding: 18px 14px; }
+  .title-row, .finding-head, .footer { flex-wrap: wrap; }
+  .readiness { grid-template-columns: repeat(3, minmax(0,1fr)); }
+  .readiness-note { grid-column: 1 / -1; border-top: 1px solid var(--line); }
+  .metric { padding: 10px; }
+  .finding-side { grid-template-columns: minmax(0,1fr); gap: 2px; }
+  .side-repo { white-space: normal; }
+  .member { grid-template-columns: 24px minmax(0,1fr); }
+  .member .state { grid-column: 2; text-align: left; }
+  .footer-note { margin-left: 0; }
+  .skel-cs-title { width: min(220px, 100%); }
+}
 `;
 
 /**
@@ -157,7 +175,7 @@ function renderFindings(state: ChangesetViewState): string {
   if (state.findings.length === 0) {
     return '<div class="empty-findings">The combined run read every member diff together and found nothing that only exists between these repos.</div>';
   }
-  return `<div class="findings">${state.findings.map((finding) => `<button class="finding-card" data-finding="${e(finding.id)}"><div class="finding-head"><span class="sev sev-${finding.severity}">${finding.severity}</span><span class="finding-title">${e(finding.title)}</span>${finding.confidence === undefined ? '' : `<span class="finding-confidence">confidence ${finding.confidence}%</span>`}</div>${finding.sides.map((side) => `<div class="finding-side"><span class="side-repo">${e(side.project)}</span><span><span class="side-location">${e(side.location)}</span><span class="side-role">${e(side.role)}</span></span></div>`).join('')}</button>`).join('')}</div>`;
+  return `<div class="findings">${state.findings.map((finding) => `<button type="button" class="finding-card" data-finding="${e(finding.id)}"><div class="finding-head"><span class="sev sev-${finding.severity}">${finding.severity}</span><span class="finding-title">${e(finding.title)}</span>${finding.confidence === undefined ? '' : `<span class="finding-confidence">confidence ${finding.confidence}%</span>`}</div>${finding.sides.map((side) => `<div class="finding-side"><span class="side-repo" title="${e(side.project)}">${e(side.project)}</span><span><span class="side-location">${e(side.location)}</span><span class="side-role">${e(side.role)}</span></span></div>`).join('')}</button>`).join('')}</div>`;
 }
 
 /**
@@ -198,7 +216,7 @@ document.addEventListener('click', (ev) => {
 // focus, never a link inside it (C70).
 document.addEventListener('keydown', (ev) => {
   const row = ev.target.closest('.member[data-repo]');
-  if (!row || ev.target !== row || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+  if (!row || ev.target !== row || ev.repeat || (ev.key !== 'Enter' && ev.key !== ' ')) return;
   ev.preventDefault();
   row.click();
 });
@@ -250,7 +268,7 @@ export function renderChangesetBody(state: ChangesetViewState): string {
  * by both, rather than two places to keep in step.
  */
 function shell(changesetId: string, inner: string): string {
-  return `<main class="wrap" data-changeset-id="${e(changesetId)}"><div id="cs-body">${inner}</div></main>`;
+  return `<div class="wrap" data-changeset-id="${e(changesetId)}"><div id="cs-body">${inner}</div></div>`;
 }
 
 /** This screen's contribution to the resident shell (design D7, task 8.3). */

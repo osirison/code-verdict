@@ -147,7 +147,7 @@ export function renderLoadFailure(error: unknown, vocabulary: Vocabulary): strin
     ].join('');
   }
   return `<p>Could not load the pod: ${escapeHtml(raw)}</p>`
-    + '<p>Is the emulator running? (<code>npm run emulator</code>)</p>';
+    + `<p>Check your connection and the ${escapeHtml(vocabulary.platformName)} address in Settings, then press Retry.</p>`;
 }
 
 /**
@@ -284,6 +284,34 @@ section { padding: 16px 0 6px; }
 .skel-meta { width: 40%; height: 10px; }
 .skel-cell { width: 70%; height: 13px; }
 .skel-pill { width: 56px; height: 18px; }
+.pod-static { cursor: default; }
+.mr-skel { cursor: default; }
+.mr-skel:hover { background: none; }
+@media (max-width: 720px) {
+  & { overflow-wrap: anywhere; }
+  header { flex-wrap: wrap; padding: 12px 14px; gap: 8px 12px; }
+  .pod-wrap { max-width: 100%; }
+  .pod-switch { flex-wrap: wrap; text-align: left; }
+  .pod-menu { min-width: 0; width: 260px; max-width: calc(100vw - 28px); }
+  .scope { flex-wrap: wrap; }
+  .head-right { margin-left: 0; flex-wrap: wrap; }
+  .stats { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .stat { padding: 12px 14px; }
+  .split { grid-template-columns: minmax(0,1fr); }
+  .col-right { border-left: 0; border-top: 1px solid var(--line); }
+  .section-pad { padding: 0 14px 8px; }
+  .chips { padding: 0 14px 10px; }
+  .changeset-grid { grid-template-columns: minmax(0,1fr); padding: 0 14px 12px; }
+  .changeset-empty { padding: 0 14px 12px; }
+  .thead { display: none; }
+  .mr-row, .issue-row { grid-template-columns: minmax(0,1fr); gap: 4px; padding-left: 14px; padding-right: 14px; }
+  .row-title { white-space: normal; }
+  .cell-repo, .ai-note { white-space: normal; }
+  .activity-row, .pipe-row { padding-left: 14px; padding-right: 14px; }
+  .pipe-row { flex-wrap: wrap; }
+  .empty { padding: 40px 14px; }
+  .db-error, .db-waiting { padding-left: 14px; padding-right: 14px; }
+}
 `;
 
 /**
@@ -298,7 +326,7 @@ export function renderDashboardBody(state: DashboardViewState): string {
   const empty = state.rows.length === 0;
 
   const podOptions = (state.podOptions ?? []).map((pod) => `
-      <button class="pod-option ${pod.active ? 'active' : ''}" type="button" data-pod-id="${e(pod.id)}" data-busy-key="${e(`pod:${pod.id}`)}">
+      <button class="pod-option ${pod.active ? 'active' : ''}" type="button" role="menuitemradio" aria-checked="${pod.active}" data-pod-id="${e(pod.id)}" data-busy-key="${e(`pod:${pod.id}`)}">
         <span>${e(pod.name)}</span>
         <span class="meta">${e(pod.meta)}</span>
         <span class="check">${pod.active ? '✓' : ''}</span>
@@ -307,12 +335,12 @@ export function renderDashboardBody(state: DashboardViewState): string {
   const header = `
   <header>
     <div class="pod-wrap">
-      <button class="pod-switch" id="pod-switch" title="Switch pod" type="button">
+      <button class="pod-switch" id="pod-switch" title="Switch pod" type="button" aria-haspopup="menu" aria-expanded="false">
         <h1>${e(state.podName)}</h1>
         <span class="meta">${e(state.meta)}</span>
         <span class="caret">▼</span>
       </button>
-      <div class="pod-menu" data-pod-menu hidden>
+      <div class="pod-menu" data-pod-menu role="menu" aria-label="Pods" hidden>
         ${podOptions}
       </div>
     </div>
@@ -320,14 +348,14 @@ export function renderDashboardBody(state: DashboardViewState): string {
       empty
         ? ''
         : `<div class="scope" id="scope">
-      <button class="active" data-scope="all">All</button>
-      <button data-scope="you">Waiting on you · ${state.scopeCounts.you}</button>
-      <button data-scope="them">Waiting on them · ${state.scopeCounts.them}</button>
+      <button type="button" class="active" data-scope="all" aria-pressed="true">All</button>
+      <button type="button" data-scope="you" aria-pressed="false">Waiting on you · ${state.scopeCounts.you}</button>
+      <button type="button" data-scope="them" aria-pressed="false">Waiting on them · ${state.scopeCounts.them}</button>
     </div>`
     }
     <div class="head-right">
-      <button class="tool" id="refresh" title="Refresh"><span class="refresh-glyph">⟳</span> <span>${e(state.fetchedLabel)}</span></button>
-      <button class="tool" id="filters">Filters</button>
+      <button class="tool" id="refresh" type="button" title="Refresh"><span class="refresh-glyph">⟳</span> <span>${e(state.fetchedLabel)}</span></button>
+      <button class="tool" id="filters" type="button">Filters</button>
     </div>
   </header>`;
 
@@ -365,14 +393,14 @@ export function renderDashboardBody(state: DashboardViewState): string {
     .join('');
 
   const chips = [
-    `<button class="chip active" data-repo="*">All ${e(v.repoNounPlural)} · ${state.rows.length}</button>`,
+    `<button type="button" class="chip active" data-repo="*" aria-pressed="true">All ${e(v.repoNounPlural)} · ${state.rows.length}</button>`,
     ...state.projects
       .filter((p) => p.count > 0)
-      .map((p) => `<button class="chip" data-repo="${e(p.id)}">${e(p.label)} · ${p.count}</button>`),
+      .map((p) => `<button type="button" class="chip" data-repo="${e(p.id)}" aria-pressed="false">${e(p.label)} · ${p.count}</button>`),
   ].join('');
 
   const changesetCards = (state.changesets ?? []).map((changeset) => `
-    <button class="changeset-card" data-changeset="${e(changeset.id)}">
+    <button type="button" class="changeset-card" data-changeset="${e(changeset.id)}">
       <span class="changeset-glyph">⧉</span>
       <span><span class="row-title">${e(changeset.name)}</span><span class="row-meta">${changeset.memberCount} ${e(v.changeRequestAbbrev)}s · ${e(repoCountOf(v, changeset.projectCount))}</span></span>
       <span class="pill ${changeset.stateClass}">${e(changeset.state)}</span>
@@ -381,7 +409,7 @@ export function renderDashboardBody(state: DashboardViewState): string {
   const mrRows = state.rows
     .map(
       (r) => `
-      <div class="mr-row" data-repo="${e(r.repoId)}" data-scope="${r.scope}" data-number="${e(r.number)}" data-submitted="${r.submitted}" tabindex="0">
+      <div class="mr-row" data-repo="${e(r.repoId)}" data-scope="${r.scope}" data-number="${e(r.number)}" data-submitted="${r.submitted}" role="button" tabindex="0">
         <div>
           <div class="row-title">${e(r.title)}</div>
           <div class="row-meta">${renderWebLink(r.refLabel, r.webUrl, v.platformName)} · @${e(r.author)} · ${e(r.branch)}</div>
@@ -492,7 +520,15 @@ const SCRIPT = `
     if (!menu) return;
     const open = menu.hasAttribute('hidden');
     menu.toggleAttribute('hidden', !open);
+    document.getElementById('pod-switch')?.setAttribute('aria-expanded', String(open));
   };
+  document.addEventListener('keydown', (ev) => {
+    const menu = podMenuEl();
+    if (ev.key !== 'Escape' || !menu || menu.hasAttribute('hidden')) return;
+    menu.setAttribute('hidden', '');
+    const toggle = document.getElementById('pod-switch');
+    if (toggle) { toggle.setAttribute('aria-expanded', 'false'); toggle.focus(); }
+  });
 
   // Mark the button busy before posting, never after the reply: the whole
   // complaint about ⟳ was that pressing it appeared to do nothing, and the
@@ -520,17 +556,29 @@ const SCRIPT = `
     if (podId) post({ type: 'selectPod', podId });
     const menu = podMenuEl();
     if (menu) menu.setAttribute('hidden', '');
+    document.getElementById('pod-switch')?.setAttribute('aria-expanded', 'false');
   });
   document.addEventListener('click', (ev) => {
     const menu = podMenuEl();
     if (!menu || menu.hasAttribute('hidden')) return;
     if (ev.target instanceof Node && !ev.target.closest('.pod-wrap')) {
       menu.setAttribute('hidden', '');
+      document.getElementById('pod-switch')?.setAttribute('aria-expanded', 'false');
     }
   });
 
   let scopeSel = 'all';
   let repoSel = '*';
+  const markFilters = () => {
+    for (const b of document.querySelectorAll('#scope button[data-scope]')) {
+      b.classList.toggle('active', b.dataset.scope === scopeSel);
+      b.setAttribute('aria-pressed', String(b.dataset.scope === scopeSel));
+    }
+    for (const c of document.querySelectorAll('.chip[data-repo]')) {
+      c.classList.toggle('active', c.dataset.repo === repoSel);
+      c.setAttribute('aria-pressed', String(c.dataset.repo === repoSel));
+    }
+  };
   const applyFilters = () => {
     const counts = new Map();
     for (const row of document.querySelectorAll('.mr-row')) {
@@ -543,30 +591,24 @@ const SCRIPT = `
       chip.hidden = scopeSel !== 'all' && !counts.has(chip.dataset.repo);
     }
   };
+  const syncFilters = () => {
+    if (!document.querySelector('#scope button[data-scope="' + scopeSel + '"]')) scopeSel = 'all';
+    applyFilters();
+    const chip = [...document.querySelectorAll('.chip[data-repo]')].find((c) => c.dataset.repo === repoSel);
+    if (repoSel !== '*' && (!chip || chip.hidden)) { repoSel = '*'; applyFilters(); }
+    markFilters();
+  };
   document.addEventListener('click', (ev) => {
     const btn = ev.target.closest('button[data-scope]');
     if (!btn) return;
-    document.querySelectorAll('#scope button').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
     scopeSel = btn.dataset.scope;
-    applyFilters();
-    // If the selected repo has no rows under the new scope, fall back
-    // to the all-repos chip instead of leaving the table blank.
-    const activeChip = document.querySelector('.chip[data-repo="' + repoSel + '"]');
-    if (repoSel !== '*' && activeChip?.hidden) {
-      repoSel = '*';
-      document.querySelectorAll('.chip[data-repo]').forEach((c) => c.classList.remove('active'));
-      document.querySelector('.chip[data-repo="*"]')?.classList.add('active');
-      applyFilters();
-    }
+    syncFilters();
   });
   document.addEventListener('click', (ev) => {
     const chip = ev.target.closest('.chip[data-repo]');
     if (!chip) return;
-    document.querySelectorAll('.chip[data-repo]').forEach((c) => c.classList.remove('active'));
-    chip.classList.add('active');
     repoSel = chip.dataset.repo;
-    applyFilters();
+    syncFilters();
   });
   // The loading skeleton's rows are .mr-row too, so they look clickable
   // (and are, for the whole fetch window) — but they carry no data-number,
@@ -577,9 +619,11 @@ const SCRIPT = `
   };
   document.addEventListener('click', (ev) => { const row = ev.target.closest('.mr-row'); if (row) openMrRow(row); });
   document.addEventListener('keydown', (ev) => {
-    if (ev.key !== 'Enter') return;
+    if ((ev.key !== 'Enter' && ev.key !== ' ') || ev.repeat) return;
     const row = ev.target.closest('.mr-row');
-    if (row) openMrRow(row);
+    if (!row || row !== ev.target) return;
+    ev.preventDefault();
+    openMrRow(row);
   });
   // Narrowed to the card class (task 8.1): the review flow's "open the
   // changeset" link also carries data-changeset, and once every screen's
@@ -592,29 +636,15 @@ const SCRIPT = `
   });
   document.addEventListener('click', (ev) => { if (ev.target.closest('#new-changeset')) post({ type: 'newChangeset' }); });
 
-  // A region patch (#39) rebuilds #db-body from the fetched state alone,
-  // which carries no notion of these client-only scope/repo filters — the
-  // same reset that already happened on every refresh before delegation,
-  // when the whole document (and this script) reloaded each time. Without
-  // it a stale filter would silently keep applying to rows a chip click
-  // never touched, while the freshly-rendered chips show "All" active.
-  //
-  // Not a duplicate of REGIONS_SCRIPT (theme.ts) and not covered by it
-  // (task 7.5): that listener only patches the named regions' innerHTML and
-  // restores focus/selection/scroll — it has no notion of scopeSel/repoSel,
-  // which are private to this page's own script. Deleting this block as
-  // redundant with REGIONS_SCRIPT would leave a stale filter silently
-  // applied to freshly-patched rows it never touched.
-  // 'app-route' too (task 8.4): a navigation back to the dashboard patches
-  // the shell's route container rather than db-body, but it rebuilds this
-  // screen's rows and chips just the same — the filters must reset with it.
-  window.addEventListener('message', (ev) => {
-    const data = ev.data;
-    if (data && data.type === 'verdict:regions' && data.regions
-      && ('db-body' in data.regions || 'app-route' in data.regions)) {
-      scopeSel = 'all';
-      repoSel = '*';
-    }
+  // A region patch rebuilds #db-body (or, on a return to this screen,
+  // #app-route) from the fetched state alone, which has no notion of these
+  // client-only filters. The chosen scope and repo are kept and painted
+  // onto the fresh rows once the patch has landed (REGIONS_SCRIPT announces it
+  // with 'verdict:patched'); a repo that is gone, or has no rows, falls back
+  // to All. Nothing happens while no loaded dashboard is on screen, so a patch
+  // for another screen, or the loading skeleton, leaves the choice alone.
+  document.addEventListener('verdict:patched', () => {
+    if (document.querySelector('#scope, .chip[data-repo]')) syncFilters();
   });
 `;
 
@@ -657,7 +687,7 @@ export function renderDashboardLoadingHtml(podName: string, meta: string, nonce:
     .join('');
   const skelRows = Array.from({ length: 4 })
     .map(
-      () => `<div class="mr-row">
+      () => `<div class="mr-row mr-skel">
         <div>
           <div class="row-title"><span class="skel skel-title"></span></div>
           <div class="row-meta"><span class="skel skel-meta"></span></div>
@@ -694,7 +724,7 @@ export function renderDashboardErrorHtml(podName: string, meta: string, failureH
   const body = `<div id="db-body">
   <header>
     <div class="pod-wrap">
-      <div class="pod-switch"><h1>${escapeHtml(podName)}</h1><span class="meta">${escapeHtml(meta)}</span></div>
+      <div class="pod-switch pod-static"><h1>${escapeHtml(podName)}</h1><span class="meta">${escapeHtml(meta)}</span></div>
     </div>
   </header>
   <div class="db-error" role="alert">

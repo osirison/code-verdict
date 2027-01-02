@@ -245,6 +245,16 @@ h1 { color: var(--fg-max); font-size: 19px; font-weight: 600; line-height: 1.25;
 .setting-warning { color: var(--warn, var(--fg-dim)); font-size: 11px; line-height: 1.4; }
 .filtered-out { display: none !important; }
 pre { margin: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--code); padding: 13px 15px; color: var(--fg); font: 12px/1.75 var(--font-mono); overflow-x: auto; }
+@media (max-width: 720px) {
+  & { overflow-wrap: anywhere; }
+  .wrap { padding: 18px 14px; }
+  .connection, .connection-actions, .notification, .context-setting, .location { flex-wrap: wrap; }
+  .connection-actions, .segments, .location-status { margin-left: 0; }
+  .segments { flex: 0 1 auto; flex-wrap: wrap; }
+  .notification-copy, .context-setting .notification-copy { flex: 1 1 140px; }
+  .context-toggles { grid-template-columns: minmax(0,1fr); }
+  .text-input { width: 260px; max-width: 100%; }
+}
 `;
 
 /**

@@ -172,3 +172,46 @@ describe('sidebar page: the notice line and the list placeholder (C68)', () => {
     expect(loading).not.toContain('Key rotation, end to end');
   });
 });
+
+describe('sidebar finding filter survives a redraw (C135 F5)', () => {
+  const review = (items: Array<{ id: string; verdict?: 'accepted' | 'rejected' | 'skipped'; category?: 'security' }>): SidebarViewState => ({
+    ...state,
+    activeReview: {
+      headline: '!2841', context: 'feat/x', agent: 'Copilot', added: 1, removed: 0,
+      counts: { accepted: 0, rejected: 0, skipped: 0, undecided: items.length },
+      items: items.map((item) => ({ ...item, title: `T ${item.id}`, file: 'a.ts', severity: 'major' as const, selected: false })),
+    },
+  } as SidebarViewState);
+  const visible = (dom: JSDOM): string[] =>
+    [...dom.window.document.querySelectorAll('[data-finding]')].filter((r) => !(r as HTMLElement).hidden).map((r) => (r as HTMLElement).dataset.finding!);
+  const pill = (dom: JSDOM, key: string): HTMLElement =>
+    [...dom.window.document.querySelectorAll('[data-review-filter]')].find((p) => (p as HTMLElement).dataset.reviewFilter === key) as HTMLElement;
+
+  it('keeps the chosen filter after a region patch, with the pill marked pressed', () => {
+    const items = [{ id: 'a' }, { id: 'b', verdict: 'accepted' as const }, { id: 'c' }];
+    const { dom } = loadPage(renderSidebarHtml(review(items), 'n'));
+    click(dom, pill(dom, 'undecided'));
+    expect(visible(dom)).toEqual(['a', 'c']);
+    hostMessage(dom, { type: 'verdict:regions', regions: renderSidebarRegions(review(items)) });
+    expect(visible(dom)).toEqual(['a', 'c']);
+    expect(pill(dom, 'undecided').classList.contains('active')).toBe(true);
+    expect(pill(dom, 'undecided').getAttribute('aria-pressed')).toBe('true');
+    expect(pill(dom, 'all').getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('falls back to All when the chosen filter no longer exists', () => {
+    const { dom } = loadPage(renderSidebarHtml(review([{ id: 'a' }, { id: 'b', category: 'security' }]), 'n'));
+    click(dom, pill(dom, 'category:security'));
+    expect(visible(dom)).toEqual(['b']);
+    hostMessage(dom, { type: 'verdict:regions', regions: renderSidebarRegions(review([{ id: 'a' }, { id: 'c' }])) });
+    expect(pill(dom, 'category:security')).toBeUndefined();
+    expect(visible(dom)).toEqual(['a', 'c']);
+    expect(pill(dom, 'all').classList.contains('active')).toBe(true);
+  });
+
+  it('the refresh and cancel icons have names and the dead ellipsis icon is gone (F10, F14)', () => {
+    const { dom } = loadPage(renderSidebarHtml(state, 'n'));
+    expect(dom.window.document.getElementById('refresh')!.getAttribute('aria-label')).toBe('Refresh');
+    expect(dom.window.document.querySelector('.head-tools .icon-btn:not(#refresh)')).toBeNull();
+  });
+});

@@ -1,3 +1,4 @@
+import { JSDOM, VirtualConsole } from 'jsdom';
 import { describe, expect, it } from 'vitest';
 import { GITLAB_VOCABULARY } from '../testing/specFixtures';
 import {
@@ -138,6 +139,26 @@ describe('changeset fidelity (spec §15)', () => {
   });
 });
 
+describe('member rows by keyboard (C135)', () => {
+  it('Enter opens the row once; holding the key does not open it again', () => {
+    const dom = new JSDOM(renderChangesetHtml(state, 'n'), {
+      runScripts: 'dangerously',
+      virtualConsole: new VirtualConsole(),
+      beforeParse(window) {
+        (window as unknown as { acquireVsCodeApi: () => unknown }).acquireVsCodeApi = () => ({ postMessage: () => undefined });
+      },
+    });
+    const row = dom.window.document.querySelector('.member[data-repo]') as HTMLElement;
+    // Counted at the press itself: the shared click guard drops repeats too, but only until the host answers.
+    let clicks = 0;
+    row.click = () => { clicks += 1; };
+    for (const repeat of [false, true, true]) {
+      row.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, repeat }));
+    }
+    expect(clicks).toBe(1);
+  });
+});
+
 describe('the loading document is a full citizen, not a placeholder', () => {
   // It ships the same SCRIPT and arms the same region handshake, so once the
   // page is ready the completing load() patches only #cs-body and whatever
@@ -171,7 +192,7 @@ describe('the loading document is a full citizen, not a placeholder', () => {
     } as unknown as ChangesetViewState, 'n');
 
     const shellOf = (html: string): string | undefined =>
-      /<main class="wrap"[^>]*>/.exec(html)?.[0];
+      /<div class="wrap" data-changeset-id[^>]*>/.exec(html)?.[0];
     expect(shellOf(loading)).toBe(shellOf(full));
   });
 });

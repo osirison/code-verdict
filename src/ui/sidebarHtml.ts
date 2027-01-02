@@ -258,17 +258,18 @@ body { min-height: 100vh; background: var(--bg2); color: var(--fg); font-size: 1
 .pod-row-wrap:hover .pod-delete, .pod-delete:focus-visible { opacity: 1; }
 .pod-delete:hover, .pod-delete:focus-visible { color: var(--fg-hi); }
 .pod-delete .codicon { font-size: 13px; }
-.pod-check { color: var(--accent); font-family: var(--font-mono); font-size: 10px; padding-top: 2px; }
+.pod-check { color: var(--link); font-family: var(--font-mono); font-size: 10px; padding-top: 2px; }
 .pod-name { font-size: 12px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pod-meta { grid-column: 2; margin-top: 2px; color: var(--fg-dimmer); font-family: var(--font-mono); font-size: 10.5px; }
+.pod-row-wrap.active .pod-meta { color: var(--fg-dim); }
 .review { display: grid; grid-template-columns: 7px minmax(0, 1fr); column-gap: 8px; width: 100%; border: none; background: none; color: var(--fg); padding: 8px 12px; cursor: pointer; text-align: left; }
 .review > span:last-child, .issue > span { min-width: 0; }
 .review:hover { background: var(--hover); }
 .review:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .review-dot { width: 7px; height: 7px; border-radius: 50%; margin-top: 4px; background: var(--fg-dimmer); }
 .review-dot.waiting { background: var(--sev-major); }
-.review-title { color: var(--fg-hi); font: 500 12px/1.3 var(--font-ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.review-meta { margin-top: 2px; color: var(--fg-dimmer); font: 10.5px/1.3 var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-title { display: block; color: var(--fg-hi); font: 500 12px/1.3 var(--font-ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-meta { display: block; margin-top: 2px; color: var(--fg-dimmer); font: 10.5px/1.3 var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .issue { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px; width: 100%; border: none; background: none; padding: 7px 12px; color: var(--fg-dim); cursor: pointer; text-align: left; }
 .issue:hover { background: var(--hover); }
 .issue-label { color: var(--agent); font: 10.5px/1.3 var(--font-mono); }
@@ -315,11 +316,11 @@ ${WIDTH_CSS}
 /* Decided items read as done — struck through and dimmed (spec §5). */
 .finding.decided .finding-title { color: var(--fg-dimmer); text-decoration: line-through; }
 .finding-moved { display: block; margin-top: 2px; color: var(--sev-major); font: 9.5px/1.3 var(--font-mono); }
-.finding-verdict { color: var(--fg-dim2); font: 10px/1 var(--font-mono); }
+.finding-verdict { color: var(--fg-dim); font: 10px/1 var(--font-mono); }
 .finding-verdict.accepted { color: var(--ok); }
 .finding-verdict.rejected { color: var(--sev-blocker); }
 .foot { margin-top: auto; border-top: 1px solid var(--line); padding: 10px 12px; color: var(--fg-dimmer); font: 10.5px/1.4 var(--font-mono); }
-.foot-link { border: 0; background: none; padding: 0; color: var(--accent); font: 11px/1.4 var(--font-ui); cursor: pointer; }
+.foot-link { border: 0; background: none; padding: 0; color: var(--link); font: 11px/1.4 var(--font-ui); cursor: pointer; }
 .foot-link:hover { text-decoration: underline; }
 /* Setup checklist (spec §1) — ○/✓ marks with live meta under each step. */
 .checklist { display: flex; flex-direction: column; padding-bottom: 8px; }
@@ -344,6 +345,8 @@ ${WIDTH_CSS}
 .thread-row .thread-dot { margin-top: 4px; }
 .thread-title { display: block; overflow: hidden; color: var(--fg-hi); font: 500 11.5px/1.3 var(--font-ui); text-overflow: ellipsis; white-space: nowrap; }
 .thread-meta { display: block; margin-top: 2px; overflow: hidden; color: var(--fg-dimmer); font: 9.5px/1.3 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
+.thread-row.selected .thread-meta { color: var(--fg-dim); }
+.pod-row-wrap:hover .pod-meta, .review:hover .review-meta, .issue:hover .issue-label, .finding.decided:hover .finding-title, .finding:hover .finding-verdict:not(.accepted):not(.rejected), .thread-row:hover .thread-meta { color: var(--fg2); } /* hovered-row text */
 /* Codicon chrome sits on the mono baseline the prototype uses for nav glyphs. */
 .nav-glyph .codicon { font-size: 14px; vertical-align: -2px; }
 .icon-btn .codicon { font-size: 14px; }
@@ -417,7 +420,7 @@ function renderFilterPills(items: readonly SidebarReviewItem[], changesetScope: 
   }
   return pills
     .map(
-      (pill, index) => `<button class="review-filter ${index === 0 ? 'active' : ''}" data-review-filter="${e(pill.key)}">${e(pill.label)} ${pill.count}</button>`,
+      (pill, index) => `<button type="button" class="review-filter ${index === 0 ? 'active' : ''}" aria-pressed="${index === 0}" data-review-filter="${e(pill.key)}">${e(pill.label)} ${pill.count}</button>`,
     )
     .join('');
 }
@@ -537,11 +540,11 @@ function renderActiveRuns(runs: readonly SidebarActiveRun[]): string {
       return `<div class="run-row ${run.attention === 'attentionRequired' ? 'run-row-attention' : ''}">
       <span class="run-dot ${dotClass}"></span>
       <span class="run-main">
-        <span class="run-label">${escapeHtml(run.label)}</span>
-        <span class="run-action">${escapeHtml(action)}</span>
+        <span class="run-label" title="${escapeHtml(run.label)}">${escapeHtml(run.label)}</span>
+        <span class="run-action" title="${escapeHtml(action)}">${escapeHtml(action)}</span>
       </span>
       <span class="run-meta">${escapeHtml(runMetaText(run))}</span>
-      <button class="run-cancel" data-cancel-run="${escapeHtml(run.key)}" data-busy-key="${escapeHtml(`cancel:${run.key}`)}" title="Cancel this review">✕</button>
+      <button class="run-cancel" type="button" data-cancel-run="${escapeHtml(run.key)}" data-busy-key="${escapeHtml(`cancel:${run.key}`)}" title="Cancel this review" aria-label="Cancel this review">✕</button>
     </div>`;
     })
     .join('');
@@ -615,7 +618,7 @@ function renderNavRows(state: SidebarViewState, screen: SidebarScreen): string {
     // Spec §1: the later rows are hidden until setup completes — there is
     // nothing behind them yet.
     .filter((row) => screen !== 'setup' || row.id === 'dashboard')
-    .map((row) => `<button class="nav-row ${state.activeRoute === row.route ? 'active' : ''}" id="${row.id}" data-busy-key="${row.id}"${
+    .map((row) => `<button class="nav-row ${state.activeRoute === row.route ? 'active' : ''}" id="${row.id}" type="button"${state.activeRoute === row.route ? ' aria-current="page"' : ''} data-busy-key="${row.id}"${
       row.id === 'changesets' ? ` data-first-changeset-id="${e(state.changesets?.[0]?.id ?? '')}"` : ''
     }><span class="nav-glyph">${'glyph' in row && row.glyph ? e(row.glyph) : icon(row.icon ?? '')}</span><span class="nav-label">${e(row.label)}</span>${row.count === undefined ? '' : `<span class="nav-count">${e(row.count)}</span>`}</button>`)
     .join('');
@@ -677,7 +680,7 @@ function renderListsSection(state: SidebarViewState): string {
     // A box, not a button: the number and the project name inside it are links, and a link cannot sit in a button (C70).
     ? state.mergeRequests.map((mr) => `<div class="review" role="button" tabindex="0" data-cr-repo="${e(mr.repoId)}" data-cr-number="${e(mr.number)}" data-busy-key="${e(`cr:${mr.repoId}#${mr.number}`)}">
         <span class="review-dot ${mr.waiting ? 'waiting' : ''}"></span>
-        <span><span class="review-title">${e(mr.title)}</span><span class="review-meta">${renderWebLink(mr.label, mr.webUrl, state.vocabulary.platformName)} · ${renderWebLink(mr.project, mr.projectUrl, state.vocabulary.platformName)}</span></span>
+        <span><span class="review-title" title="${e(mr.title)}">${e(mr.title)}</span><span class="review-meta">${renderWebLink(mr.label, mr.webUrl, state.vocabulary.platformName)} · ${renderWebLink(mr.project, mr.projectUrl, state.vocabulary.platformName)}</span></span>
       </div>`).join('')
     : `<div class="empty">No open ${e(state.vocabulary.changeRequestNounPlural)}</div>`;
   const issueRows = state.issues.length > 0
@@ -795,7 +798,7 @@ export function renderSidebarHtml(state: SidebarViewState, nonce: string): strin
   // the ids above there is nothing for a patch to target here.
   const podRows = state.pods.length > 0
     ? state.pods.map((pod) => `<div class="pod-row-wrap ${pod.active ? 'active' : ''}">
-        <button class="pod-row ${pod.active ? 'active' : ''}" data-pod="${e(pod.id)}" data-busy-key="${e(`pod:${pod.id}`)}">
+        <button class="pod-row ${pod.active ? 'active' : ''}" data-pod="${e(pod.id)}" data-busy-key="${e(`pod:${pod.id}`)}" type="button"${pod.active ? ' aria-current="true"' : ''}>
           <span class="pod-check">${pod.active ? '✓' : ''}</span>
           <span class="pod-name">${e(pod.name)}</span>
           <span class="pod-meta">${e(pod.meta)}</span>
@@ -808,7 +811,7 @@ export function renderSidebarHtml(state: SidebarViewState, nonce: string): strin
   // reassigns the whole page, so the page cannot be the only place that knows.
   const busyAttr = state.busyKeys && state.busyKeys.length > 0 ? ` data-busy="${e(JSON.stringify(state.busyKeys))}"` : '';
   const body = `<main class="side"${busyAttr}>
-    <header class="head"><span class="brand">Verdict</span><span class="head-tools"><button class="icon-btn" id="refresh" data-busy-key="refresh" title="Refresh">${icon('refresh')}</button></span></header>
+    <header class="head"><span class="brand">Verdict</span><span class="head-tools"><button class="icon-btn" id="refresh" type="button" data-busy-key="refresh" title="Refresh" aria-label="Refresh">${icon('refresh')}</button></span></header>
     <div id="sidebar-notice" role="status" aria-live="polite">${regions['sidebar-notice']}</div>
     <nav class="nav" id="sidebar-nav" aria-label="Verdict navigation">${regions['sidebar-nav']}</nav>
     <div id="sidebar-active-runs">${regions['sidebar-active-runs']}</div>
@@ -929,19 +932,32 @@ export function renderSidebarHtml(state: SidebarViewState, nonce: string): strin
       if (filter.startsWith('category:')) return row.dataset.category === filter.slice('category:'.length);
       return row.dataset.verdict === filter;
     };
-    document.addEventListener('click', (ev) => {
-      const button = ev.target.closest('[data-review-filter]');
-      if (!button) return;
-      document.querySelectorAll('[data-review-filter]').forEach((candidate) => candidate.classList.remove('active'));
-      button.classList.add('active');
-      const filter = button.dataset.reviewFilter;
+    let chosen = 'all';
+    const applyFilter = () => {
+      for (const candidate of document.querySelectorAll('[data-review-filter]')) {
+        const on = candidate.dataset.reviewFilter === chosen;
+        candidate.classList.toggle('active', on);
+        candidate.setAttribute('aria-pressed', String(on));
+      }
       const shown = {};
       document.querySelectorAll('[data-finding]').forEach((row) => {
-        row.hidden = !matches(row, filter);
+        row.hidden = !matches(row, chosen);
         if (!row.hidden) shown[row.dataset.file] = true;
       });
       // A file heading with nothing under it is noise — hide it with its items.
       document.querySelectorAll('[data-file-row]').forEach((row) => { row.hidden = !shown[row.dataset.fileRow]; });
+    };
+    document.addEventListener('click', (ev) => {
+      const button = ev.target.closest('[data-review-filter]');
+      if (!button) return;
+      chosen = button.dataset.reviewFilter;
+      applyFilter();
+    });
+    // A patch rebuilds the pills and rows with All chosen; the choice stays, or falls back to All when its pill is gone.
+    document.addEventListener('verdict:patched', () => {
+      if (!document.querySelector('[data-review-filter]')) { chosen = 'all'; return; }
+      if (![...document.querySelectorAll('[data-review-filter]')].some((p) => p.dataset.reviewFilter === chosen)) chosen = 'all';
+      applyFilter();
     });
   `;
 
