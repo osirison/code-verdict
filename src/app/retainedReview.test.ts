@@ -206,6 +206,25 @@ describe('merging UI edits into retained results', () => {
     expect(carryRetainedResult(metadata)).toEqual(metadata);
   });
 
+  it('C74: what the run did to the description is written by the run, carried by a triage write and read back; a record without it reads as absent', () => {
+    const contextSent = [{ memberId: 'repo-1!42', detailsState: 'truncated' as const, descriptionCut: true }];
+    const written = retainedFromRun({
+      review: review(),
+      ranAt: metadata.ranAt,
+      agentId: metadata.agentId,
+      agentLabel: metadata.agentLabel,
+      contextSent,
+    }) as SessionDraft;
+    expect(written.contextSent).toEqual(contextSent);
+    // The panel's whole-key draft writes start from carryRetainedResult; losing the field there would erase it on the first verdict.
+    expect(carryRetainedResult(written).contextSent).toEqual(contextSent);
+    expect(readRetained(written)?.contextSent).toEqual(contextSent);
+    // A record written before this change is never given a guess.
+    const older = retainedFromRun({ review: review(), ranAt: metadata.ranAt, agentId: metadata.agentId, agentLabel: metadata.agentLabel }) as SessionDraft;
+    expect(older.contextSent).toBeUndefined();
+    expect(readRetained(older)?.contextSent).toBeUndefined();
+  });
+
   it('keeps all run metadata through verdict, summary, note, and follow-up edits then reopen', () => {
     let stored: SessionDraft = { ...retainedFromRun({
       review: review(),

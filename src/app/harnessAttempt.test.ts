@@ -4784,3 +4784,93 @@ describe('HarnessAttempt.run (review-context-controls: a title switched off is n
     expect(sent).not.toContain(TITLE_MARKER);
   });
 });
+
+describe('HarnessAttempt.run (C74: the result records whether the description reached the model whole)', () => {
+  const LONG_BODY = Array.from({ length: 1_300 }, (_, i) => `body${String(i).padStart(4, '0')}.`).join('');
+
+  function detailsConnection(state: 'complete' | 'truncated', body: string = LONG_BODY): Connection & Partial<InvestigationOperations> {
+    return fakeConnection({
+      getChangeRequestDetails: async () => ({
+        snapshot: SNAPSHOT_REF,
+        state,
+        value: { title: 'A change', body, labels: [], commits: [], discussion: [], checkSummaries: [], relationships: [], unavailableSections: [] },
+        ...(state === 'truncated' ? { knownRemainingUnits: 3 } : {}),
+      }),
+      listChangedFiles: async () => manifestResult(['file1.ts']),
+      readDiff: async (request) => diffPageResult(request.path),
+      getCurrentHead: async () => currentHeadResult(),
+    });
+  }
+
+  async function runWith(
+    connection: Connection & Partial<InvestigationOperations>,
+    extra: { descriptionIncluded?: boolean; maxInputTokens?: number; countTokens?: (text: string) => Promise<number | undefined>; policy?: Partial<HarnessPolicy> } = {},
+  ) {
+    const scripted = scriptedModelSeam({ planning: [PLAN_TURN], investigating: [messages(readDiffMessage('file1.ts')), STOP_TURN], verifying: [COMPLETION_TURN] });
+    const sent: string[] = [];
+    const seam: HarnessModelSeam = {
+      modelId: scripted.modelId,
+      async askModel(input) {
+        sent.push(JSON.stringify(input.envelope ?? null));
+        return scripted.askModel(input);
+      },
+    };
+    const base = testSnapshot();
+    const snapshot = testSnapshot({
+      ...(extra.maxInputTokens !== undefined ? { modelCapability: { vendor: 'test', family: 'test', maxInputTokens: extra.maxInputTokens } } : {}),
+      members: base.members.map((entry) => ({
+        ...entry,
+        context: { ...entry.context, autoContextEnabled: true, titleIncluded: true, descriptionIncluded: extra.descriptionIncluded ?? true },
+      })),
+    });
+    const result = await createHarnessAttempt({
+      ...baseOptions(),
+      ...(extra.countTokens ? { countTokens: extra.countTokens } : {}),
+      snapshot,
+      members: [member(connection)],
+      modelSeam: seam,
+      policy: testPolicy(extra.policy),
+    }).run();
+    return { result, sent: sent.join('\n') };
+  }
+
+  it('a long description that reached the model whole is recorded as not cut', async () => {
+    const { result, sent } = await runWith(detailsConnection('complete'));
+    expect(sent).toContain(LONG_BODY);
+    expect(result.contextSent).toEqual([{ memberId: 'm1', detailsState: 'complete', descriptionCut: false }]);
+  });
+
+  it('a description the provider could only partly return is recorded as cut', async () => {
+    const { result } = await runWith(detailsConnection('truncated'));
+    expect(result.contextSent).toEqual([{ memberId: 'm1', detailsState: 'truncated', descriptionCut: true }]);
+  });
+
+  it('a description over the tool-result limit, so the details were refused and not fetched, is recorded as cut', async () => {
+    const { result, sent } = await runWith(detailsConnection('complete'), { policy: { maxToolResultBytes: 5_000 } });
+    expect(sent).not.toContain(LONG_BODY);
+    expect(result.contextSent).toEqual([{ memberId: 'm1', detailsState: 'truncated', descriptionCut: true }]);
+  });
+
+  it('a description the shrink ladder capped at 4,000 characters is recorded as cut', async () => {
+    // The whole envelope is over the model limit; the capped one is under it.
+    const countTokens = async (text: string): Promise<number | undefined> => (text.includes(LONG_BODY) ? 100_000 : 100);
+    const { result, sent } = await runWith(detailsConnection('complete'), { maxInputTokens: 1_000, countTokens });
+    expect(sent).not.toContain(LONG_BODY);
+    expect(result.contextSent).toEqual([{ memberId: 'm1', detailsState: 'truncated', descriptionCut: true }]);
+  });
+
+  it('a switched-off description is not a cut: nothing was dropped on the way to the model', async () => {
+    const { result } = await runWith(detailsConnection('complete'), { descriptionIncluded: false });
+    expect(result.contextSent).toEqual([{ memberId: 'm1', detailsState: 'complete', descriptionCut: false }]);
+  });
+
+  it('recording the cut changes neither the completeness, the limitations nor anything the model is sent', async () => {
+    const whole = await runWith(detailsConnection('complete'));
+    const cut = await runWith(detailsConnection('truncated'));
+    expect(cut.result.outcome.completeness).toBe(whole.result.outcome.completeness);
+    expect(cut.result.outcome.limitations.map((limitation) => limitation.code)).toEqual(whole.result.outcome.limitations.map((limitation) => limitation.code));
+    expect(whole.sent).not.toContain('descriptionCut');
+    expect(cut.sent).not.toContain('descriptionCut');
+    expect(JSON.stringify(cut.result.activityLog.events)).not.toContain('descriptionCut');
+  });
+});

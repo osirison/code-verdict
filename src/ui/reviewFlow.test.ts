@@ -132,7 +132,7 @@ vi.mock('./agentRefresh', () => ({
 
 vi.mock('../app/lmAgent', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, discoverModels: world.discoverModels };
+  return { ...actual, discoverModels: world.discoverModels, countPromptTokens: world.countPromptTokens };
 });
 
 vi.mock('./contextAttachmentPicker', () => ({
@@ -202,6 +202,7 @@ const world = vi.hoisted(() => ({
   agentSourcesChanged: undefined as (() => void) | undefined,
   loadAgentSelection: vi.fn(),
   discoverModels: vi.fn(),
+  countPromptTokens: vi.fn(),
   findReferenceFile: vi.fn(),
   resolveAttachment: vi.fn(),
 }));
@@ -512,6 +513,7 @@ beforeEach(() => {
     selectionNotices: [],
   });
   world.discoverModels.mockReset().mockResolvedValue([{ id: 'lm:acme/turbo', label: 'Turbo' }]);
+  world.countPromptTokens.mockReset().mockResolvedValue(undefined);
   world.findReferenceFile.mockReset().mockResolvedValue(undefined);
   world.resolveAttachment.mockReset().mockResolvedValue({
     id: 'old-a-reference',
@@ -2746,5 +2748,78 @@ describe.each(FORGE_SHAPES)('the review screen draws the reviewed revision, not 
 
     expect(panel.webview.html).toContain('2 files, +5 −0');
     expect(reviewedDiffs).not.toHaveBeenCalled();
+  });
+});
+
+describe('C74: the size meter counts what a run sends at start', () => {
+  it('a large diff with a short description reads small: the diffs are not in what is counted', async () => {
+    world.loadAgentSelection.mockResolvedValue({
+      agents: [BUILTIN_AGENT_DESCRIPTOR],
+      models: [{ id: 'lm:acme/turbo', label: 'Turbo', maxInputTokens: 100_000 }],
+      skippedAgents: [],
+      agentId: BUILTIN_AGENT_DESCRIPTOR.id,
+      modelId: 'lm:acme/turbo',
+      selectionNotices: [],
+    });
+    world.forgeDiff = (ref) => ({ ...diffFor(ref), files: [{ oldPath: 'src/big.ts', newPath: 'src/big.ts', diff: `@@ -1 +1 @@\n${'+BIGDIFFLINE\n'.repeat(5_000)}` }] });
+    const counted: string[] = [];
+    world.countPromptTokens.mockImplementation(async (_modelId: string, prompt: string) => {
+      counted.push(prompt);
+      return Math.ceil(prompt.length / 4);
+    });
+    const h = await harness();
+    await h.open();
+    await vi.waitFor(() => expect(counted.length).toBeGreaterThan(0), { timeout: 3_000 });
+    const sent = counted.at(-1)!;
+    expect(sent).not.toContain('BIGDIFFLINE');
+    expect(sent).toContain('Add per-tenant rate limiting context');
+    expect(sent.length).toBeLessThan(60_000);
+  });
+});
+
+describe('C74: the "shortened copy" hint reports what the run did, not a guess from the context budgets', () => {
+  const LONG = 'a long description. '.repeat(400);
+  const CHIP = 'agent saw a shortened copy';
+
+  async function openWith(contextSent: SessionDraft['contextSent']): Promise<void> {
+    world.changeRequests = [{ ...changeRequest(), description: LONG }, changeRequest(REF_B, 'Change B')];
+    const seed: SessionDraft = { ...retainedRecord(['i1']), ...(contextSent ? { contextSent } : {}) };
+    const h = await harness(seed);
+    await h.open();
+    await settle(h);
+  }
+
+  it('a description over 4,000 characters that the run sent whole shows no chip', async () => {
+    await openWith([{ memberId: `${REF.repoId}!${REF.number}`, detailsState: 'complete', descriptionCut: false }]);
+    expect(panel.webview.html).toContain('What this change is for');
+    expect(panel.webview.html).not.toContain(CHIP);
+  });
+
+  it('a run that cut the description shows the chip, even when the description now on the screen is short', async () => {
+    world.changeRequests = [changeRequest(), changeRequest(REF_B, 'Change B')];
+    const seed: SessionDraft = { ...retainedRecord(['i1']), contextSent: [{ memberId: `${REF.repoId}!${REF.number}`, detailsState: 'truncated', descriptionCut: true }] };
+    const h = await harness(seed);
+    await h.open();
+    await settle(h);
+    expect(panel.webview.html).toContain('What this change is for');
+    expect(panel.webview.html).toContain(CHIP);
+  });
+
+  it('a run saved before the record existed shows no chip, never a guess from the budgets', async () => {
+    await openWith(undefined);
+    expect(panel.webview.html).toContain('What this change is for');
+    expect(panel.webview.html).not.toContain(CHIP);
+  });
+
+  it('a change request with no description shows no chip, even when the run could not fetch its details and recorded a cut', async () => {
+    // The run cannot see the text when the details fetch fails, so it records a cut for a switched-on
+    // description. With no description on the change request, nothing was cut.
+    world.changeRequests = [{ ...changeRequest(), description: '' }, changeRequest(REF_B, 'Change B')];
+    const seed: SessionDraft = { ...retainedRecord(['i1']), contextSent: [{ memberId: `${REF.repoId}!${REF.number}`, detailsState: 'truncated', descriptionCut: true }] };
+    const h = await harness(seed);
+    await h.open();
+    await settle(h);
+    expect(panel.webview.html).toContain('What this change is for');
+    expect(panel.webview.html).not.toContain(CHIP);
   });
 });

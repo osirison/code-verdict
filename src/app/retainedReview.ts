@@ -23,6 +23,7 @@ import { crKey } from './postedReviews';
 import type { KeyValueStore } from './storage';
 import type { ChangesetSubmitState } from './changesetSubmit';
 import type { AttachmentWarning } from './attachments';
+import type { ContextSentMember } from './harnessContextSent';
 import type { CandidateBucket } from '../domain/agentResponse';
 import type { ActivityEvent, Limitation } from '../domain/harnessActivity';
 import { normalizeEffortLevel } from '../domain/effort';
@@ -209,6 +210,15 @@ export interface RetainedResult {
    * were a real empty activity) for a legacy record, which has none.
    */
   activity?: readonly ActivityEvent[];
+  /**
+   * C74: what the run did to each member's description on the way to the model, from
+   * `HarnessAttemptResult.contextSent`. The Run screen's "agent saw a shortened copy" hint reads
+   * this and nothing else. A separate optional field, not a `limitations` entry: limitations feed
+   * the completeness label and the resume check, and this must feed neither. Absent on every
+   * record written before this field existed and on a run that ended before its bootstrap was
+   * fitted; absent shows no hint, never a guess.
+   */
+  contextSent?: readonly ContextSentMember[];
 }
 
 /**
@@ -242,6 +252,7 @@ export function carryRetainedResult(raw: RetainedResult | undefined): RetainedRe
     lineageId: raw?.lineageId,
     attempt: raw?.attempt,
     activity: raw?.activity,
+    contextSent: raw?.contextSent,
   };
 }
 
@@ -314,6 +325,8 @@ export function retainedFromRun(input: {
   lineageId?: LineageId;
   attempt?: AttemptNumber;
   activity?: readonly ActivityEvent[];
+  /** See `RetainedResult.contextSent`. */
+  contextSent?: readonly ContextSentMember[];
 }): RetainedRecord {
   return {
     review: input.review,
@@ -335,6 +348,7 @@ export function retainedFromRun(input: {
     lineageId: input.lineageId,
     attempt: input.attempt,
     activity: input.activity,
+    ...(input.contextSent ? { contextSent: input.contextSent } : {}),
   };
 }
 
@@ -379,6 +393,8 @@ export interface RetainedReview<D extends RetainedRecord> {
   attempt?: AttemptNumber;
   /** `[]` for a legacy record — never fabricated activity for a review the harness never produced. */
   activity: readonly ActivityEvent[];
+  /** See `RetainedResult.contextSent`. Absent for a record that predates it — never filled in. */
+  contextSent?: readonly ContextSentMember[];
 }
 
 /**
@@ -427,6 +443,7 @@ export function readRetained<D extends RetainedRecord>(
     lineageId: raw.lineageId,
     attempt: raw.attempt,
     activity: raw.activity ?? [],
+    contextSent: raw.contextSent,
   };
 }
 

@@ -31,15 +31,21 @@ the review summary with its file and line instead of being posted as an inline c
 Thinking Effort adds review instructions to the prompt. It does not change the provider's native
 reasoning setting or expose a model reasoning trace. The selected level is remembered per model.
 
-Auto-derived context defaults to 4,000 characters per section, 12,000 characters total, and five
-linked work items. Configure those limits with `codeVerdict.context.sectionBudget`,
-`codeVerdict.context.totalBudget`, and `codeVerdict.context.maxLinkedItems`. New reviews include the
-title, description, and linked work items by default; use `codeVerdict.context.includeTitle`,
-`codeVerdict.context.includeDescription`, and `codeVerdict.context.includeLinkedItems` to change
-those starting choices. `codeVerdict.contextUsage.enabled` controls the usage indicator and defaults
-to `true`; context and attachment budgets continue to apply when it is off. The indicator estimates
-the size of the old single-prompt request, not the bounded pages the harness actually sends (see
-"How a review runs" below) — treat it as an approximation, not an exact count.
+The settings `codeVerdict.context.sectionBudget`, `codeVerdict.context.totalBudget`, and
+`codeVerdict.context.maxLinkedItems` do nothing today: a review does not apply them, so they do not
+change what is sent. The description goes whole unless the whole request is too large; then the
+review's results say "agent saw a shortened copy". Linked work item text is not sent when the review
+starts; the agent can look an item up itself, unless you removed it on the Run screen. New reviews
+include the title, description, and linked work items by default; use
+`codeVerdict.context.includeTitle`, `codeVerdict.context.includeDescription`, and
+`codeVerdict.context.includeLinkedItems` to change those starting choices.
+`codeVerdict.contextUsage.enabled` controls the usage indicator and defaults to `true`; hiding it
+changes nothing about what is sent. The indicator counts what a review sends when it starts (the
+instructions, the title and description you left on, and your attachments), not the diffs the
+review reads afterwards (see "How a review runs" below). It cannot see what is only fetched once the
+review starts, such as commits, discussion and repository policy files, nor the list of changed
+files in the opening prompt, so it under-counts a change with many files — treat it as an
+approximation, not an exact count.
 
 ### Writing an agent
 
